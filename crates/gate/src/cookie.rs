@@ -71,10 +71,6 @@ impl CookieMinter {
         CookieMinter { listener, token, client, state: Mutex::new(State::default()), mints: AtomicUsize::new(0) }
     }
 
-    /// How many mints were performed.
-    pub fn mint_count(&self) -> usize {
-        self.mints.load(Ordering::SeqCst)
-    }
 
     /// The official cookie as a `Cookie` header value (`name=value`), minting on the first
     /// call. The generation lets the caller later ask for a re-mint only if nobody did yet.

@@ -403,9 +403,6 @@ pub fn welcome_frame(conn_id: ConnId) -> Value {
     json!({ "t": T_WELCOME, "connId": conn_id })
 }
 
-pub fn ping_frame() -> Value {
-    json!({ "t": T_PING })
-}
 
 pub fn pong_frame() -> Value {
     json!({ "t": T_PONG })
@@ -606,7 +603,6 @@ mod tests {
 
     #[test]
     fn the_heartbeat_and_the_error_frame_have_the_fixed_shapes() {
-        assert_eq!(ping_frame(), json!({"t":"ping"}));
         assert_eq!(pong_frame(), json!({"t":"pong"}));
         assert_eq!(welcome_frame(7), json!({"t":"welcome","connId":7}));
         assert_eq!(str_field(&json!({"name":"n"}), "name"), Some("n"));

@@ -81,12 +81,3 @@ export function loadOrCreateDeviceKey(dir: string): DeviceKey {
   return { deviceId: data.deviceId, signSk, signPk: signingPublicKey(signSk), file }
 }
 
-/** The device id of a file as it is, without touching it (tests and the status page). */
-export function readDeviceId(dir: string): string | undefined {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(join(dir, 'identity.json'), 'utf8'))
-    return isObject(parsed) && typeof parsed['deviceId'] === 'string' ? parsed['deviceId'] : undefined
-  } catch {
-    return undefined
-  }
-}

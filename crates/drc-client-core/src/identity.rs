@@ -10,7 +10,6 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use x25519_dalek::StaticSecret;
 
 pub const SCHEMA_VERSION: u64 = 1;
 
@@ -35,34 +34,8 @@ impl Identity {
         Ok(SigningKey::from_bytes(&bytes))
     }
 
-    pub fn dh_secret(&self) -> Result<StaticSecret> {
-        let bytes = b64_decode(&self.dh_secret)?;
-        Ok(StaticSecret::from(bytes))
-    }
 }
 
-/// `DRC_HOME` overrides the directory; otherwise the platform data directory + `drc`.
-pub fn drc_home() -> PathBuf {
-    if let Some(dir) = std::env::var_os("DRC_HOME") {
-        return PathBuf::from(dir);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        return base.join("drc");
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        return home.join("Library/Application Support/drc");
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        let base = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
-        return base.join("drc");
-    }
-}
 
 pub fn b64_encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -75,13 +48,7 @@ pub fn b64_decode(text: &str) -> Result<[u8; 32]> {
     bytes.try_into().map_err(|_| ClientError::Protocol("expected 32 bytes".to_owned()))
 }
 
-/// Decode 64 base64 characters into an Ed25519 signature.
-pub fn b64_decode64(text: &str) -> Result<[u8; 64]> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(text)
-        .map_err(|_| ClientError::Protocol(format!("not valid base64: {text}")))?;
-    bytes.try_into().map_err(|_| ClientError::Protocol("expected 64 bytes".to_owned()))
-}
+
 
 pub fn now_rfc3339() -> String {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
@@ -242,7 +209,7 @@ mod tests {
         let id = store.load_or_create().unwrap();
         assert_eq!(id.device_id, "dev_cli_0123456789abcdef", "a stored id is kept, whatever its shape");
         assert_eq!(id.signing_key().unwrap().to_bytes(), [7u8; 32]);
-        assert_eq!(id.dh_secret().unwrap().to_bytes(), [9u8; 32]);
+        assert_eq!(id.dh_secret, b64_encode(&[9u8; 32]));
         assert_eq!(id.created_at, "2026-12-02T00:00:00.000Z");
         assert_eq!(std::fs::read_to_string(dir.path().join("identity.json")).unwrap(), text, "loading rewrites nothing");
     }

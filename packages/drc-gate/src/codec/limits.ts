@@ -16,7 +16,6 @@ export const DEFAULT_MAX_HEADER_BYTES = 64 * 1024
 export const DEFAULT_MAX_DATA_BYTES = 1 << 20
 export const DEFAULT_HEARTBEAT_MS = 15_000
 
-export const DEFAULT_LIMITS: Limits = { maxHeaderBytes: DEFAULT_MAX_HEADER_BYTES, maxDataBytes: DEFAULT_MAX_DATA_BYTES }
 
 export interface LimitRefusal {
   kind: 'limit'

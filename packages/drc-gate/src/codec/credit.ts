@@ -59,6 +59,3 @@ export class Credit {
   }
 }
 
-export function creditErrorText(error: CreditError): string {
-  return error.kind === 'insufficient' ? `cannot consume ${error.requested} byte(s) of ${error.available} available` : 'the grant would overflow the credit counter'
-}

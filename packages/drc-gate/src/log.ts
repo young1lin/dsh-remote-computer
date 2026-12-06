@@ -30,13 +30,6 @@ export interface Logger {
   warn(message: string): void
 }
 
-/** A logger that redacts and prints to stderr with the gate's prefix. */
-export function stderrLogger(redactor: Redactor, prefix = 'dsh-gate:'): Logger {
-  return {
-    info: (message) => process.stderr.write(prefix + ' ' + redactor.text(message) + '\n'),
-    warn: (message) => process.stderr.write(prefix + ' ' + redactor.text(message) + '\n'),
-  }
-}
 
 /** The default: nothing is printed. */
 export const silentLogger: Logger = { info: () => {}, warn: () => {} }

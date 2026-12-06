@@ -210,8 +210,6 @@ pub struct TunnelClient {
     cfg: TunnelConfig,
     upstream: Arc<Upstream>,
     shutdown: watch::Receiver<bool>,
-    /// Told once a session reached tunnel-ready (the binary's "machine joined" line).
-    ready: Option<watch::Sender<bool>>,
     /// Text frames of the connection phase the caller wants on the wire (`revoke-access`,
     /// `machine-leave`): sent at once while the tunnel is up, and first at the next tunnel-ready
     /// for whatever came while it was down.
@@ -362,13 +360,7 @@ impl StreamCtx {
 
 impl TunnelClient {
     pub fn new(cfg: TunnelConfig, upstream: Arc<Upstream>, shutdown: watch::Receiver<bool>) -> Self {
-        TunnelClient { cfg, upstream, shutdown, ready: None, control: None }
-    }
-
-    /// Report the first tunnel-ready on this channel.
-    pub fn with_ready(mut self, ready: watch::Sender<bool>) -> Self {
-        self.ready = Some(ready);
-        self
+        TunnelClient { cfg, upstream, shutdown, control: None }
     }
 
     /// Take text frames of the connection phase to put on the wire (`revoke-access`,
@@ -477,9 +469,6 @@ impl TunnelClient {
             Err(e) => return SessionEnd::Failed(e),
         };
         info!("tunnel ready (heartbeat {} ms, at most {} streams, header {} bytes, data {} bytes)", limits.heartbeat.as_millis(), limits.max_streams, limits.limits.max_header_bytes, limits.limits.max_data_bytes);
-        if let Some(ready) = &self.ready {
-            let _ = ready.send(true);
-        }
         loop_end(self.serve(sink, stream, limits).await)
     }
 
