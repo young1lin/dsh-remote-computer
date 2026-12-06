@@ -5,15 +5,20 @@
 //
 // Flags every CJK line (Han, Hiragana, Katakana, Hangul). Not scanned: dependencies, build output,
 // local state and git worktrees.
-// Two kinds of exception:
+// Three kinds of exception:
 // - A translation dictionary (the owner asked for Chinese beside English in the two frontends, 2026-12-06):
 //   a file under a `locales` or `locale` directory that is the Chinese dictionary itself (`locales/zh.ts`,
-//   `locale/zh.json`) or lives in its `zh` folder (`locales/zh/<area>.ts`). Nothing else under the sun holds
-//   Chinese: an English dictionary, a page, a document or a test is flagged like any other file.
+//   `locale/zh.json`) or lives in its `zh` folder (`locales/zh/<area>.ts`). An English dictionary, a page,
+//   a document or a test is flagged like any other file.
+// - The Chinese README at the repository root (the owner made Chinese the primary language of the
+//   README on 2026-12-06): `README.md` at the root, and no other file named README. Its English edition
+//   is `README_en-US.md`; every other document is flagged like any other file.
 // - A deliberate one-line exception (a verbatim owner decision, a checker's own fixture) carries the marker
 // `cjk-ok` on the same line, with its reason: `<!-- cjk-ok: owner decision, verbatim -->` in Markdown,
 // `# cjk-ok: fixture` in code.
-// Exit 0 when nothing is flagged, 1 otherwise. `--self-test` checks the dictionary rule on made-up paths.
+// Beyond these exceptions Chinese appears nowhere in the repository.
+// Exit 0 when nothing is flagged, 1 otherwise. `--self-test` checks the dictionary rule and the README
+// rule on made-up paths.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,11 +33,22 @@ const progressDir = join(root, 'docs', 'progress').toLowerCase() + '\\'
 /** Whether a file path (the checker's own separators) names a Chinese translation dictionary. */
 const isDictionary = (file) => /[\\/]locales?[\\/](zh(?:[-.][\w-]*)?\.(ts|json)|zh[\\/][\w.-]+\.ts)$/i.test(file)
 
+/** Whether a file path names the Chinese README at the repository root; the English edition and every nested README are not. */
+const isChineseReadme = (file) => file === 'README.md'
+/** The files that may hold Chinese: the translation dictionaries and the root README. */
+const isExempt = (file) => isDictionary(file) || isChineseReadme(file)
+
 if (process.argv.includes('--self-test')) {
   const yes = ['apps/web/src/locales/zh/shell.ts', 'packages/dsh-plugin/src/client/locale/zh.ts', 'packages/x/locale/zh-CN.json', 'src\\locales\\zh\\a.ts']
   const no = ['apps/web/src/locales/en/shell.ts', 'apps/web/src/locales/zh/README.md', 'docs/zh.md', 'src/pages/zh.tsx', 'src/locales/index.ts', 'src/locale/en.json']
-  const wrong = [...yes.filter((file) => !isDictionary(file)).map((file) => 'not a dictionary: ' + file), ...no.filter(isDictionary).map((file) => 'taken for a dictionary: ' + file)]
-  console.log(wrong.length ? wrong.join('\n') : 'check-english: the dictionary rule holds on its samples')
+  const readmeYes = ['README.md']
+  const readmeNo = ['README_en-US.md', 'readme.md', 'packages\\dsh-plugin\\README.md', 'docs\\README.md']
+  const wrong = [
+    ...yes.filter((file) => !isExempt(file)).map((file) => 'not exempt: ' + file),
+    ...readmeYes.filter((file) => !isExempt(file)).map((file) => 'not exempt: ' + file),
+    ...[...no, ...readmeNo].filter(isExempt).map((file) => 'taken for an exempt file: ' + file),
+  ]
+  console.log(wrong.length ? wrong.join('\n') : 'check-english: the dictionary rule and the README rule hold on their samples')
   process.exit(wrong.length ? 1 : 0)
 }
 
@@ -46,7 +62,7 @@ const walk = (dir, out) => {
   return out
 }
 
-const files = walk(root, []).filter((file) => !isDictionary(relative(root, file)))
+const files = walk(root, []).filter((file) => !isExempt(relative(root, file)))
 const flagged = []
 for (const file of files) {
   if (statSync(file).size > 2 * 1024 * 1024) continue

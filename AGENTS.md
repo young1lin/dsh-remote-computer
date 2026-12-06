@@ -36,6 +36,7 @@ evidence and adjust the adaptation design.
 | TypeScript gate | `packages/drc-client-ts`, `packages/drc-gate` | The shared device key and hello credential, then the gate as a library (codec, tunnel client, loopback proxy) that the plugin bundles |
 | Plugin | `packages/dsh-plugin` | The DSH plugin: the Host half that runs the gate, and its page |
 | Contract | `protocol/page-tunnel-v0.md` | The wire contract between the Hub and a gate |
+| README | `README.md`, `README_en-US.md` | The project's README: the Chinese primary edition, and the English edition it links to |
 | Documents | `docs/`, `.agents/skills/` | Architecture, features, skills, designs (`docs/designs/`), dated implementation records (`docs/implement/`), the five project skills |
 | Scripts and deployment | `scripts/`, `deploy/` | `verify-all.mjs`, `check-doc-links.mjs`, `check-english.mjs`; the Hub service recipe (a design example; not executed) |
 
@@ -65,7 +66,8 @@ evidence and adjust the adaptation design.
   [the schema as one baseline migration](docs/implement/schema-baseline-2026-12-06.md),
    [the language and theme of the web app and the plugin page](docs/implement/ui-language-theme-2026-12-06.md),
    [what an invitation does: a passkey or a password](docs/implement/invitation-method-2026-12-06.md),
-   [what the retired line left behind, removed](docs/implement/retired-leftovers-2026-12-06.md).
+   [what the retired line left behind, removed](docs/implement/retired-leftovers-2026-12-06.md),
+   [the README in Chinese, with its English edition beside it](docs/implement/readme-language-2026-12-06.md).
 
 ## Project Skills
 
@@ -93,7 +95,7 @@ check before writing it a third time.
 
 | Rule | What enforces it | Status |
 | --- | --- | --- |
-| Repository files are English only; the one exception is UI text, the Chinese dictionaries (`apps/web/src/locales/zh`, `packages/dsh-plugin/src/client/locales/zh.ts`, `locale/zh.json`), and Chinese may appear nowhere else, tests included (the owner's Chinese documents live under `.local/`) | `node scripts/check-english.mjs` exempts those files by path; the `docs` gate of `node scripts/verify-all.mjs` | enforced |
+| Repository files are English only. Two exceptions: UI text, i.e. the Chinese dictionaries (`apps/web/src/locales/zh`, `packages/dsh-plugin/src/client/locales/zh.ts`, `locale/zh.json`), and the root `README.md`, the Chinese primary edition of the README (its secondary edition is `README_en-US.md`, linked from it; the owner's decision of 2026-12-06). Chinese may appear nowhere else, tests included (the owner's Chinese documents live under `.local/`) | `node scripts/check-english.mjs` exempts those files by path, the root `README.md` by its exact name; the `docs` gate of `node scripts/verify-all.mjs` | enforced |
 | Code comments are English | the global agent rule on this machine; drc-review | by review |
 | Local links in Markdown resolve | `node scripts/check-doc-links.mjs`, the `docs` gate | enforced |
 | Skill files are well formed | `python .agents/skills/drc-verify/scripts/check_skills.py`, the `docs` gate | enforced |

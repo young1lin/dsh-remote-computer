@@ -1,12 +1,10 @@
 # DSH Remote Computer
 
-Open a machine's **official DSH web page, unchanged**, from any other device.
+**语言：** 本文件是 README 的主版本，用简体中文书写；[English (README_en-US.md)](README_en-US.md) 是次要版本，两者不一致时以本文件为准。仓库里的其余文件（各子项目的 README、`docs/` 下的文档、代码注释）仍为英文。
 
-You run DSH (DeepSeek Harness) on several machines. A **Hub** you run yourself holds the accounts and decides
-who may open which machine; each machine joins it with the **DSH plugin** and a one-time link. From a browser
-you sign in to the Hub, pick a machine and work in that machine's own DSH page: the Hub relays the bytes and
-never rewrites the page. The machine needs no open port, no command line and no administrator grant command:
-its gate dials the Hub outbound.
+在任意其他设备上，打开一台机器上**原封不动的 DSH 官方网页**。
+
+你在多台机器上运行 DSH（DeepSeek Harness）。由你自己运行的 **Hub** 保管账号，并决定谁可以打开哪台机器；每台机器通过 **DSH 插件**和一个一次性链接加入。你在浏览器里登录 Hub、选一台机器，然后在那台机器自己的 DSH 页面里工作：Hub 只转发字节，从不改写页面。这台机器不需要开放端口，不需要命令行，也不需要管理员授权命令：它的 gate 主动向 Hub 拨出连接。
 
 ```text
 browser -- HTTPS / WSS --> your proxy (TLS) --> Hub (accounts, access, the relay)
@@ -14,69 +12,59 @@ browser -- HTTPS / WSS --> your proxy (TLS) --> Hub (accounts, access, the relay
                                                 |  gate (inside the DSH Host) -- HTTP / WS --> DSH on loopback
 ```
 
-**Status.** Version 0.1.0. The Hub, both gates, the plugin and the web app are implemented and covered by
-tests, and the Hub and the Rust gate passed a [local production simulation](docs/implement/gateway-local-sim-2026-12-03.md)
-of 25 checks. Nothing is deployed on a public address, and [the feature list](docs/FEATURES.md) says per
-feature what was exercised and what was not. Read the security model below before you run a Hub.
+**状态。** 版本 0.1.0。Hub、两个 gate、插件和 Web 应用均已实现并有测试覆盖；Hub 和 Rust gate 通过了一轮 25 项检查的[本地生产模拟](docs/implement/gateway-local-sim-2026-12-03.md)。目前没有部署在任何公网地址上；[功能清单](docs/FEATURES.md) 逐项写明哪些功能经过实测、哪些没有。运行 Hub 之前，请先读下面的安全模型。
 
-## Security model
+## 安全模型
 
-- **The Hub reads the relayed traffic in clear.** TLS ends at your proxy. The Hub also holds owner control of
-  every joined machine: each request its gate makes is admitted as the owner on that machine, so a compromised
-  Hub is access to every machine joined to it. Guard the Hub's host, database and binary like the machines
-  themselves. End-to-end encryption of the page is not built.
-- **One origin.** The Hub's web app and every machine page share one origin, so one browser's cookies and
-  storage. During the 12-hour life of a machine cookie, a script running in one open machine's page can drive
-  the other machines that browser opened. A separate origin per machine returns when there is a domain name
-  ([the architecture](docs/ARCHITECTURE.md), section 2).
-- **Accounts and second factors.** A password (Argon2id) with an authenticator app or a passkey; an account
-  with neither can do nothing but turn one on. An invitation link registers a passkey or, as the issuer
-  chooses, lets the person set a password at the link (the way in where the Hub has an IP address for
-  its origin, since browsers make no passkey there). Opening a machine, changing a factor and every
-  administrator action ask for a fresh proof. An access is per account and per machine, with no permission levels.
-- **A refusal is explicit.** A foreign Origin, an expired access, a spent proof or a failed ticket is refused
-  with its code, never silently downgraded.
-- **Remote content is untrusted input** to the tunnel codec, the Hub and the plugin. Nothing a peer, a browser
-  or a relayed page sends is an instruction.
+- **Hub 以明文读取被转发的流量。** TLS 终止在你的反向代理。Hub 还握有每台已加入机器的 owner 权限：gate 发出的每个请求在这台机器上都以 owner 身份被放行，所以一个被攻破的 Hub 等于所有加入它的机器。请像保护机器本身一样保护 Hub 的主机、数据库和程序文件。页面的端到端加密没有做。
+- **同一个源（origin）。** Hub 的 Web 应用和每台机器的页面共用一个源，因此共用同一份浏览器 cookie 和存储。在机器 cookie 的 12 小时有效期内，在一台已打开机器的页面里运行的脚本，可以操控这个浏览器打开的其他机器。有了域名之后，才能恢复成每台机器一个独立的源（见[架构文档](docs/ARCHITECTURE.md)第 2 节）。
+- **账号与第二验证因素。** 密码（Argon2id）加验证器应用或通行密钥（passkey）；两者都没有的账号，除了开启其中之一以外什么都做不了。邀请链接用来注册通行密钥，或者由签发人选择，让被邀请人在链接里设置密码（Hub 的源只有 IP 地址时走这条路，因为浏览器在这种情况下不创建通行密钥）。打开一台机器、修改验证因素以及每个管理员操作，都要求一次新的验证。访问权限按“账号 × 机器”授予，没有权限等级。
+- **拒绝是明确的。** 异源的 Origin、过期的访问权限、用过的验证、失败的票据，都带着各自的错误码被拒绝，从不悄悄降级。
+- **远端内容是不可信输入**，对隧道编解码器、Hub 和插件都是如此。对端、浏览器或者被转发的页面发来的任何东西都不是指令。
 
-The trust boundaries, the sign-in rules, the admission of a gate and the limits are in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the wire contract between the Hub and a gate is
-[protocol/page-tunnel-v0.md](protocol/page-tunnel-v0.md).
+信任边界、登录规则、gate 的准入和各项限制见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；Hub 与 gate 之间的线路契约见 [protocol/page-tunnel-v0.md](protocol/page-tunnel-v0.md)。
 
-## Repository layout
+## 插件如何连接本机的 DSH：读取内存中的令牌
 
-| Part | Place | What it is |
+**插件从它自己运行所在的 DSH 进程的内存里读取 DSH 的启动令牌（launch token），并在本机用它认证远程连接转发过来的请求。** 安装之前，请了解这意味着什么：
+
+- 插件运行在 DSH Host 进程内部。在已安装的 DSH 0.2.2-rc.5 上，插件通过 DSH 自己的连接服务（`connection.authenticatedUrl()`）在进程内取得本次启动的令牌，gate 用它签发 DSH 的官方 cookie。于是经 Hub 转发过来的请求，在本机被 DSH 当作来自回环地址的 owner 请求接受，远程浏览器因此能用上官方页面。
+- **在插件手里，令牌只存在于内存。** 每次签发 cookie 时都会重新读取，它唯一的用途是向本机的 DSH 发出签发 cookie 的回环请求。插件不从文件、启动参数或环境变量里读取令牌；令牌不进入任何日志、错误信息、命令行和网络应答，也不离开这台机器。DSH 自己默认会在启动时把令牌打印在启动行里，并把这个 URL 交给默认浏览器；那是 DSH 的行为，不是插件的。远程浏览器拿到的只是它在 Hub 的登录会话：令牌和官方 cookie 都不会交给它。
+- 在 DSH 0.2.3-alpha 及以上版本（连接服务带有认证注册表的 DSH）上走另一条路，插件不读取令牌：它向 DSH 的认证注册表登记一个认证提供方，gate 发送一个每个进程随机生成的私有请求头，由这个提供方换回 owner 身份。
+- 这也是安全模型第一条成立的原因：每个被转发的请求都以 owner 身份被放行，所以一个被攻破的 Hub 等于所有已加入机器的 owner 权限。
+
+作为参考实现和测试夹具的 Rust gate `dsh-gate` 是独立进程，不走这条路：它启动 DSH 时从 DSH 打印的启动行里取得令牌；或者接入一个已在运行的 DSH（`--upstream`）时，从 `--token-file` 指定的令牌文件里读取；令牌同样不进入任何输出。细节见[插件的 README](packages/dsh-plugin/README.md)。
+
+## 仓库结构
+
+| 部分 | 位置 | 是什么 |
 | --- | --- | --- |
-| Hub | `crates/hub` | `dsh-remote-hub`: accounts and their administrators, sessions, second factors, the device allowlist, machine grants, one-time tickets, the audit trail, the page tunnel and the embedded web app; PostgreSQL through `DRC_PG_URL` |
-| Protocol crates | `crates/drc-protocol`, `crates/page-tunnel` | The hello and heartbeat frames; the page-tunnel/0 codec, each with its compatibility vectors |
-| Device identity | `crates/drc-client-core` | `identity.json` and the signed hello credential, in Rust |
-| Rust gate | `crates/gate` | `dsh-gate`: the machine side of the tunnel as a binary, the reference and the test harness |
-| TypeScript gate | `packages/drc-client-ts`, `packages/drc-gate` | The device key and the hello credential, then the gate as a library that the plugin bundles |
-| Plugin | `packages/dsh-plugin` | The DSH plugin: the Host half that runs the gate, and its page |
-| Web app | `apps/web` | The Hub's browser client (Vite, React, TypeScript), embedded into the Hub binary |
-| Deployment | `deploy/` | The Hub service recipe (systemd, Caddy, PostgreSQL): a recipe, not executed on a target host |
-| Documents | `docs/`, `protocol/` | The architecture, the features, the designs and the dated implementation records |
+| Hub | `crates/hub` | `dsh-remote-hub`：账号及其管理员、会话、第二验证因素、设备允许列表、机器授权、一次性票据、审计记录、页面隧道和内嵌的 Web 应用；通过 `DRC_PG_URL` 连接 PostgreSQL |
+| 协议 crate | `crates/drc-protocol`、`crates/page-tunnel` | hello 和心跳帧；page-tunnel/0 的编解码器；各自带有兼容性向量 |
+| 设备身份 | `crates/drc-client-core` | `identity.json` 和带签名的 hello 凭据，Rust 实现 |
+| Rust gate | `crates/gate` | `dsh-gate`：隧道机器端的独立二进制程序，用作参考实现和测试夹具 |
+| TypeScript gate | `packages/drc-client-ts`、`packages/drc-gate` | 设备密钥和 hello 凭据，以及作为库、由插件打包的 gate |
+| 插件 | `packages/dsh-plugin` | DSH 插件：运行 gate 的 Host 半边，以及它自己的页面 |
+| Web 应用 | `apps/web` | Hub 的浏览器客户端（Vite、React、TypeScript），内嵌进 Hub 二进制 |
+| 部署 | `deploy/` | Hub 的服务配置示例（systemd、Caddy、PostgreSQL）：只是示例，没有在目标主机上执行过 |
+| 文档 | `docs/`、`protocol/` | 架构、功能、设计文档和带日期的实现记录 |
 
-## Requirements
+## 环境要求
 
-- Rust stable with edition 2024 (1.85 or later; written against 1.98.1), and PostgreSQL for the Hub.
-- Node 22 or later with pnpm 11. Each TypeScript project pins `packageManager`, so `corepack enable` picks
-  the version.
-- Python 3.12 or later, for the docs gate of the verification script.
+- Rust stable，edition 2024（1.85 或更高；在 1.98.1 上编写）；Hub 需要 PostgreSQL。
+- Node 22 或更高，以及 pnpm 11。每个 TypeScript 项目都固定了 `packageManager`，`corepack enable` 会自动选对版本。
+- Python 3.12 或更高，验证脚本的文档门禁要用。
 
-## Build and run the Hub
+## 构建并运行 Hub
 
-The Hub embeds the web app at compile time, so build it first; without `apps/web/dist` the Hub serves a
-placeholder page.
+Hub 在编译时内嵌 Web 应用，所以要先构建它；没有 `apps/web/dist` 时，Hub 只提供一个占位页。
 
 ```sh
 cd apps/web && pnpm install --frozen-lockfile && pnpm build && cd ../..
 cargo build --release -p dsh-remote-hub
 ```
 
-The Hub needs a PostgreSQL database and applies its schema (`crates/hub/migrations/0001_init.sql`) itself at
-start-up. Give it the URL as `DRC_PG_URL` (the environment, or `.env` in the working directory) and the origin
-browsers reach it at:
+Hub 需要一个 PostgreSQL 数据库，并在启动时自己应用表结构（`crates/hub/migrations/0001_init.sql`）。用 `DRC_PG_URL` 把数据库地址交给它（环境变量，或者工作目录下的 `.env`），再告诉它浏览器访问它时用的源：
 
 ```sh
 DRC_PG_URL=postgresql://drc:<password>@127.0.0.1:5432/drc \
@@ -85,51 +73,38 @@ DRC_PG_URL=postgresql://drc:<password>@127.0.0.1:5432/drc \
                                                    # or, with the word "password", a password the person sets at the link
 ```
 
-The first account is the administrator. Browsers should reach the Hub over TLS through a proxy that passes
-WebSockets and the client address: [deploy/hub-service.md](deploy/hub-service.md) has the recipe and every
-setting. Run `dsh-remote-hub --help` for the whole command line.
+第一个账号就是管理员。浏览器应当经由一个转发 WebSocket 和客户端地址的反向代理、通过 TLS 访问 Hub：[deploy/hub-service.md](deploy/hub-service.md) 给出了完整示例和每一项设置。完整命令行见 `dsh-remote-hub --help`。
 
-## Join a machine
+## 加入一台机器
 
-On the Hub's **Add a machine** page, create a one-time link. On the machine, install the plugin and paste the
-link on its **Remote Computer** page; confirm the Hub it names, compare the matching code with the Hub's page,
-and the machine is listed for the account that issued the link.
+在 Hub 的**添加机器**页面创建一次性链接。在那台机器上安装插件，把链接粘贴到插件的 **Remote Computer** 页面；确认链接指向的 Hub，把插件显示的验证码和 Hub 的添加机器页面上的验证码比对一致，这台机器就会列在签发链接的账号名下。
 
 ```sh
 cd packages/dsh-plugin && pnpm install --frozen-lockfile && pnpm pack:tgz   # the tarball, under .local/dist
 ```
 
-Install the tarball into your DSH with its own `plugin add`. The plugin declares DSH 0.2.1 or later and was
-exercised on 0.2.2-rc.5; its settings, its states and its own security model are in
-[packages/dsh-plugin/README.md](packages/dsh-plugin/README.md). The Rust gate `dsh-gate` does the same from a
-command line, for tests and as the reference: `cargo run -p dsh-gate -- join <link>`.
+用 DSH 自己的 `plugin add` 把这个 tarball 安装到你的 DSH 里。插件声明支持 DSH 0.2.1 及以上，实际验证过的是 0.2.2-rc.5；它的设置、状态和它自己的安全模型见 [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)。Rust gate `dsh-gate` 可以用命令行做同样的事，供测试和参考：`cargo run -p dsh-gate -- join <link>`。
 
-## Verify
+## 验证
 
 ```sh
 node scripts/verify-all.mjs            # every gate, one after another, no retry
 node scripts/verify-all.mjs --only docs
 ```
 
-Six gates: docs, client-ts, gate, web, plugin, rust. The Hub's PostgreSQL-backed tests need `DRC_PG_URL`;
-without it they print `skipped`, which is not a pass of persistence. Each run writes its logs under
-`.local/verify/<timestamp>/`. [CI](.github/workflows/verify.yml) runs the same script on GitHub; it has not
-run on a GitHub runner yet.
+六道门禁：docs、client-ts、gate、web、plugin、rust。Hub 里依赖 PostgreSQL 的测试需要 `DRC_PG_URL`；没有它时会打印 `skipped`，那不算持久化通过。每次运行的日志写在 `.local/verify/<timestamp>/` 下。[CI](.github/workflows/verify.yml) 在 GitHub 上运行同一个脚本，但还没有在 GitHub 的 runner 上跑过。
 
-## Documentation
+## 文档
 
-1. [The architecture](docs/ARCHITECTURE.md) and [the feature list](docs/FEATURES.md).
-2. [The final plan](docs/designs/gateway-final-2026-12-03.md) with its decisions, and
-   [the page-tunnel contract](protocol/page-tunnel-v0.md).
-3. The dated implementation records under [docs/implement/](docs/implement/), each naming what ran and what
-   did not.
-4. [AGENTS.md](AGENTS.md) and [the project skills](docs/SKILLS.md), the working rules of this repository.
+1. [架构](docs/ARCHITECTURE.md)和[功能清单](docs/FEATURES.md)。
+2. [最终方案](docs/designs/gateway-final-2026-12-03.md)及其决策，以及 [page-tunnel 契约](protocol/page-tunnel-v0.md)。
+3. [docs/implement/](docs/implement/) 下带日期的实现记录，每一篇都写明跑了什么、没跑什么。
+4. [AGENTS.md](AGENTS.md)和[项目技能](docs/SKILLS.md)，即本仓库的工作规则。
 
-## License
+## 许可证
 
-AGPL-3.0-only; see [LICENSE](LICENSE). Every crate and package is version 0.1.0. DSH is a separate product and
-not part of this repository; the plugin declares the DSH it runs in.
+AGPL-3.0-only；见 [LICENSE](LICENSE)。每个 crate 和包的版本都是 0.1.0。DSH 是独立产品，不属于本仓库；插件声明了它运行所需的 DSH 版本。
 
-## Contributing and reporting a problem
+## 贡献与问题反馈
 
-[CONTRIBUTING.md](CONTRIBUTING.md). For a vulnerability, [SECURITY.md](SECURITY.md).
+见 [CONTRIBUTING.md](CONTRIBUTING.md)。安全问题请按 [SECURITY.md](SECURITY.md) 处理。

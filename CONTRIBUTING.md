@@ -7,7 +7,8 @@ of this repository, and [docs/SKILLS.md](docs/SKILLS.md) lists the project skill
 
 - Say what problem or goal the change serves and what you ran. A change to the wire contract updates
   [protocol/page-tunnel-v0.md](protocol/page-tunnel-v0.md) and its implementation record together.
-- Repository files are English only, code comments included.
+- Repository files are English only, code comments included. The one document in Chinese is the root `README.md`, the primary
+  edition of the README; `README_en-US.md` is its English edition. Every other README and document is English.
 - A local link in Markdown must resolve, and the project skills must stay well formed; the docs gate checks
   both.
 

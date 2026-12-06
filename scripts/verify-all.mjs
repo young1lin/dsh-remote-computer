@@ -13,7 +13,7 @@
 // skipped, 1 when one failed, 2 on a usage error.
 //
 // Gates, in run order (each gate is its own group; `all` selects every gate):
-//   docs       scripts/check-doc-links.mjs, scripts/check-english.mjs and
+//   docs       scripts/check-doc-links.mjs, scripts/check-english.mjs (the scan and its --self-test) and
 //              .agents/skills/drc-verify/scripts/check_skills.py: local links, English-only files,
 //              well-formed skills. Light: it runs first.
 //   client-ts  packages/drc-client-ts: tsc.
@@ -104,6 +104,7 @@ const gates = [
     steps: () => [
       { label: 'check-doc-links', cmd: node, args: ['scripts/check-doc-links.mjs'], cwd: repo },
       { label: 'check-english', cmd: node, args: ['scripts/check-english.mjs'], cwd: repo },
+      { label: 'check-english-self-test', cmd: node, args: ['scripts/check-english.mjs', '--self-test'], cwd: repo },
       { label: 'check_skills.py', cmd: cfg.python, args: ['.agents/skills/drc-verify/scripts/check_skills.py'], cwd: repo },
     ],
   },
