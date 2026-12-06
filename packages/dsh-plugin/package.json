@@ -5,6 +5,23 @@
   "type": "module",
   "license": "AGPL-3.0-only",
   "author": "young1lin",
+  "homepage": "https://github.com/young1lin/dsh-remote-computer#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/young1lin/dsh-remote-computer.git",
+    "directory": "packages/dsh-plugin"
+  },
+  "bugs": { "url": "https://github.com/young1lin/dsh-remote-computer/issues" },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "remote-computer",
+    "tunnel"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "main": "./dist/bundle/index.js",
   "exports": {
     ".": "./dist/bundle/index.js",
@@ -27,7 +44,8 @@
   "files": [
     "dist/bundle",
     "cordis.patch.yml",
-    "icon.svg"
+    "icon.svg",
+    "LICENSE"
   ],
   "icon": "./icon.svg",
   "scripts": {
