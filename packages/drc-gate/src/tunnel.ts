@@ -10,7 +10,7 @@
 // access-revoked is reported, and revokeAccess() sends revoke-access, queued while the tunnel is
 // down and sent first at the next tunnel-ready, as the Rust gate's control channel does.
 import type { HelloAuth, HelloAuthFields, HelloSigner } from '@dsh-remote-computer/client-ts/shared/hello-auth'
-import { CAPABILITY, limitsOf, machineMessage, parseConnectionMessage, type TunnelReady } from './codec/connection.js'
+import { CAPABILITY, limitsOf, machineMessage, maxMessageBytesOf, parseConnectionMessage, type TunnelReady } from './codec/connection.js'
 import { decodeErrorText, decodeWithLimits, encode, peek, type DecodeError, type Frame } from './codec/frame.js'
 import { closeReason, type OpenRequest } from './codec/payload.js'
 import { AsyncQueue } from './async-queue.js'
@@ -307,7 +307,7 @@ export class TunnelClient {
     const parsed = parseConnectionMessage(JSON.stringify(ready.value))
     if (!parsed.ok || parsed.value.t !== 'tunnel-ready') return { kind: 'failed', reason: `the Hub's tunnel-ready is not the contract's shape: ${parsed.ok ? 'not a tunnel-ready' : parsed.error}` }
     const limits = parsed.value
-    this.log.info(`tunnel ready (heartbeat ${limits.heartbeatMs} ms, at most ${limits.maxStreams} streams, header ${limits.maxHeaderBytes} bytes, data ${limits.maxDataBytes} bytes)`)
+    this.log.info(`tunnel ready (heartbeat ${limits.heartbeatMs} ms, at most ${limits.maxStreams} streams, header ${limits.maxHeaderBytes} bytes, data ${limits.maxDataBytes} bytes, a WebSocket message at most ${maxMessageBytesOf(limits) ?? 'one data frame, no pieces'})`)
     this.options.onReady?.(limits)
     return this.serve(socket, limits)
   }
@@ -403,6 +403,8 @@ export class TunnelClient {
       const ctx: StreamCtx = {
         upstream: this.options.upstream,
         limits,
+        // Only a Hub that announced it joins data-more pieces (the contract, 2026-12-07).
+        maxMessageBytes: maxMessageBytesOf(ready),
         log: this.log,
         send: (frame) => {
           if (settled || this.stopped) return false
@@ -488,8 +490,9 @@ export class TunnelClient {
       this.log.warn(`the Hub sent a frame the codec refused; ignored: ${decodeErrorText(error)}`)
       return
     }
-    const which = header.value.type === 'data' ? 'maxDataBytes' : 'maxHeaderBytes'
-    const max = header.value.type === 'data' ? ctx.limits.maxDataBytes : ctx.limits.maxHeaderBytes
+    const payloadLimited = header.value.type === 'data' || header.value.type === 'data-more'
+    const which = payloadLimited ? 'maxDataBytes' : 'maxHeaderBytes'
+    const max = payloadLimited ? ctx.limits.maxDataBytes : ctx.limits.maxHeaderBytes
     ctx.close(header.value.stream, 'limit', `${header.value.type} over ${which} ${max}`)
     this.dropStream(header.value.stream)
   }

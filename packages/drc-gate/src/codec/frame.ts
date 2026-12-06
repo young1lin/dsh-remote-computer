@@ -14,10 +14,10 @@ export const HEADER_BYTES = 5
  * makes the frame an unknown type. */
 export const TEXT_BIT = 0x80
 
-export type FrameType = 'open' | 'head' | 'data' | 'end' | 'close' | 'credit' | 'ping' | 'pong'
+export type FrameType = 'open' | 'head' | 'data' | 'end' | 'close' | 'credit' | 'ping' | 'pong' | 'data-more'
 
 /** Every type, in wire order. */
-export const FRAME_TYPES: readonly FrameType[] = ['open', 'head', 'data', 'end', 'close', 'credit', 'ping', 'pong']
+export const FRAME_TYPES: readonly FrameType[] = ['open', 'head', 'data', 'end', 'close', 'credit', 'ping', 'pong', 'data-more']
 
 /** A stream id: 1..=2^32-1 on every frame but ping and pong, which carry 0. */
 export type StreamId = number
@@ -31,6 +31,9 @@ export type Frame =
   | { type: 'open'; stream: StreamId; request: OpenRequest }
   | { type: 'head'; stream: StreamId; head: ResponseHead }
   | { type: 'data'; stream: StreamId; text: boolean; payload: Uint8Array }
+  /** Type 9, gate -> Hub: a piece of a WebSocket message whose remaining pieces follow; the
+   * message ends with a `data` frame that gives its kind (the contract, 2026-12-07). */
+  | { type: 'data-more'; stream: StreamId; payload: Uint8Array }
   | { type: 'end'; stream: StreamId }
   | { type: 'close'; stream: StreamId; reason: CloseReason }
   | { type: 'credit'; stream: StreamId; bytes: number }
@@ -82,6 +85,8 @@ export function typeFromWireByte(byte: number): { type: FrameType; text: boolean
       return { type: 'data', text: false }
     case 0x03 | TEXT_BIT:
       return { type: 'data', text: true }
+    case 0x09:
+      return { type: 'data-more', text: false }
     case 0x04:
       return { type: 'end', text: false }
     case 0x05:
@@ -130,6 +135,7 @@ export function encode(frame: Frame): Uint8Array {
       payload = utf8Encode(closeReasonJson(frame.reason))
       break
     case 'data':
+    case 'data-more':
       payload = frame.payload
       break
     case 'credit':
@@ -215,6 +221,11 @@ function decodePayload(header: Header): Result<Frame, DecodeError> {
       const id = streamId()
       if (!id.ok) return id
       return ok({ type: 'data', stream: id.value, text, payload: payload.slice() })
+    }
+    case 'data-more': {
+      const id = streamId()
+      if (!id.ok) return id
+      return ok({ type: 'data-more', stream: id.value, payload: payload.slice() })
     }
     case 'open':
     case 'head':

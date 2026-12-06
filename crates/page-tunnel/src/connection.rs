@@ -43,6 +43,11 @@ pub enum ConnectionMessage {
         max_header_bytes: u32,
         /// One data frame at most this many bytes.
         max_data_bytes: u32,
+        /// One WebSocket message at most this many bytes, its `data-more` pieces joined. Absent
+        /// from a Hub that predates the pieces: a gate that reads none never sends a
+        /// `data-more` frame (such a Hub closes the tunnel on an unknown type).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_message_bytes: Option<u32>,
     },
     /// Hub -> gate after `tunnel-ready`: the account confirmed the join by the matching code,
     /// so the grant stands from now - until `grant_expires_at_ms` (never when `null`).
@@ -72,13 +77,32 @@ impl ConnectionMessage {
         ConnectionMessage::Machine { id: id.into(), name: name.into(), capabilities }
     }
 
-    /// The Hub's answer with the contract's defaults (contract: "Connection").
+    /// The Hub's answer with the contract's defaults, as a Hub that predates the message
+    /// pieces sends it: no `maxMessageBytes` (contract: "Connection").
     pub fn tunnel_ready() -> ConnectionMessage {
         ConnectionMessage::TunnelReady {
             heartbeat_ms: DEFAULT_HEARTBEAT_MS,
             max_streams: DEFAULT_MAX_STREAMS,
             max_header_bytes: DEFAULT_MAX_HEADER_BYTES,
             max_data_bytes: DEFAULT_MAX_DATA_BYTES,
+            max_message_bytes: None,
+        }
+    }
+
+    /// The Hub's answer with the contract's defaults and the most bytes one WebSocket message may
+    /// take: the field's presence tells a gate that this Hub joins `data-more` pieces (contract:
+    /// "Connection", 2026-12-07).
+    pub fn tunnel_ready_with(max_message_bytes: Option<u32>) -> ConnectionMessage {
+        let ConnectionMessage::TunnelReady { heartbeat_ms, max_streams, max_header_bytes, max_data_bytes, .. } = ConnectionMessage::tunnel_ready() else { unreachable!("tunnel_ready() is a TunnelReady") };
+        ConnectionMessage::TunnelReady { heartbeat_ms, max_streams, max_header_bytes, max_data_bytes, max_message_bytes }
+    }
+
+    /// The most bytes one WebSocket message may take when the tunnel announced it: `Some` only
+    /// for a `tunnel-ready` that carries `maxMessageBytes`.
+    pub fn max_message_bytes(&self) -> Option<u32> {
+        match self {
+            ConnectionMessage::TunnelReady { max_message_bytes, .. } => *max_message_bytes,
+            _ => None,
         }
     }
 
@@ -103,6 +127,22 @@ mod tests {
         assert_eq!(serde_json::to_string(&ConnectionMessage::tunnel_ready()).unwrap(), r#"{"t":"tunnel-ready","heartbeatMs":15000,"maxStreams":256,"maxHeaderBytes":65536,"maxDataBytes":1048576}"#);
         assert_eq!(serde_json::from_str::<ConnectionMessage>(r#"{"t":"tunnel-ready","heartbeatMs":15000,"maxStreams":256,"maxHeaderBytes":65536,"maxDataBytes":1048576}"#).unwrap(), ConnectionMessage::tunnel_ready());
         assert_eq!(serde_json::from_str::<ConnectionMessage>(&serde_json::to_string(&machine).unwrap()).unwrap(), machine);
+    }
+
+    /// `maxMessageBytes` (2026-12-07): absent from an older Hub and on the wire only when set;
+    /// its presence, not its value, is what lets a gate send `data-more` pieces.
+    #[test]
+    fn the_message_cap_is_absent_unless_the_hub_announces_it() {
+        assert_eq!(ConnectionMessage::tunnel_ready().max_message_bytes(), None);
+        let with = ConnectionMessage::tunnel_ready_with(Some(crate::DEFAULT_MAX_MESSAGE_BYTES));
+        assert_eq!(serde_json::to_string(&with).unwrap(), r#"{"t":"tunnel-ready","heartbeatMs":15000,"maxStreams":256,"maxHeaderBytes":65536,"maxDataBytes":1048576,"maxMessageBytes":16777216}"#);
+        assert_eq!(serde_json::from_str::<ConnectionMessage>(&serde_json::to_string(&with).unwrap()).unwrap(), with);
+        assert_eq!(with.max_message_bytes(), Some(crate::DEFAULT_MAX_MESSAGE_BYTES));
+        // The field before the pieces existed: the same text as tunnel_ready() writes.
+        assert_eq!(serde_json::from_str::<ConnectionMessage>(r#"{"t":"tunnel-ready","heartbeatMs":15000,"maxStreams":256,"maxHeaderBytes":65536,"maxDataBytes":1048576}"#).unwrap(), ConnectionMessage::tunnel_ready());
+        // A malformed cap is refused, like a malformed limit: the gate treats a ready it cannot read as no tunnel.
+        assert!(serde_json::from_str::<ConnectionMessage>(r#"{"t":"tunnel-ready","heartbeatMs":15000,"maxStreams":256,"maxHeaderBytes":65536,"maxDataBytes":1048576,"maxMessageBytes":"big"}"#).is_err());
+        assert_eq!(with.limits(), Some(Limits::DEFAULT));
     }
 
     #[test]

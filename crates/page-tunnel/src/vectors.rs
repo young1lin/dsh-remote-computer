@@ -259,6 +259,8 @@ pub fn golden() -> Vectors {
         Case::valid("data binary", &Frame::Data { stream: id(9), text: false, payload: Bytes::from_static(&[0xde, 0xad, 0xbe, 0xef, 0x00]) }, Some("type byte 0x03")),
         Case::valid("data text", &Frame::Data { stream: id(9), text: true, payload: Bytes::from_static(b"hello\n") }, Some("type byte 0x83: the text bit marks a text WebSocket message")),
         Case::valid("data empty", &Frame::Data { stream: id(9), text: false, payload: Bytes::new() }, None),
+        Case::valid("data-more", &Frame::DataMore { stream: id(9), payload: Bytes::from_static(b"hel") }, Some("type byte 0x09: a piece of a WebSocket message, the kind given by the final data frame")),
+        Case::valid("data-more empty", &Frame::DataMore { stream: id(9), payload: Bytes::new() }, None),
         Case::valid("end", &Frame::End { stream: id(511) }, Some("stream id 0x000001ff: big-endian, above 255")),
         Case::valid("credit", &Frame::Credit { stream: id(0x0102_0304), bytes: 0x0001_0000 }, Some("stream id 01 02 03 04 and 65 536 more bytes: both fields big-endian")),
         Case::valid("close revoked", &Frame::Close { stream: id(42), reason: close(CloseCode::Revoked, "device revoked") }, None),
@@ -276,7 +278,9 @@ pub fn golden() -> Vectors {
         Case::invalid("type byte only", &[0x07], kind(DecodeError::TooShort { got: 1 }), None),
         Case::invalid("header one byte short", &[0x07, 0, 0, 0], kind(DecodeError::TooShort { got: 4 }), None),
         Case::invalid("type 0", &raw(0x00, 0, b""), kind(DecodeError::UnknownType(0)), None),
-        Case::invalid("type 9", &raw(0x09, 0, b""), kind(DecodeError::UnknownType(9)), None),
+        Case::invalid("type 10", &raw(0x0a, 0, b""), kind(DecodeError::UnknownType(10)), None),
+        Case::invalid("text bit on a data-more", &raw(0x89, 1, b"x"), kind(DecodeError::UnknownType(0x89)), Some("0x80 is only legal on data")),
+        Case::invalid("data-more with stream id 0", &raw(0x09, 0, b"x"), kind(DecodeError::StreamId { ty: FrameType::DataMore, stream: 0 }), None),
         Case::invalid("type 0xff", &raw(0xff, 0, b""), kind(DecodeError::UnknownType(0xff)), None),
         Case::invalid("text bit on an open", &raw(0x81, 1, b"{}"), kind(DecodeError::UnknownType(0x81)), Some("0x80 is only legal on data")),
         Case::invalid("open with stream id 0", &raw(0x01, 0, br#"{"method":"GET","path":"/","headers":[]}"#), kind(DecodeError::StreamId { ty: FrameType::Open, stream: 0 }), None),
@@ -296,9 +300,11 @@ pub fn golden() -> Vectors {
         Case::invalid("close without a message", &raw(0x05, 1, br#"{"code":"revoked"}"#), bad_json(FrameType::Close), None),
     ]);
     let over_data = encode(&Frame::Data { stream: id(1), text: false, payload: vec![0u8; 9].into() });
+    let over_piece = encode(&Frame::DataMore { stream: id(1), payload: vec![0u8; 9].into() });
     let over_open = raw(0x01, 1, &[b'{'; 17]);
     cases.extend([
         Case::invalid("data over maxDataBytes", &over_data, over_limit(FrameType::Data), Some("under limits maxHeaderBytes 16, maxDataBytes 8")).limited(small),
+        Case::invalid("data-more over maxDataBytes", &over_piece, over_limit(FrameType::DataMore), Some("a piece is bounded like a data frame")).limited(small),
         Case::invalid("open over maxHeaderBytes", &over_open, over_limit(FrameType::Open), Some("refused before the JSON is parsed")).limited(small),
     ]);
     Vectors { protocol: VERSION.to_owned(), note: FILE_NOTE.to_owned(), cases }

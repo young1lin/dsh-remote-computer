@@ -32,9 +32,12 @@ browser --HTTP/WS--> Hub (public, account auth) --page-tunnel/0 WS--> gate (mach
   the gate sends a text frame
   `{"t":"machine","id":"<deviceId>","name":"<display name>","capabilities":{<free JSON>}}` and the
   Hub answers a text frame `{"t":"tunnel-ready","heartbeatMs":15000,"maxStreams":256,
-  "maxHeaderBytes":65536,"maxDataBytes":1048576}`, or closes with 1008 and a reason. The machine
-  id is the gate's device key id; the Hub keeps one tunnel per machine id (a second tunnel
-  replaces the first).
+  "maxHeaderBytes":65536,"maxDataBytes":1048576,"maxMessageBytes":16777216}`, or closes with 1008
+  and a reason. The machine id is the gate's device key id; the Hub keeps one tunnel per machine
+  id (a second tunnel replaces the first). `maxMessageBytes` (2026-12-07) is the most bytes one
+  WebSocket message may take, and its presence is the Hub's promise to join `data-more` pieces
+  (below). A Hub built before 2026-12-07 sends none: such a Hub closes the whole tunnel with 1008
+  on a `data-more` frame, so a gate that received no `maxMessageBytes` must never send one.
 - Both sides send a binary frame `ping` (type 7) every `heartbeatMs`; a `pong` (type 8) must come
   back within 2 heartbeats or the tunnel is closed and reopened with backoff (1 s, doubling,
   capped at 30 s). Every stream dies with the tunnel.
@@ -155,7 +158,7 @@ Every binary WebSocket message is one frame, big-endian:
 
 | Offset | Size | Field |
 | --- | --- | --- |
-| 0 | 1 | type: 1 open, 2 head, 3 data, 4 end, 5 close, 6 credit, 7 ping, 8 pong; bit 7 (0x80) on data marks a text WebSocket frame, off marks binary. The bit is only legal on data; any other type byte is an unknown type |
+| 0 | 1 | type: 1 open, 2 head, 3 data, 4 end, 5 close, 6 credit, 7 ping, 8 pong, 9 data-more (2026-12-07); bit 7 (0x80) on data marks a text WebSocket frame, off marks binary. The bit is only legal on data; on any other type (data-more included) and for any other type byte the frame is an unknown type |
 | 1 | 4 | stream id (u32), exactly 0 on ping and pong and non-zero on every other type; either rule broken refuses the frame |
 | 5 | rest | payload |
 
@@ -163,7 +166,8 @@ Every binary WebSocket message is one frame, big-endian:
 | --- | --- | --- |
 | open | Hub -> gate | UTF-8 JSON `{"method":"GET","path":"/api/x?y=1","headers":[["name","value"],...]}` (path and query only, never an absolute URL; no body here) |
 | head | gate -> Hub | UTF-8 JSON `{"status":200,"headers":[["name","value"],...]}`; for a WebSocket upgrade `status` is 101 |
-| data | both | raw bytes: request body, response body chunk, or one WebSocket message (text or binary by the type bit) |
+| data | both | raw bytes: request body, response body chunk, or one WebSocket message (text or binary by the type bit); after data-more pieces on a WebSocket stream, the last piece of that message, and its bit is the kind of the whole message |
+| data-more | gate -> Hub | raw bytes: a piece of a WebSocket message of the gate's that did not fit one `data` frame, with more to follow (2026-12-07). No type bit: the kind of the message is the final `data` frame's. On an HTTP stream a receiver treats it as `data` |
 | end | both | empty: the sender finished this direction (request body complete, response complete) |
 | close | both | UTF-8 JSON `{"code":"revoked\|aborted\|limit\|upstream_error","message":"..."}`; the stream is gone in both directions |
 | credit | both | u32: additional bytes the peer may send on this stream |
@@ -178,6 +182,26 @@ Every field of the three JSON payloads (`open`, `head`, `close`) is required; un
   right after `open`.
 - A WebSocket upgrade is an `open` whose `headers` carry the pair `upgrade: websocket` (there is no separate field); the gate answers `head` 101,
   then every WebSocket message is one `data` frame in either direction; `close` ends it.
+- Message pieces (2026-12-07): a WebSocket message of the gate's larger than one `data` frame
+  travels as `data-more` pieces closed by one `data` frame whose payload is the last piece and
+  whose type bit is the kind of the whole message. The Hub sends nothing of it to the browser
+  until that final `data` frame, then one whole message; the pieces may cut a multi-byte UTF-8
+  character, so a text message is judged UTF-8 whole and is binary when it is not. An `end`, a
+  `close` or the tunnel's end before the final frame discards the pieces. Every piece takes
+  credit and is bounded by `maxDataBytes` like a `data` frame; `credit`, `ping` and `pong` may
+  come between two pieces. Only the gate sends pieces: a browser's message is bounded by one
+  `data` frame; a Hub receives one on a WebSocket stream as a piece of the message being sent
+  (above) and on an HTTP stream as body bytes; a gate or an HTTP body reader that receives one
+  treats it as `data`.
+  `tunnel-ready` carried `maxMessageBytes`; without it a gate never splits a message, and a
+  message it cannot send as one `data` frame closes the stream with `limit`: one over
+  `maxDataBytes`, and one the credit does not cover at that moment, for the Hub grants credit
+  when it receives a frame and a gate that holds a whole message and waits would wait for
+  nothing (below, flow control). With the cap announced, the final `data` frame goes out only
+  when the credit covers it, and a message the credit does not cover starts at once as pieces
+  of what the credit allows. A message over `maxMessageBytes` closes the stream with `limit` on
+  either side: the gate before sending a piece, the Hub when its pieces run past the cap.
+  either side: the gate before sending a piece, the Hub when its pieces run past the cap.
 - A `close` for a stream that is already gone is ignored on both sides (the Hub's close after the
   gate's `end` is normal bookkeeping, not an error).
 - A frame that does not decode for a reason other than a limit: the Hub closes the tunnel with
@@ -193,12 +217,17 @@ Every field of the three JSON payloads (`open`, `head`, `close`) is required; un
   `origin` and `referer` to that authority, `cookie` to the official cookie (the browser's
   cookie is dropped). The gate strips `set-cookie` from what goes back.
 - Flow control: each side starts a stream with 1 MiB of credit; the receiver grants more with
-  `credit` once half is consumed. A sender never exceeds the credit it has, and splits a body
-  longer than `maxDataBytes` into several `data` frames (a sender that waits for credit while
-  holding an unsplittable chunk deadlocks on its own window).
-- Limits (from `welcome`): at most `maxStreams` concurrent streams per tunnel, header JSON at
-  most `maxHeaderBytes`, one `data` frame at most `maxDataBytes`. Over the limit: `close` with
-  `limit`.
+  `credit` once half is consumed, and only after it received a frame: a sender that waits for
+  credit sends nothing, so nothing comes. A sender never exceeds the credit it has, and splits a
+  body longer than `maxDataBytes` into several `data` frames; a sender that waits for credit
+  while holding a chunk it cannot split deadlocks on its own window, so it does not: the chunk
+  goes out in pieces, or the stream closes with `limit`. A WebSocket message is the one
+  thing a sender must not cut into `data` frames: it goes as `data-more` pieces closed by a
+  `data` frame, or whole (above).
+- Limits (from `tunnel-ready`): at most `maxStreams` concurrent streams per tunnel, header JSON at
+  most `maxHeaderBytes`, one `data` or `data-more` frame at most `maxDataBytes`, one WebSocket
+  message at most `maxMessageBytes` (when announced; without it a message is bounded by
+  `maxDataBytes`). Over the limit: `close` with `limit`.
 
 ## What the Hub checks
 
@@ -270,9 +299,12 @@ The two text frames after the standard `hello` and `welcome` (`machine`, `tunnel
 
 ## Vectors
 
-`crates/page-tunnel/vectors/v0.json` holds golden frames: every type, a text and a binary
-data frame, a stream id above 255, a close with each code. The codec's unit tests decode and
-re-encode them byte for byte; the Hub and the gate tests use the same vectors.
+`crates/page-tunnel/vectors/v0.json` holds golden frames: every type (data-more and an empty
+data-more since 2026-12-07), a text and a binary data frame, a stream id above 255, a close with
+each code, and the refusals (the text bit on a data-more among them since 2026-12-07). The
+codec's unit tests decode and re-encode them byte for byte; the Hub, the Rust gate and the
+TypeScript gate tests use the same vectors. Regenerate with
+`cargo run -p page-tunnel --example gen-vectors` and check with `-- --check`.
 
 ## Changes
 
@@ -296,6 +328,15 @@ time; the version string `page-tunnel/0` in `hello` and `welcome` changes with i
   changed in the same night: the enter ticket is bound to the Hub session that asked for it; a
   stream revoked under way answers 403 `access_revoked`; the gate skips the Hub's room roster
   before `tunnel-ready`; the gate exits immediately. No frame change.
+- 2026-12-07: the WebSocket message boundary. Frame type 9 `data-more`: a piece of a message
+  of the gate's, closed by a `data` frame that is the last piece and names the kind; the Hub
+  joins the pieces and the browser gets one whole message, never a truncated one.
+  `tunnel-ready` gains the optional `maxMessageBytes` (default 16 MiB), whose absence is a Hub
+  built before this day: such a Hub closes the tunnel on a `data-more` frame, so a gate sends
+  pieces only when the cap was announced. A message over the cap closes its stream with `limit`.
+  The Hub, the Rust gate and the TypeScript gate change together; the version string stays
+  `page-tunnel/0` (a gate and a Hub of either build still interwork, by the rule above). The
+  record: [tunnel-ws-message-boundary-2026-12-07.md](../docs/implement/tunnel-ws-message-boundary-2026-12-07.md).
 - 2026-12-06: editorial. The text above states the contract as it stands and stops narrating what
   earlier builds sent or left out; the dated entries of this log are history and stay as written.
   No frame change: a hello still names `room`, and both gates still send `Home`.

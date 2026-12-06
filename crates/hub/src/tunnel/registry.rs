@@ -110,10 +110,15 @@ impl StreamKind {
 }
 
 /// What the gate sent for one stream, as the relay handler receives it.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum StreamEvent {
     Head(ResponseHead),
     Data { text: bool, payload: Bytes },
+    /// A piece of a WebSocket message whose remaining pieces follow (the contract of
+    /// 2026-12-07): the consumer joins the pieces, and the final `data` frame's text bit
+    /// decides whether the whole is text. Queued for a WebSocket stream only: an HTTP body has
+    /// no message boundary, so a piece there becomes `Data` ([`Tunnels::inbound`]).
+    DataMore { payload: Bytes },
     /// The gate finished this direction.
     End,
     /// The stream is over: `by_hub` when the Hub ended it (a revocation, a limit, a timeout,
@@ -488,15 +493,22 @@ impl Tunnels {
         Ok(StreamHandle { id, machine: handle, rx, credit: send_credit })
     }
 
-    /// A frame the gate sent for one of its streams (head, data, end). Data consumes the gate's
-    /// credit and earns it `credit` frames back; a gate over its credit, or a browser side that
-    /// stopped reading, closes the stream.
+    /// A frame the gate sent for one of its streams (head, data, data-more, end). Data and
+    /// pieces consume the gate's credit and earn it `credit` frames back; a gate over its
+    /// credit, or a browser side that stopped reading, closes the stream.
     pub fn inbound(&self, machine_id: &str, stream: u32, event: StreamEvent) -> Inbound {
         let mut table = self.lock();
         let key = (machine_id.to_owned(), stream);
         let Some(row) = table.streams.get_mut(&key) else { return Inbound::Unknown };
+        // An HTTP body has no message boundary, so a piece means the same as a data frame there
+        // (the contract of 2026-12-07): the gates never send one, and no body reader meets one.
+        let event = match event {
+            StreamEvent::DataMore { payload } if row.kind == StreamKind::Http => StreamEvent::Data { text: false, payload },
+            event => event,
+        };
         let mut grant = None;
-        if let StreamEvent::Data { payload, .. } = &event {
+        // A piece takes credit exactly like the data it stands for.
+        if let StreamEvent::Data { payload, .. } | StreamEvent::DataMore { payload } = &event {
             match row.receive_credit.consume(payload.len() as u64) {
                 Ok(()) => grant = row.receive_credit.take_grant(),
                 Err(e) => {
@@ -849,6 +861,17 @@ mod tests {
         }
     }
 
+    /// The `credit` amounts the gate was sent so far.
+    fn gate_credits(gate: &mut mpsc::Receiver<ToGate>) -> Vec<u32> {
+        let mut credits = Vec::new();
+        while let Ok(sent) = gate.try_recv() {
+            if let ToGate::Frame(Frame::Credit { bytes, .. }) = sent {
+                credits.push(bytes);
+            }
+        }
+        credits
+    }
+
     /// The `close` frames the gate was sent so far.
     fn gate_closes(gate: &mut mpsc::Receiver<ToGate>) -> Vec<CloseReason> {
         let mut closes = Vec::new();
@@ -899,6 +922,44 @@ mod tests {
         assert_eq!(gate_closes(&mut gate).len(), 2);
         assert!(closed(&mut other).is_none(), "another account's stream lives on");
         assert_eq!(tunnels.live_streams().len(), 1);
+    }
+
+    /// The message pieces of the contract of 2026-12-07 as the registry sees them: a piece
+    /// reaches a WebSocket stream's consumer as a piece, takes credit like data and earns the
+    /// gate its `credit` frame back; past the credit it closes the stream with `limit`, like
+    /// data; on an HTTP stream it is body bytes, so no body reader ever meets a piece.
+    #[tokio::test]
+    async fn a_piece_takes_credit_like_data_and_is_body_bytes_on_an_http_stream() {
+        let tunnels = Tunnels::new();
+        let mut gate = online(&tunnels);
+        let mut page = open(&tunnels, 7, StreamKind::WebSocket, StreamEnds::new(10_000, None));
+        let mut body = open(&tunnels, 7, StreamKind::Http, StreamEnds::new(10_000, None));
+        let piece = Bytes::from_static(b"ab");
+        let piece_stream = page.id.get();
+
+        // Half the window in pieces: the grant comes back after the event, as for data.
+        assert_eq!(tunnels.inbound(MACHINE, piece_stream, StreamEvent::DataMore { payload: piece.clone() }), Inbound::Delivered);
+        assert_eq!(tunnels.inbound(MACHINE, piece_stream, StreamEvent::DataMore { payload: Bytes::from(vec![0; 32_766]) }), Inbound::Delivered);
+        assert_eq!(page.rx.try_recv().expect("the first piece"), StreamEvent::DataMore { payload: piece.clone() });
+        assert!(matches!(page.rx.try_recv(), Ok(StreamEvent::DataMore { payload }) if payload.len() == 32_766));
+        assert_eq!(gate_credits(&mut gate), [32_768], "half the 64 KiB window consumed in pieces: one grant tops it up, sent after the piece");
+        // The stream's other direction is untouched by a piece.
+        assert_eq!(page.credit.available(), 65_536);
+
+        // The final data frame is the consumer's to join; the registry only passes it on.
+        assert_eq!(tunnels.inbound(MACHINE, piece_stream, StreamEvent::Data { text: true, payload: piece.clone() }), Inbound::Delivered);
+        assert_eq!(page.rx.try_recv().expect("the last piece"), StreamEvent::Data { text: true, payload: piece });
+        // Past the credit (32_766 left, 65_537 asked): the stream closes with limit, as for data.
+        assert_eq!(tunnels.inbound(MACHINE, piece_stream, StreamEvent::DataMore { payload: Bytes::from(vec![0; 65_537]) }), Inbound::Closed(CloseCode::Limit));
+        assert!(matches!(closed(&mut page), Some(reason) if reason.code == CloseCode::Limit));
+        assert!(gate_closes(&mut gate).iter().any(|reason| reason.code == CloseCode::Limit));
+
+        // An HTTP stream: a piece is body bytes, with the credit accounted the same way.
+        assert_eq!(tunnels.inbound(MACHINE, body.id.get(), StreamEvent::DataMore { payload: Bytes::from_static(b"fir") }), Inbound::Delivered);
+        assert_eq!(body.rx.try_recv().expect("the piece as body bytes"), StreamEvent::Data { text: false, payload: Bytes::from_static(b"fir") });
+        assert!(matches!(body.rx.try_recv(), Err(_)), "nothing else was queued");
+        assert_eq!(body.credit.available(), 65_536, "the Hub's own sending credit is not the gate's");
+        assert!(tunnels.live_streams().iter().any(|(_, id, _, _)| *id == body.id.get()), "the body stream lives on");
     }
 
     #[tokio::test]

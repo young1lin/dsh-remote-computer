@@ -44,7 +44,10 @@ export async function pumpRequestBody(stream: LiveStream, id: number, body: Asyn
     const frame = await stream.inbound.next()
     if (frame === undefined) break
     switch (frame.type) {
-      case 'data': {
+      // The Hub never sends data-more on an HTTP stream; a receiver treats one as data (a body
+      // has no message boundary).
+      case 'data':
+      case 'data-more': {
         const grant = (bytes: number) => {
           window.consume(bytes)
           const amount = window.takeGrant()

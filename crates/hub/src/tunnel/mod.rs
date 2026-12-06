@@ -31,8 +31,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-pub use page_tunnel::{CAPABILITY, ConnectionMessage, DEFAULT_HEARTBEAT_MS, DEFAULT_INITIAL_CREDIT, DEFAULT_MAX_DATA_BYTES, DEFAULT_MAX_HEADER_BYTES, DEFAULT_MAX_STREAMS};
+pub use page_tunnel::{CAPABILITY, ConnectionMessage, DEFAULT_HEARTBEAT_MS, DEFAULT_INITIAL_CREDIT, DEFAULT_MAX_DATA_BYTES, DEFAULT_MAX_HEADER_BYTES, DEFAULT_MAX_MESSAGE_BYTES, DEFAULT_MAX_STREAMS};
 pub use registry::{CLOSE_ACCESS_EXPIRED, CLOSE_MACHINE_REVOKED, CLOSE_SIGN_IN_ENDED, GateSender, Inbound, MachineHandle, MachineInfo, OpenError, SendCredit, StreamEnds, StreamEvent, StreamHandle, StreamKind, StreamOwner, StreamOver, ToGate, Tunnels};
+pub use relay::CLOSE_MESSAGE_OVER_LIMIT;
 
 /// The path prefix of every machine's page: a browser reaches the machine `m1` at
 /// `<public origin>/m/m1/`.
@@ -48,8 +49,13 @@ pub struct TunnelConfig {
     pub max_streams: u32,
     /// The largest `open` / `head` payload.
     pub max_header_bytes: u32,
-    /// The largest `data` payload.
+    /// The largest `data` payload, and the largest `data-more` piece.
     pub max_data_bytes: u32,
+    /// The most one WebSocket message may take, its `data-more` pieces joined (the contract of
+    /// 2026-12-07). Announced as `maxMessageBytes`: a gate may send pieces only to a Hub that
+    /// announced it, and the Hub closes a stream whose message passes it with `limit`. The
+    /// default is the gates' own reader cap for a message from DSH.
+    pub max_message_bytes: u32,
     /// The credit each stream starts with, in both directions.
     pub initial_credit: u32,
     /// How long a stream may wait for the gate's `head` before the browser gets 504.
@@ -69,6 +75,7 @@ impl Default for TunnelConfig {
             max_streams: DEFAULT_MAX_STREAMS,
             max_header_bytes: DEFAULT_MAX_HEADER_BYTES,
             max_data_bytes: DEFAULT_MAX_DATA_BYTES,
+            max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             initial_credit: DEFAULT_INITIAL_CREDIT,
             head_timeout: Duration::from_secs(120),
             ticket_ttl: enter::DEFAULT_TICKET_TTL,
@@ -83,15 +90,31 @@ impl TunnelConfig {
         page_tunnel::Limits::new(self.max_header_bytes, self.max_data_bytes)
     }
 
-    /// The `tunnel-ready` frame of these settings.
+    /// The `tunnel-ready` frame of these settings. It carries `maxMessageBytes`: the field's
+    /// presence is the negotiation of the message pieces (the contract of 2026-12-07). A Hub
+    /// that predates them sends none, and a gate that reads none never sends a `data-more`.
     pub fn tunnel_ready(&self) -> ConnectionMessage {
-        ConnectionMessage::TunnelReady { heartbeat_ms: self.heartbeat.as_millis().try_into().unwrap_or(u32::MAX), max_streams: self.max_streams, max_header_bytes: self.max_header_bytes, max_data_bytes: self.max_data_bytes }
+        ConnectionMessage::TunnelReady {
+            heartbeat_ms: self.heartbeat.as_millis().try_into().unwrap_or(u32::MAX),
+            max_streams: self.max_streams,
+            max_header_bytes: self.max_header_bytes,
+            max_data_bytes: self.max_data_bytes,
+            max_message_bytes: Some(self.max_message_bytes),
+        }
     }
 
     /// The most a gate may put in one WebSocket message: the largest data frame, a little
     /// margin for oversized frames the Hub must still read to answer `close` `limit`.
     pub fn socket_message_limit(&self) -> usize {
         self.max_data_bytes as usize * 2 + 1024
+    }
+
+    /// The write buffer a browser's relayed WebSocket needs: the Hub writes one reassembled
+    /// message (at most `max_message_bytes`) in one go, beside a frame that may still be
+    /// queued and the frame's own header, and tungstenite refuses a write that does not fit
+    /// (`WriteBufferFull`). The browser's own messages stay bounded by one data frame.
+    pub fn browser_write_buffer_size(&self) -> usize {
+        self.max_message_bytes as usize + 2 * self.max_data_bytes as usize + 1024
     }
 }
 
@@ -204,8 +227,15 @@ mod tests {
     fn the_defaults_are_the_contract() {
         let config = TunnelConfig::default();
         assert_eq!(config.heartbeat, Duration::from_secs(15));
-        assert_eq!(serde_json::to_value(config.tunnel_ready()).unwrap(), serde_json::json!({ "t": "tunnel-ready", "heartbeatMs": 15000, "maxStreams": 256, "maxHeaderBytes": 65536, "maxDataBytes": 1048576 }));
+        assert_eq!(config.max_message_bytes, DEFAULT_MAX_MESSAGE_BYTES, "the gates' own reader cap for a message from DSH");
+        assert_eq!(serde_json::to_value(config.tunnel_ready()).unwrap(), serde_json::json!({ "t": "tunnel-ready", "heartbeatMs": 15000, "maxStreams": 256, "maxHeaderBytes": 65536, "maxDataBytes": 1048576, "maxMessageBytes": 16777216 }));
+        // The field is the negotiation (the contract of 2026-12-07): it is always announced, and
+        // the Hub's own reader of a ready frame still parses the older shape without it.
+        assert_eq!(config.tunnel_ready().max_message_bytes(), Some(DEFAULT_MAX_MESSAGE_BYTES));
+        assert_eq!(ConnectionMessage::tunnel_ready().max_message_bytes(), None, "the shape a Hub before the pieces sent");
         assert_eq!(config.limits(), page_tunnel::Limits::DEFAULT);
+        assert_eq!(config.browser_write_buffer_size(), DEFAULT_MAX_MESSAGE_BYTES as usize + 2 * DEFAULT_MAX_DATA_BYTES as usize + 1024);
+        assert_eq!(config.socket_message_limit(), 2 * DEFAULT_MAX_DATA_BYTES as usize + 1024);
         assert_eq!(TunnelState::default(), TunnelState { config: TunnelConfig::default() });
     }
 }

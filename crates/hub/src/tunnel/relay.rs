@@ -25,7 +25,11 @@
 //! `close` destroys it (the browser sees a truncated answer, never a second status line). A
 //! WebSocket upgrade is an `open` carrying the browser's `upgrade: websocket` header and
 //! handshake headers; a `head` of 101 completes the browser's upgrade and every WebSocket
-//! message is then one `data` frame with the text bit, both directions; `close` ends both.
+//! message is then one `data` frame with the text bit, both directions; `close` ends both. A
+//! message of the gate's larger than one frame arrives as `data-more` pieces closed by a `data`
+//! frame (2026-12-07): the Hub joins them and the browser gets the whole as one message, text
+//! or binary by the final frame's text bit; the Hub sends no pieces (a browser's message is
+//! bounded by one data frame).
 //!
 //! Credit in both directions: the Hub never sends beyond its credit (a request body waits for
 //! the gate's `credit` frames) and grants the gate more as its data arrives.
@@ -415,7 +419,7 @@ async fn await_head(state: &AppState, handle: &mut StreamHandle) -> Result<Respo
         Ok(Some(StreamEvent::Closed { reason, by_hub: true })) if reason.code == CloseCode::Revoked => Err(refused(StatusCode::FORBIDDEN, "access_revoked", "The access to the machine was revoked while the request was on its way")),
         Ok(Some(StreamEvent::Closed { reason, by_hub })) => Err(refused(StatusCode::BAD_GATEWAY, "machine_aborted", &format!("The {} closed the stream: {}", if by_hub { "Hub" } else { "machine" }, reason.message))),
         Ok(Some(StreamEvent::Head(head))) => Ok(head),
-        Ok(Some(StreamEvent::Data { .. } | StreamEvent::End)) => {
+        Ok(Some(StreamEvent::Data { .. } | StreamEvent::DataMore { .. } | StreamEvent::End)) => {
             state.hub.tunnels().close_stream(&handle.machine.id, handle.id.get(), CloseReason::new(CloseCode::Aborted, "data before the head"), true);
             Err(refused(StatusCode::BAD_GATEWAY, "machine_protocol", "The machine sent body before its head"))
         }
@@ -441,11 +445,16 @@ async fn relay_websocket(state: &AppState, machine_id: &str, admitted: Admitted,
         return http_response(state, handle, head);
     }
     let protocol = page_tunnel::header_values(&head.headers, "sec-websocket-protocol").next().map(str::to_owned);
-    let limit = state.tunnel.config.max_data_bytes as usize;
+    let cfg = state.tunnel.config;
+    let limit = cfg.max_data_bytes as usize;
     let mut upgrade = upgrade
         .read_buffer_size(8 * 1024)
         .write_buffer_size(8 * 1024)
-        .max_write_buffer_size(2 * limit + 1024)
+        // The Hub writes one reassembled message, as large as maxMessageBytes, in one send:
+        // the buffer must take it whole, or tungstenite refuses the write and the browser
+        // would lose the message it was waiting for.
+        .max_write_buffer_size(cfg.browser_write_buffer_size())
+        // A browser's message stays bounded by one data frame: the Hub sends no pieces.
         .max_message_size(limit)
         .max_frame_size(limit);
     if let Some(protocol) = protocol {
@@ -453,14 +462,53 @@ async fn relay_websocket(state: &AppState, machine_id: &str, admitted: Admitted,
     }
     let tunnels = state.hub.tunnels().clone();
     let max_data = limit;
-    upgrade.on_upgrade(move |socket| ws_bridge(socket, handle, tunnels, max_data))
+    let max_message = cfg.max_message_bytes as usize;
+    upgrade.on_upgrade(move |socket| ws_bridge(socket, handle, tunnels, max_data, max_message))
+}
+
+/// The `limit` reason of a WebSocket message over `maxMessageBytes` (the contract of
+/// 2026-12-07).
+pub const CLOSE_MESSAGE_OVER_LIMIT: &str = "a WebSocket message over maxMessageBytes";
+
+/// Whether the frame `event` carries the message being assembled past `max_message` bytes: a
+/// piece always counts, and a `data` frame only when it completes pieces. A `data` frame alone
+/// is a whole message the gate answered for within `maxDataBytes`, as before the pieces.
+fn past_cap(event: &StreamEvent, partial_len: usize, max_message: usize) -> bool {
+    let payload = match event {
+        StreamEvent::DataMore { payload } => payload,
+        StreamEvent::Data { payload, .. } if partial_len > 0 => payload,
+        _ => return false,
+    };
+    partial_len + payload.len() > max_message
+}
+
+/// One message of the gate's stream for the browser: text when the final `data` frame carries
+/// the text bit and the WHOLE message is UTF-8, otherwise binary. The pieces may cut a
+/// multi-byte character, so a message is judged whole and never a piece (the contract of
+/// 2026-12-07); a text message that is not UTF-8 whole falls back to binary, as before.
+fn browser_message(text: bool, whole: Vec<u8>, machine: &str, stream: StreamId) -> WsMessage {
+    if !text {
+        return WsMessage::Binary(Bytes::from(whole));
+    }
+    match String::from_utf8(whole) {
+        Ok(text) => WsMessage::Text(text.into()),
+        Err(e) => {
+            log_warn!("tunnel websocket text frame is not UTF-8 machine={machine} stream={stream} sent as binary");
+            WsMessage::Binary(Bytes::from(e.into_bytes()))
+        }
+    }
 }
 
 /// The browser's WebSocket and the gate's stream as one: messages are `data` frames with the
-/// text bit, in both directions; whichever side ends first closes the stream.
-async fn ws_bridge(socket: WebSocket, mut handle: StreamHandle, tunnels: Tunnels, max_data: usize) {
+/// text bit, in both directions; whichever side ends first closes the stream. The gate's
+/// message larger than one frame comes in `data-more` pieces: nothing of it reaches the
+/// browser until its final `data` frame, and an end, a close or the tunnel's end in between
+/// discards it (the contract of 2026-12-07).
+async fn ws_bridge(socket: WebSocket, mut handle: StreamHandle, tunnels: Tunnels, max_data: usize, max_message: usize) {
     let machine = handle.machine.clone();
     let (mut sink, mut stream) = socket.split();
+    // The pieces of the gate's message still in flight, joined so far.
+    let mut partial: Vec<u8> = Vec::new();
     let outcome: &str;
     loop {
         // A close by the Hub (a revoked device or grant) comes before anything still queued.
@@ -496,21 +544,40 @@ async fn ws_bridge(socket: WebSocket, mut handle: StreamHandle, tunnels: Tunnels
                 }
             },
             from_gate = handle.rx.recv() => match from_gate {
-                Some(StreamEvent::Data { text, payload }) => {
-                    let message = match (text, String::from_utf8(payload.to_vec())) {
-                        (true, Ok(text)) => WsMessage::Text(text.into()),
-                        (true, Err(_)) => {
-                            log_warn!("tunnel websocket text frame is not UTF-8 machine={} stream={} sent as binary", machine.id, handle.id);
-                            WsMessage::Binary(payload)
-                        }
-                        (false, _) => WsMessage::Binary(payload),
+                // The Hub does not trust the gate's own cap: a message past maxMessageBytes
+                // ends the stream with limit, as a data frame past its credit does. Nothing
+                // of the message reaches the browser.
+                Some(event @ (StreamEvent::DataMore { .. } | StreamEvent::Data { .. })) if past_cap(&event, partial.len(), max_message) => {
+                    let bytes = partial.len() + match &event {
+                        StreamEvent::DataMore { payload } | StreamEvent::Data { payload, .. } => payload.len(),
+                        _ => unreachable!("the arm matched a piece or a data frame"),
                     };
-                    if sink.send(message).await.is_err() {
+                    log_warn!("tunnel websocket message over maxMessageBytes machine={} stream={} bytes={bytes} max={max_message}", machine.id, handle.id);
+                    let reason = CloseReason::new(CloseCode::Limit, CLOSE_MESSAGE_OVER_LIMIT);
+                    tunnels.close_stream(&machine.id, handle.id.get(), reason.clone(), true);
+                    let _ = sink.send(WsMessage::Close(browser_close(&reason))).await;
+                    outcome = "message-over-limit";
+                    break;
+                }
+                Some(StreamEvent::DataMore { payload }) => partial.extend_from_slice(&payload),
+                Some(StreamEvent::Data { text, payload }) => {
+                    // The last piece completes the message, or the frame is the whole message.
+                    let whole = if partial.is_empty() {
+                        payload.to_vec()
+                    } else {
+                        partial.extend_from_slice(&payload);
+                        std::mem::take(&mut partial)
+                    };
+                    if sink.send(browser_message(text, whole, &machine.id, handle.id)).await.is_err() {
                         outcome = "browser-write-error";
                         break;
                     }
                 }
                 Some(StreamEvent::End) => {
+                    // A message the gate never completed is discarded with the direction.
+                    if !partial.is_empty() {
+                        log_warn!("tunnel websocket message left incomplete machine={} stream={} bytes={}", machine.id, handle.id, partial.len());
+                    }
                     let _ = sink.send(WsMessage::Close(None)).await;
                     outcome = "gate-end";
                     break;
@@ -556,7 +623,9 @@ async fn pump_body(tx: GateSender, stream: StreamId, credit: std::sync::Arc<Send
 }
 
 /// Send `bytes` as `data` frames of at most `max_data` each, each under credit. `Err` once
-/// the stream is over or the gate's tunnel ended.
+/// the stream is over or the gate's tunnel ended. Only the gates send `data-more` (the
+/// contract of 2026-12-07): a browser's WebSocket message is bounded by one data frame, and a
+/// request body has no message boundary.
 async fn send_data(tx: &GateSender, stream: StreamId, credit: &SendCredit, bytes: Bytes, text: bool, max_data: usize) -> Result<(), StreamOver> {
     let mut offset = 0;
     while offset < bytes.len() {
@@ -627,7 +696,9 @@ impl futures_util::Stream for BodyStream {
                     return Poll::Ready(None);
                 }
                 Poll::Ready(Some(StreamEvent::Head(_))) => continue,
-                Poll::Ready(Some(StreamEvent::Data { payload, .. })) => return Poll::Ready(Some(Ok(payload))),
+                // The registry already makes body bytes of a piece on an HTTP stream; should one
+                // arrive anyway, it is body bytes here too, never a lost chunk.
+                Poll::Ready(Some(StreamEvent::Data { payload, .. } | StreamEvent::DataMore { payload })) => return Poll::Ready(Some(Ok(payload))),
                 Poll::Ready(Some(StreamEvent::End)) => {
                     this.done = true;
                     return Poll::Ready(None);
@@ -891,6 +962,29 @@ mod tests {
         let out = response_headers(&headers, "lead 1");
         let values: Vec<_> = out.get_all("location").into_iter().map(|value| value.to_str().unwrap().to_owned()).collect();
         assert_eq!(values, ["https://dsh.example/x", "//other.example/x"], "an absolute URL and a scheme-relative one are not the Hub's to rewrite");
+    }
+
+    /// The message of the gate's stream as the browser gets it (the contract of 2026-12-07):
+    /// the final frame's text bit decides, the UTF-8 is judged on the whole, and a text
+    /// message that is not UTF-8 whole is binary, with its bytes unchanged.
+    #[test]
+    fn a_message_is_text_by_its_final_frame_and_judged_whole() {
+        let stream = StreamId::new(3).expect("non-zero");
+        // A piece boundary cut this é: the whole is UTF-8 and arrives as text.
+        const WHOLE: [u8; 6] = [0xc3, 0xa9, b'a', 0xe2, 0x82, 0xac];
+        assert_eq!(browser_message(true, WHOLE.to_vec(), "m1", stream), WsMessage::Text("éa€".into()));
+        assert_eq!(browser_message(false, WHOLE.to_vec(), "m1", stream), WsMessage::Binary(Bytes::from_static(&WHOLE)));
+        // Not UTF-8 whole: the fallback keeps every byte, as before the pieces.
+        assert_eq!(browser_message(true, vec![b'a', 0xc3], "m1", stream), WsMessage::Binary(Bytes::from_static(&[b'a', 0xc3])));
+        // The cap is asked of a piece and of a final frame that completes pieces, never of a
+        // data frame alone.
+        let piece = StreamEvent::DataMore { payload: Bytes::from_static(&[0; 6]) };
+        let last = StreamEvent::Data { text: true, payload: Bytes::from_static(&[0; 5]) };
+        assert!(past_cap(&piece, 0, 5));
+        assert!(!past_cap(&piece, 0, 6), "the cap itself is not past it");
+        assert!(past_cap(&last, 2, 6), "2 + 5 is past 6");
+        assert!(!past_cap(&last, 0, 1), "a data frame alone is the gate's to answer for, as before");
+        assert!(!past_cap(&StreamEvent::End, 6, 5));
     }
 
     #[test]

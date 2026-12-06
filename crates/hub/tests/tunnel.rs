@@ -20,13 +20,21 @@
 //! another session replaces the cookie; an ended session (a logout, or the account's password
 //! changed from another session) fails the machine cookie and closes its streams.
 //!
+//! The message pieces of the contract of 2026-12-07, on a tunnel whose data frame is 4096
+//! bytes: `tunnel-ready` announces `maxMessageBytes`, and the fake gate sends a WebSocket
+//! message of the fake DSH that does not fit one frame as `data-more` pieces closed by a `data`
+//! frame; the browser gets the whole as ONE message, text or binary by the final frame's text
+//! bit, with a multi-byte character cut by a piece boundary arriving whole; a gate that sends
+//! the pieces past the cap sees the Hub close the stream with `limit` and the browser gets
+//! nothing of the message; an HTTP stream given pieces delivers them as the body.
+//!
 //! The Hub's own router and the fake DSH run on loopback ports of this process; every row the
 //! tests write is deleted at the end (the grants cascade with the account).
 
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -53,13 +61,13 @@ use dsh_remote_hub::{
     store::Store,
     totp,
     tunnel::{
-        MACHINE_COOKIE_NAME, TunnelConfig, TunnelState,
+        CLOSE_MESSAGE_OVER_LIMIT, MACHINE_COOKIE_NAME, TunnelConfig, TunnelState,
     },
 };
 use dsh_remote_hub::proofs::{REMEMBERED_WINDOW_MS, SINGLE_USE_WINDOW_MS};
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
-use page_tunnel::{CloseCode, CloseReason, ConnectionMessage, Credit, Frame, OpenRequest, StreamId, DEFAULT_INITIAL_CREDIT, DEFAULT_MAX_DATA_BYTES};
+use page_tunnel::{CloseCode, CloseReason, ConnectionMessage, Credit, Frame, FrameType, OpenRequest, StreamId, DEFAULT_INITIAL_CREDIT, DEFAULT_MAX_DATA_BYTES, DEFAULT_MAX_MESSAGE_BYTES};
 use serde_json::{json, Value};
 use sqlx::postgres::PgPool;
 use tokio::sync::{mpsc, oneshot};
@@ -106,6 +114,8 @@ struct Rig {
     machine: String,
     /// The fake DSH: called in-process for HTTP, served on a port for its WebSocket.
     dsh: Router,
+    /// The base `ws://` address of the fake DSH's WebSocket; a stream's task appends the
+    /// browser's path, as the gate dials the path the browser asked for.
     dsh_ws: String,
     /// The loopback address the Hub's router is served on.
     addr: SocketAddr,
@@ -118,9 +128,55 @@ fn nanos() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
 }
 
+/// The data frame of the piece tests' tunnel (`maxDataBytes`). The Hub's `/tunnel` socket takes
+/// no message larger than that (`router.rs`), so it must hold a hello, an `open` and a `head`;
+/// 4096 does, and a greeting of a few KiB more still needs several pieces.
+const PIECE_DATA: usize = 4096;
+/// The length of both greetings: four pieces of `PIECE_DATA` and a last piece of 3664 bytes.
+const GREETING_LEN: usize = 20_000;
+
+/// The greeting of `/ws-big`: 20,000 bytes of ASCII, more than the 4096-byte data frame of the
+/// piece tests' tunnel, and so four `data-more` pieces and a final `data` frame.
+fn ascii_greeting() -> String {
+    (0..GREETING_LEN).map(|i| char::from(b'a' + (i % 26) as u8)).collect()
+}
+
+/// The greeting of `/ws-utf8`: 20,000 bytes too, an `a`, 9999 `é` and an `a`. The first piece
+/// boundary of 4096 bytes falls between the two bytes of an `é` (byte 4095 is its first), so a
+/// receiver judging a piece alone would take the whole message for binary.
+fn utf8_greeting() -> String {
+    let mut text = String::from("a");
+    text.push_str(&"é".repeat(9_999));
+    text.push('a');
+    text
+}
+
+/// The WebSocket echo of the fake DSH, which sends `greeting` first when given: once as a text,
+/// then the same bytes as a binary.
+async fn echo_websocket(upgrade: WebSocketUpgrade, greeting: Option<String>) -> Response {
+    upgrade
+        .on_upgrade(move |socket| async move {
+            let (mut sink, mut stream) = socket.split();
+            // axum's own message type here: this is the DSH side, not a test client.
+            if let Some(greeting) = greeting {
+                use axum::extract::ws::Message as DshMessage;
+                let binary = DshMessage::binary(greeting.as_bytes().to_vec());
+                if sink.send(DshMessage::text(greeting)).await.is_err() || sink.send(binary).await.is_err() {
+                    return;
+                }
+            }
+            while let Some(Ok(message)) = stream.next().await {
+                if sink.send(message).await.is_err() {
+                    break;
+                }
+            }
+        })
+}
+
 /// The fake DSH: a page, an echo that reports what it saw, slow chunks, an endless body and a
-/// WebSocket echo. Its answers carry a `set-cookie` and no Hub header, so the tests can prove
-/// the Hub drops the first and adds none of its own.
+/// WebSocket echo (plain, or greeting first: `/ws-big` in ASCII, `/ws-utf8` with `é`). Its
+/// answers carry a `set-cookie` and no Hub header, so the tests can prove the Hub drops the
+/// first and adds none of its own.
 fn fake_dsh() -> Router {
     let chunks = || async {
         let stream = futures_util::stream::iter(["first<", "second>", "third"]).map(Ok::<_, Infallible>).then(|chunk| async move {
@@ -162,19 +218,9 @@ fn fake_dsh() -> Router {
         )
         .route("/chunks", get(chunks))
         .route("/never-ends", get(endless))
-        .route(
-            "/ws",
-            get(|upgrade: WebSocketUpgrade| async move {
-                upgrade.on_upgrade(|socket| async move {
-                    let (mut sink, mut stream) = socket.split();
-                    while let Some(Ok(message)) = stream.next().await {
-                        if sink.send(message).await.is_err() {
-                            break;
-                        }
-                    }
-                })
-            }),
-        )
+        .route("/ws", get(|upgrade: WebSocketUpgrade| echo_websocket(upgrade, None)))
+        .route("/ws-big", get(|upgrade: WebSocketUpgrade| echo_websocket(upgrade, Some(ascii_greeting()))))
+        .route("/ws-utf8", get(|upgrade: WebSocketUpgrade| echo_websocket(upgrade, Some(utf8_greeting()))))
         // The Hub streams a body of any length under the tunnel's credit; the fake DSH must not
         // impose axum's default 2 MiB limit of its own on the echo route (a layer wraps the
         // routes added before it).
@@ -242,7 +288,7 @@ async fn rig(tag: &str, config: TunnelConfig) -> Option<Rig> {
         machine: format!("{name}-machine"),
         name,
         dsh,
-        dsh_ws: format!("ws://{dsh_addr}/ws"),
+        dsh_ws: format!("ws://{dsh_addr}"),
         addr,
         last_enter_cookie: Mutex::new(None),
     })
@@ -595,14 +641,37 @@ struct GateLog {
     ended: Mutex<Vec<u32>>,
     /// The text frames of the connection phase the Hub sent after `tunnel-ready`.
     texts: Mutex<Vec<String>>,
+    /// The `data-more` pieces the gate sent: stream and bytes, in order (the contract of 2026-12-07).
+    pieces: Mutex<Vec<(u32, usize)>>,
+    /// The `data-more` frames the Hub sent: it never sends one (the contract of 2026-12-07).
+    hub_pieces: Mutex<Vec<u32>>,
+}
+
+/// What the fake gate was told by the Hub's `tunnel-ready`, and what a test switches on while
+/// it runs.
+#[derive(Default)]
+struct GateRules {
+    /// The `maxDataBytes` the Hub announced: the most one frame of the gate may carry, so a
+    /// longer message goes as pieces.
+    max_data: usize,
+    /// The `maxMessageBytes` the Hub announced: `None` is a Hub without the pieces, which a
+    /// gate never sends a piece to.
+    max_message: Option<u32>,
+    /// Whether the loop answers the Hub's pings (0: a stuck gate).
+    answering: AtomicU64,
+    /// Send the pieces of a WebSocket message past `maxMessageBytes` anyway, which a gate of
+    /// the contract never does: the Hub's own check is what the test proves.
+    past_cap: AtomicBool,
+    /// Send an HTTP body as `data-more` pieces, which the gates never do either: the Hub
+    /// treats a piece on an HTTP stream as body bytes.
+    http_body_in_pieces: AtomicBool,
 }
 
 /// The fake gate: its socket task and what it saw.
 struct Gate {
     ready: ConnectionMessage,
     log: Arc<GateLog>,
-    /// Whether the loop answers the Hub's pings.
-    answering: Arc<AtomicU64>,
+    rules: Arc<GateRules>,
     /// Text frames a test wants the gate to send after `tunnel-ready` (`machine-leave`,
     /// `revoke-access`).
     outbox: mpsc::Sender<String>,
@@ -625,7 +694,24 @@ impl Gate {
 
     /// Stop answering the Hub's pings while the socket stays open (a stuck gate).
     fn go_silent(&self) {
-        self.answering.store(0, Ordering::SeqCst);
+        self.rules.answering.store(0, Ordering::SeqCst);
+    }
+
+    /// Send the pieces of a WebSocket message past the announced `maxMessageBytes` (the
+    /// contract of 2026-12-07 forbids it): the Hub must close the stream with `limit`.
+    fn send_past_cap(&self) {
+        self.rules.past_cap.store(true, Ordering::SeqCst);
+    }
+
+    /// Send an HTTP body as `data-more` pieces (the gates never do): the Hub must read them
+    /// as body bytes.
+    fn send_http_body_in_pieces(&self) {
+        self.rules.http_body_in_pieces.store(true, Ordering::SeqCst);
+    }
+
+    /// The `data-more` pieces the gate sent so far: stream and bytes.
+    fn pieces(&self) -> Vec<(u32, usize)> {
+        self.log.pieces.lock().unwrap().clone()
     }
 
     /// Wait for the Hub to close the tunnel and return the close code and reason.
@@ -650,14 +736,17 @@ async fn connect_gate(rig: &Rig, headers: &[(&'static str, String)]) -> Result<G
     sink.send(WsMessage::text(serde_json::to_string(&announced).expect("the machine frame serializes"))).await.expect("the machine frame is sent");
     let ready: ConnectionMessage = serde_json::from_value(text_frame(&mut stream, "tunnel-ready").await).expect("tunnel-ready parses");
     let log = Arc::new(GateLog::default());
-    let answering = Arc::new(AtomicU64::new(1));
+    // The gate frames by the limits the Hub announced, and reads the negotiation of the message
+    // pieces off the ready frame, as a real one does.
+    let max_data = ready.limits().map_or(DEFAULT_MAX_DATA_BYTES, |limits| limits.max_data_bytes) as usize;
+    let rules = Arc::new(GateRules { max_data, max_message: ready.max_message_bytes(), answering: AtomicU64::new(1), ..GateRules::default() });
     let (outbox, inbox) = mpsc::channel(8);
-    let task = tokio::spawn(gate_loop(stream, sink, rig.dsh.clone(), rig.dsh_ws.clone(), log.clone(), answering.clone(), inbox));
-    Ok(Gate { ready, log, answering, outbox, task })
+    let task = tokio::spawn(gate_loop(stream, sink, rig.dsh.clone(), rig.dsh_ws.clone(), log.clone(), rules.clone(), inbox));
+    Ok(Gate { ready, log, rules, outbox, task })
 }
 
 /// The gate's main loop: the heartbeat, and every frame of the Hub demuxed to its stream.
-async fn gate_loop(mut stream: WsStream, sink: WsSink, dsh: Router, dsh_ws: String, log: Arc<GateLog>, answering: Arc<AtomicU64>, mut inbox: mpsc::Receiver<String>) -> Option<(u16, String)> {
+async fn gate_loop(mut stream: WsStream, sink: WsSink, dsh: Router, dsh_ws: String, log: Arc<GateLog>, rules: Arc<GateRules>, mut inbox: mpsc::Receiver<String>) -> Option<(u16, String)> {
     let sink = Arc::new(tokio::sync::Mutex::new(sink));
     let mut streams: HashMap<u32, mpsc::Sender<Frame>> = HashMap::new();
     let mut cancels: HashMap<u32, oneshot::Sender<()>> = HashMap::new();
@@ -679,7 +768,7 @@ async fn gate_loop(mut stream: WsStream, sink: WsSink, dsh: Router, dsh_ws: Stri
                 Some(Ok(WsMessage::Ping(_))) | Some(Ok(WsMessage::Pong(_))) | Some(Ok(WsMessage::Frame(_))) => {}
                 Some(Ok(WsMessage::Binary(data))) => match page_tunnel::decode(&data) {
                     Ok(Frame::Ping) => {
-                        if answering.load(Ordering::SeqCst) == 0 {
+                        if rules.answering.load(Ordering::SeqCst) == 0 {
                             continue;
                         }
                         send(&sink, Frame::Pong).await?;
@@ -691,8 +780,8 @@ async fn gate_loop(mut stream: WsStream, sink: WsSink, dsh: Router, dsh_ws: Stri
                         streams.insert(stream, tx);
                         let (cancel, cancelled) = oneshot::channel();
                         cancels.insert(stream, cancel);
-                        let (sink, log, dsh, dsh_ws) = (sink.clone(), log.clone(), dsh.clone(), dsh_ws.clone());
-                        tokio::spawn(async move { serve_stream(id, request, rx, cancelled, sink, dsh, dsh_ws, log).await });
+                        let (sink, log, dsh, dsh_ws, rules) = (sink.clone(), log.clone(), dsh.clone(), dsh_ws.clone(), rules.clone());
+                        tokio::spawn(async move { serve_stream(id, request, rx, cancelled, sink, dsh, dsh_ws, log, rules).await });
                     }
                     Ok(Frame::Close { stream: id, reason }) => {
                         log.closes.lock().unwrap().push((id.get(), reason.clone()));
@@ -707,6 +796,9 @@ async fn gate_loop(mut stream: WsStream, sink: WsSink, dsh: Router, dsh_ws: Stri
                             let _ = tx.send(frame).await;
                         }
                     }
+                    // Only a gate sends pieces (the contract of 2026-12-07): one from the Hub is
+                    // kept for the test to see, and goes to no stream.
+                    Ok(Frame::DataMore { stream, .. }) => log.hub_pieces.lock().unwrap().push(stream.get()),
                     Ok(_) | Err(_) => {}
                 },
             },
@@ -733,9 +825,9 @@ enum Again {
 
 /// Serve one stream the Hub opened: an HTTP exchange with the fake DSH (in-process), or a
 /// WebSocket bridged to the fake DSH (over its loopback port).
-async fn serve_stream(stream: StreamId, request: OpenRequest, mut rx: mpsc::Receiver<Frame>, mut cancelled: oneshot::Receiver<()>, sink: Arc<tokio::sync::Mutex<WsSink>>, dsh: Router, dsh_ws: String, log: Arc<GateLog>) {
+async fn serve_stream(stream: StreamId, request: OpenRequest, mut rx: mpsc::Receiver<Frame>, mut cancelled: oneshot::Receiver<()>, sink: Arc<tokio::sync::Mutex<WsSink>>, dsh: Router, dsh_ws: String, log: Arc<GateLog>, rules: Arc<GateRules>) {
     let upgrade = request.headers.iter().any(|(name, value)| name.eq_ignore_ascii_case("upgrade") && value.eq_ignore_ascii_case("websocket"));
-    let again = if upgrade { serve_websocket(stream, request, &mut rx, &mut cancelled, &sink, dsh_ws, &log).await } else { serve_http(stream, request, &mut rx, &mut cancelled, &sink, dsh, &log).await };
+    let again = if upgrade { serve_websocket(stream, request, &mut rx, &mut cancelled, &sink, dsh_ws, &log, &rules).await } else { serve_http(stream, request, &mut rx, &mut cancelled, &sink, dsh, &log, &rules).await };
     if let Again::No = again {
         return;
     }
@@ -750,7 +842,7 @@ async fn serve_stream(stream: StreamId, request: OpenRequest, mut rx: mpsc::Rece
 
 /// An HTTP stream: the request body as it arrives (each chunk acknowledged with `credit`),
 /// the exchange, the answer's head and body under the gate's sending credit, then `end`.
-async fn serve_http(stream: StreamId, request: OpenRequest, rx: &mut mpsc::Receiver<Frame>, cancelled: &mut oneshot::Receiver<()>, sink: &Arc<tokio::sync::Mutex<WsSink>>, dsh: Router, log: &Arc<GateLog>) -> Again {
+async fn serve_http(stream: StreamId, request: OpenRequest, rx: &mut mpsc::Receiver<Frame>, cancelled: &mut oneshot::Receiver<()>, sink: &Arc<tokio::sync::Mutex<WsSink>>, dsh: Router, log: &Arc<GateLog>, rules: &GateRules) -> Again {
     let mut body = Vec::new();
     loop {
         tokio::select! {
@@ -786,8 +878,15 @@ async fn serve_http(stream: StreamId, request: OpenRequest, rx: &mut mpsc::Recei
         let chunk = chunk.expect("the fake DSH's body");
         // A frame is at most maxDataBytes: a larger chunk goes as several frames (a sender
         // that never split would wait forever for a window that cannot hold it).
-        for piece in chunk.chunks(DEFAULT_MAX_DATA_BYTES as usize) {
-            if !send_credited(stream, rx, cancelled, sink, &mut credit, false, Bytes::copy_from_slice(piece)).await {
+        for piece in chunk.chunks(rules.max_data.max(1)) {
+            // Told to, the gate sends the chunk as a piece and its last piece (the gates never
+            // do: the Hub reads both as body bytes, the contract of 2026-12-07).
+            let sent = if rules.http_body_in_pieces.load(Ordering::SeqCst) && piece.len() > 1 {
+                send_pieces(stream, rx, cancelled, sink, &mut credit, false, piece, piece.len().div_ceil(2), log).await
+            } else {
+                send_credited(stream, rx, cancelled, sink, &mut credit, false, Bytes::copy_from_slice(piece), log).await
+            };
+            if !sent {
                 return Again::No;
             }
         }
@@ -801,8 +900,19 @@ async fn serve_http(stream: StreamId, request: OpenRequest, rx: &mut mpsc::Recei
 
 /// Send one piece (at most `maxDataBytes`) as a `data` frame under the stream's credit,
 /// waiting when the gate's runs out.
-async fn send_credited(stream: StreamId, rx: &mut mpsc::Receiver<Frame>, cancelled: &mut oneshot::Receiver<()>, sink: &Arc<tokio::sync::Mutex<WsSink>>, credit: &mut Credit, text: bool, chunk: Bytes) -> bool {
-    while credit.consume(chunk.len() as u64).is_err() {
+async fn send_credited(stream: StreamId, rx: &mut mpsc::Receiver<Frame>, cancelled: &mut oneshot::Receiver<()>, sink: &Arc<tokio::sync::Mutex<WsSink>>, credit: &mut Credit, text: bool, chunk: Bytes, log: &Arc<GateLog>) -> bool {
+    send_frame_credited(stream, rx, cancelled, sink, credit, Frame::Data { stream, text, payload: chunk }, log).await
+}
+
+/// Send one `data` or `data-more` frame under the stream's credit (a piece takes credit
+/// exactly like data: the contract of 2026-12-07), waiting when the gate's runs out. A piece
+/// is recorded for the assertions once its credit is taken.
+async fn send_frame_credited(stream: StreamId, rx: &mut mpsc::Receiver<Frame>, cancelled: &mut oneshot::Receiver<()>, sink: &Arc<tokio::sync::Mutex<WsSink>>, credit: &mut Credit, frame: Frame, log: &Arc<GateLog>) -> bool {
+    let bytes = match &frame {
+        Frame::Data { payload, .. } | Frame::DataMore { payload, .. } => payload.len() as u64,
+        _ => 0,
+    };
+    while credit.consume(bytes).is_err() {
         tokio::select! {
             _ = &mut *cancelled => return false,
             frame = rx.recv() => match frame {
@@ -817,13 +927,54 @@ async fn send_credited(stream: StreamId, rx: &mut mpsc::Receiver<Frame>, cancell
             },
         }
     }
-    send(sink, Frame::Data { stream, text, payload: chunk }).await.is_some()
+    if let Frame::DataMore { payload, .. } = &frame {
+        log.pieces.lock().unwrap().push((stream.get(), payload.len()));
+    }
+    send(sink, frame).await.is_some()
 }
 
-/// A WebSocket stream: the handshake to the fake DSH with the browser's headers, the `head`
-/// of 101, then messages both ways as `data` frames with the text bit.
-async fn serve_websocket(stream: StreamId, request: OpenRequest, rx: &mut mpsc::Receiver<Frame>, cancelled: &mut oneshot::Receiver<()>, sink: &Arc<tokio::sync::Mutex<WsSink>>, dsh_ws: String, log: &Arc<GateLog>) -> Again {
-    let mut handshake = dsh_ws.as_str().into_client_request().expect("a ws URL");
+/// `chunk` as `data-more` pieces of at most `piece_bytes` each under the stream's credit, the
+/// last piece an ordinary `data` frame carrying `text` (the contract of 2026-12-07: the last
+/// piece of a message is a `data` frame, whose text bit decides the kind of the whole).
+async fn send_pieces(stream: StreamId, rx: &mut mpsc::Receiver<Frame>, cancelled: &mut oneshot::Receiver<()>, sink: &Arc<tokio::sync::Mutex<WsSink>>, credit: &mut Credit, text: bool, chunk: &[u8], piece_bytes: usize, log: &Arc<GateLog>) -> bool {
+    let pieces: Vec<&[u8]> = chunk.chunks(piece_bytes.max(1)).collect();
+    let (last, pieces) = pieces.split_last().expect("a chunk has a piece");
+    for piece in pieces {
+        let payload = Bytes::copy_from_slice(piece);
+        if !send_frame_credited(stream, rx, cancelled, sink, credit, Frame::DataMore { stream, payload }, log).await {
+            return false;
+        }
+    }
+    send_credited(stream, rx, cancelled, sink, credit, text, Bytes::copy_from_slice(last), log).await
+}
+
+/// One message of the fake DSH to the Hub, as a gate of the contract of 2026-12-07 sends it:
+/// one `data` frame when it fits `maxDataBytes`; otherwise `data-more` pieces closed by a `data`
+/// frame, which only a Hub that announced `maxMessageBytes` understands; past that cap, or
+/// with no cap announced, the stream closes with `limit`. Told to send past the cap, it sends
+/// the pieces anyway, and the Hub's own check is what closes the stream.
+async fn send_message(stream: StreamId, rx: &mut mpsc::Receiver<Frame>, cancelled: &mut oneshot::Receiver<()>, sink: &Arc<tokio::sync::Mutex<WsSink>>, credit: &mut Credit, text: bool, chunk: Bytes, rules: &GateRules, log: &Arc<GateLog>) -> bool {
+    let max_data = rules.max_data.max(1);
+    if chunk.len() <= max_data {
+        return send_credited(stream, rx, cancelled, sink, credit, text, chunk, log).await;
+    }
+    let over = rules.max_message.map_or(true, |cap| chunk.len() > cap as usize);
+    if over && !rules.past_cap.load(Ordering::SeqCst) {
+        // A gate never sends a piece to a Hub without the pieces (such a Hub closes the
+        // tunnel on the unknown type), and never a message past the cap.
+        send(sink, Frame::Close { stream, reason: CloseReason::new(CloseCode::Limit, "a WebSocket message over maxMessageBytes") }).await;
+        return false;
+    }
+    send_pieces(stream, rx, cancelled, sink, credit, text, &chunk, max_data, log).await
+}
+
+/// A WebSocket stream: the handshake to the fake DSH with the browser's headers, on the
+/// browser's path, the `head` of 101, then messages both ways: each of the browser's as `data`
+/// frames with the text bit, each of DSH's as `data` frames or, when it does not fit one, as
+/// `data-more` pieces closed by a `data` frame (the contract of 2026-12-07).
+async fn serve_websocket(stream: StreamId, request: OpenRequest, rx: &mut mpsc::Receiver<Frame>, cancelled: &mut oneshot::Receiver<()>, sink: &Arc<tokio::sync::Mutex<WsSink>>, dsh_ws: String, log: &Arc<GateLog>, rules: &GateRules) -> Again {
+    let path = request.path.split('?').next().unwrap_or("/");
+    let mut handshake = format!("{dsh_ws}{path}").into_client_request().expect("a ws URL");
     for (name, value) in &request.headers {
         // The handshake headers are tungstenite's to mint here (the real gate forwards the
         // browser's); what matters to the tests is what the fake DSH sees of the rest.
@@ -859,12 +1010,12 @@ async fn serve_websocket(stream: StreamId, request: OpenRequest, rx: &mut mpsc::
             }
             from_dsh = dsh.next() => match from_dsh {
                 Some(Ok(WsMessage::Text(text))) => {
-                    if !send_credited(stream, rx, cancelled, sink, &mut credit, true, Bytes::copy_from_slice(text.as_bytes())).await {
+                    if !send_message(stream, rx, cancelled, sink, &mut credit, true, Bytes::copy_from_slice(text.as_bytes()), rules, log).await {
                         break Again::No;
                     }
                 }
                 Some(Ok(WsMessage::Binary(data))) => {
-                    if !send_credited(stream, rx, cancelled, sink, &mut credit, false, data).await {
+                    if !send_message(stream, rx, cancelled, sink, &mut credit, false, data, rules, log).await {
                         break Again::No;
                     }
                 }
@@ -1014,7 +1165,7 @@ async fn next_message(ws: &mut Ws) -> WsMessage {
 async fn an_http_page_streams_through_with_its_status_headers_and_chunks_and_the_hub_adds_nothing() {
     let Some(rig) = rig("tunnel-page", TunnelConfig::default()).await else { return };
     let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
-    assert_eq!(gate.ready, ConnectionMessage::tunnel_ready(), "tunnel-ready carries the contract's defaults");
+    assert_eq!(gate.ready, ConnectionMessage::tunnel_ready_with(Some(DEFAULT_MAX_MESSAGE_BYTES)), "tunnel-ready carries the contract's defaults and the message cap");
     let cookie = rig.signed_in().await;
 
     let (status, headers, body) = rig.page("GET", "/", Some(&cookie), &[], Vec::new()).await;
@@ -1186,6 +1337,146 @@ async fn a_websocket_of_the_page_echoes_in_both_directions() {
     assert!(open.1.headers.iter().any(|(name, value)| name == "upgrade" && value == "websocket"), "the upgrade is a header pair");
     assert!(open.1.headers.iter().any(|(name, _)| name == "sec-websocket-key"), "the browser's handshake headers pass");
     assert!(!open.1.headers.iter().any(|(name, _)| name == "cookie"));
+    rig.cleanup().await;
+}
+
+/// The tunnel of the piece tests (the contract of 2026-12-07): a data frame is `PIECE_DATA`
+/// bytes, so a message of 20,000 bytes needs five frames while the test stays light; the message
+/// cap is the contract's default.
+fn piece_tunnel() -> TunnelConfig {
+    TunnelConfig { max_data_bytes: PIECE_DATA as u32, ..TunnelConfig::default() }
+}
+
+/// The contract of 2026-12-07: `tunnel-ready` announces `maxMessageBytes` (the negotiation), the
+/// gate sends a WebSocket message of DSH that does not fit one data frame as `data-more` pieces
+/// (type byte 0x09) closed by a text `data` frame (0x83), and the browser side receives exactly
+/// ONE text message equal to their concatenation; the stream is in step afterwards, and the Hub
+/// itself sends no piece.
+#[tokio::test]
+async fn a_websocket_message_arrives_in_data_more_pieces_as_one_browser_message() {
+    let Some(rig) = rig("tunnel-pieces", piece_tunnel()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    assert_eq!(gate.ready.max_message_bytes(), Some(DEFAULT_MAX_MESSAGE_BYTES), "{:?}", gate.ready);
+    let cookie = rig.signed_in().await;
+    let (mut ws, status) = browser_ws(&rig, "/ws-big", &cookie).await;
+    assert_eq!(status, 101);
+    let greeting = ascii_greeting();
+    assert_eq!(greeting.len(), GREETING_LEN);
+    // What the gate sends is on the wire as the contract spells it: a piece is 0x09, and the
+    // last piece is an ordinary data frame with the text bit.
+    let id = StreamId::new(1).unwrap();
+    let piece = page_tunnel::encode(&Frame::DataMore { stream: id, payload: Bytes::from(vec![0; 8]) });
+    let last = page_tunnel::encode(&Frame::Data { stream: id, text: true, payload: Bytes::from(vec![0; 8]) });
+    assert_eq!((FrameType::DataMore.as_str(), piece[0], last[0]), ("data-more", 0x09, 0x83));
+    // The fake DSH greets with the text and then the same bytes as a binary: four pieces of
+    // PIECE_DATA and a last data frame each, 20,000 bytes per message.
+    gate.until(|log| log.pieces.lock().unwrap().len() >= 8).await;
+    let pieces = gate.pieces();
+    assert_eq!(pieces, vec![(pieces[0].0, PIECE_DATA); 8], "{pieces:?}");
+    // One text message, exactly the greeting: the pieces were joined, none delivered alone; and
+    // the binary greeting arrives as one binary message by its final frame's bit.
+    assert_eq!(next_message(&mut ws).await, WsMessage::text(greeting), "one text message, the concatenation of the pieces and the last frame");
+    assert_eq!(next_message(&mut ws).await, WsMessage::binary(ascii_greeting().into_bytes()), "one binary message, the same pieces closed by a data frame without the text bit");
+    // The next message is the echo of the browser's own: no leftover piece became a message.
+    ws.send(WsMessage::text("after")).await.expect("sent");
+    assert_eq!(next_message(&mut ws).await, WsMessage::text("after"), "the stream is in step after the pieces");
+    assert!(gate.log.hub_pieces.lock().unwrap().is_empty(), "the Hub never sends a piece");
+    // The browser closes: the gate learns it, as on any stream.
+    ws.send(WsMessage::Close(None)).await.expect("sent");
+    gate.until(|log| log.closes.lock().unwrap().iter().any(|(_, reason)| reason.message.contains("browser-closed"))).await;
+    rig.cleanup().await;
+}
+
+/// The contract of 2026-12-07: a multi-byte character cut by a piece boundary. The Hub judges
+/// the UTF-8 of the WHOLE message, so a text message whose first piece ends inside an `é`
+/// arrives as text, whole; the same bytes whose final `data` frame has no text bit arrive as one
+/// binary message.
+#[tokio::test]
+async fn a_multi_byte_character_cut_by_a_piece_boundary_arrives_whole_as_text() {
+    let Some(rig) = rig("tunnel-pieces-utf8", piece_tunnel()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.signed_in().await;
+    let (mut ws, status) = browser_ws(&rig, "/ws-utf8", &cookie).await;
+    assert_eq!(status, 101);
+    let greeting = utf8_greeting();
+    let bytes = greeting.as_bytes();
+    assert_eq!(bytes.len(), GREETING_LEN);
+    // The first piece ends inside an é: a receiver judging a piece alone would fail it.
+    assert!(std::str::from_utf8(&bytes[..PIECE_DATA]).is_err(), "the first piece cuts a character in two");
+    assert!(std::str::from_utf8(&bytes[PIECE_DATA..]).is_err(), "and the rest alone starts mid-character");
+    assert!(std::str::from_utf8(bytes).is_ok(), "the whole is text");
+    assert_eq!(next_message(&mut ws).await, WsMessage::text(greeting.clone()), "text, judged whole");
+    assert_eq!(next_message(&mut ws).await, WsMessage::binary(bytes.to_vec()), "binary by the final frame's text bit");
+    // Eight pieces in all, four per message, all of one stream and each PIECE_DATA bytes.
+    let pieces = gate.pieces();
+    assert_eq!(pieces.len(), 8, "{pieces:?}");
+    assert!(pieces.iter().all(|(stream, size)| *stream == pieces[0].0 && *size == PIECE_DATA), "{pieces:?}");
+    ws.send(WsMessage::text("after")).await.expect("sent");
+    assert_eq!(next_message(&mut ws).await, WsMessage::text("after"), "the stream is in step after the pieces");
+    rig.cleanup().await;
+}
+
+/// The contract of 2026-12-07: the Hub does not trust the gate's cap. A gate that sends the
+/// pieces of a message past `maxMessageBytes` (which a gate of the contract never does) sees the
+/// Hub close the stream with `limit`, and the browser gets the close and nothing of the message:
+/// once when a piece passes the cap, once when only the final `data` frame does. The tunnel
+/// itself stays open.
+#[tokio::test]
+async fn a_websocket_message_over_max_message_bytes_closes_the_stream_with_limit() {
+    // 20,000 bytes in pieces of 4096: four, then the 3664-byte data frame. A cap of 8192 is
+    // passed by the third piece; a cap of 16384 by the final frame alone. (A cap under the
+    // tunnel's own message size would refuse the hello before any stream.)
+    for (tag, cap, passed_by) in [("tunnel-pieces-cap-piece", 8192, "a piece"), ("tunnel-pieces-cap-last", 16384, "the final data frame")] {
+        let config = TunnelConfig { max_data_bytes: PIECE_DATA as u32, max_message_bytes: cap, ..TunnelConfig::default() };
+        let Some(rig) = rig(tag, config).await else { return };
+        let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+        assert_eq!(gate.ready.max_message_bytes(), Some(cap), "{:?}", gate.ready);
+        gate.send_past_cap();
+        let cookie = rig.signed_in().await;
+        let (mut ws, status) = browser_ws(&rig, "/ws-big", &cookie).await;
+        assert_eq!(status, 101);
+        // The browser gets the close, and nothing of the message before it.
+        let (code, reason) = match tokio::time::timeout(WAIT, ws.next()).await.expect("the Hub closes within the wait") {
+            Some(Ok(WsMessage::Close(Some(frame)))) => (u16::from(frame.code), frame.reason.to_string()),
+            other => panic!("nothing of the message, only the close ({passed_by} passes the cap): {other:?}"),
+        };
+        assert_eq!((code, reason.as_str()), (1009, CLOSE_MESSAGE_OVER_LIMIT), "{passed_by} passes the cap");
+        // The gate is told with the same reason, and the pieces did go over the wire.
+        gate.until(|log| log.closes.lock().unwrap().iter().any(|(_, reason)| reason.code == CloseCode::Limit && reason.message == CLOSE_MESSAGE_OVER_LIMIT)).await;
+        assert!(gate.pieces().len() >= 3, "the gate sent the pieces up to the cap: {:?}", gate.pieces());
+        // The tunnel lives on: the next stream works.
+        let (mut ws, status) = browser_ws(&rig, "/ws", &cookie).await;
+        assert_eq!(status, 101);
+        ws.send(WsMessage::text("still")).await.expect("sent");
+        assert_eq!(next_message(&mut ws).await, WsMessage::text("still"), "the tunnel stays open after a limit");
+        rig.cleanup().await;
+    }
+}
+
+/// The contract of 2026-12-07: on an HTTP stream a `data-more` means the same as a `data` frame
+/// (a body has no message boundary). The gates never send one; told to, the fake gate sends each
+/// chunk of the body as a piece and its last piece, and the browser's body is the whole answer
+/// with the stream closed as every completed answer is, not with `limit`.
+#[tokio::test]
+async fn an_http_stream_receiving_data_more_pieces_delivers_the_bytes_as_the_body() {
+    let Some(rig) = rig("tunnel-pieces-http", piece_tunnel()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    gate.send_http_body_in_pieces();
+    let cookie = rig.signed_in().await;
+    let (status, headers, body) = rig.page("GET", "/chunks", Some(&cookie), &[], Vec::new()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "text/plain");
+    assert_eq!(body, "first<second>third", "the pieces and their last pieces are the body, in order");
+    // Three pieces went over the wire on one stream: fir|st<, seco|nd>, thi|rd.
+    let pieces = gate.pieces();
+    let stream = pieces[0].0;
+    assert_eq!(pieces, vec![(stream, 3), (stream, 4), (stream, 3)], "{pieces:?}");
+    assert!(gate.log.hub_pieces.lock().unwrap().is_empty(), "the Hub never sends a piece");
+    // The answer ended with `end`, and the stream was closed as every completed answer is.
+    gate.until(|log| log.ended.lock().unwrap().contains(&stream)).await;
+    gate.until(|log| log.closes.lock().unwrap().iter().any(|(id, _)| *id == stream)).await;
+    let closes: Vec<_> = gate.closes().into_iter().filter(|(id, _, _)| *id == stream).collect();
+    assert!(closes.iter().all(|(_, code, _)| *code == CloseCode::Aborted), "no limit: {closes:?}");
     rig.cleanup().await;
 }
 

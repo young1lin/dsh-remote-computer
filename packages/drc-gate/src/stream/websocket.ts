@@ -20,10 +20,11 @@ type Outcome =
   | { kind: 'browser-finished' }
   | { kind: 'hub-closed' }
   | { kind: 'bad-text' }
+  | { kind: 'message-too-large'; limit: number }
   | { kind: 'gone'; reason: string }
 
 /** The close the Hub gets for an outcome; none when the Hub closed the stream or the tunnel is gone. */
-function closeOf(outcome: Outcome): { code: 'aborted' | 'upstream_error'; message: string } | undefined {
+function closeOf(outcome: Outcome): { code: 'aborted' | 'upstream_error' | 'limit'; message: string } | undefined {
   switch (outcome.kind) {
     case 'dsh-closed':
       return { code: 'aborted', message: outcome.reason }
@@ -33,6 +34,8 @@ function closeOf(outcome: Outcome): { code: 'aborted' | 'upstream_error'; messag
       return { code: 'aborted', message: 'the browser side finished' }
     case 'bad-text':
       return { code: 'aborted', message: 'a text frame from the browser side was not UTF-8' }
+    case 'message-too-large':
+      return { code: 'limit', message: `a WebSocket message of ${outcome.limit} bytes or more` }
     default:
       return undefined
   }
@@ -85,6 +88,11 @@ async function relay(ctx: StreamCtx, id: number, socket: DshWebSocket, stream: L
   const outbound = new Credit(DEFAULT_INITIAL_CREDIT)
   const inboundWindow = new Credit(DEFAULT_INITIAL_CREDIT)
   const maxData = ctx.limits.maxDataBytes
+  // A message larger than one frame travels as data-more pieces closed by one data frame, but
+  // only to a Hub that announced maxMessageBytes: an older Hub closes the whole tunnel on the
+  // unknown type. With no announcement a message is never split; it waits for enough credit to
+  // go as one frame (the contract, 2026-12-07).
+  const maxMessage = ctx.maxMessageBytes
   const gone: Outcome = { kind: 'gone', reason: 'the tunnel is gone' }
   let pending: { payload: Uint8Array; text: boolean; at: number } | undefined
   let dshNext: Promise<IteratorResult<DshEvent>> | undefined
@@ -98,17 +106,40 @@ async function relay(ctx: StreamCtx, id: number, socket: DshWebSocket, stream: L
   }
   for (;;) {
     if (pending) {
-      if (outbound.available === 0) {
+      const whole = pending.payload.byteLength
+      if (whole > maxMessageCap(maxData, maxMessage)) {
+        ctx.log.warn(`websocket stream ${id}: a message of ${whole} bytes is over the limit`)
+        return { kind: 'message-too-large', limit: maxMessageCap(maxData, maxMessage) }
+      }
+      const left = whole - pending.at
+      // The frame that ends the message takes all that is left, so it goes out only when the
+      // credit covers it. Otherwise a piece goes out of what the credit allows, and the gate
+      // waits only at zero credit: the Hub grants credit when it receives a frame and the window
+      // is at half or below, so a gate that waits for credit above zero with nothing sent waits
+      // for nothing. Without an announced cap nothing is split, and a message the credit does not
+      // cover now is refused with `limit`: it could never be sent whole.
+      const wholeFrame = left <= maxData
+      const covered = outbound.available >= left
+      if (!covered && maxMessage === undefined) {
+        ctx.log.warn(`websocket stream ${id}: a message of ${left} bytes is over the credit left (${outbound.available}) and the Hub takes no pieces`)
+        return { kind: 'message-too-large', limit: maxMessageCap(maxData, maxMessage) }
+      }
+      const last = covered && wholeFrame
+      if (!last && outbound.available === 0) {
         const end = await fromHub()
         if (end) return end
         continue
       }
-      const left = pending.payload.byteLength - pending.at
-      const take = Math.min(left, maxData, outbound.available)
+      const take = last ? left : Math.min(left - 1, maxData, outbound.available)
       outbound.consume(take)
-      if (!ctx.send({ type: 'data', stream: id, text: pending.text, payload: pending.payload.subarray(pending.at, pending.at + take) })) return gone
+      const piece = pending.payload.subarray(pending.at, pending.at + take)
       pending.at += take
-      if (pending.at >= pending.payload.byteLength) pending = undefined
+      // A piece that is not the whole message is data-more; the final one is the data frame
+      // that gives the message its kind.
+      const final = pending.at >= whole
+      const sent = final ? ctx.send({ type: 'data', stream: id, text: pending.text, payload: piece }) : ctx.send({ type: 'data-more', stream: id, payload: piece })
+      if (!sent) return gone
+      if (final) pending = undefined
       continue
     }
     dshNext ??= dsh.next()
@@ -139,19 +170,30 @@ async function relay(ctx: StreamCtx, id: number, socket: DshWebSocket, stream: L
   }
 }
 
+/** The most bytes one WebSocket message may take on this tunnel: what the Hub announced, else
+ * what one data frame can carry (a Hub that predates the pieces could not join them). */
+function maxMessageCap(maxData: number, maxMessage: number | undefined): number {
+  return maxMessage === undefined ? maxData : maxMessage
+}
+
 /** One frame of the browser side on its way to DSH, with the window granted back as bytes are
- * forwarded; the outcome when the frame ends the stream. */
+ * forwarded; the outcome when the frame ends the stream. The Hub never sends data-more; a
+ * receiver treats one as data (the contract, 2026-12-07). */
 function inboundToDsh(ctx: StreamCtx, id: number, socket: DshWebSocket, frame: Frame, inboundWindow: Credit, outbound: Credit): Outcome | undefined {
   switch (frame.type) {
-    case 'data': {
-      if (frame.text) {
+    case 'data':
+    case 'data-more': {
+      // data-more has no text bit: it is a piece of a binary message as far as this side is
+      // concerned (the Hub never sends it).
+      const text = frame.type === 'data' && frame.text
+      if (text) {
         try {
           utf8.decode(frame.payload)
         } catch {
           return { kind: 'bad-text' }
         }
       }
-      socket.send(frame.payload, frame.text)
+      socket.send(frame.payload, text)
       inboundWindow.consume(frame.payload.byteLength)
       const grant = inboundWindow.takeGrant()
       if (grant !== undefined) ctx.send({ type: 'credit', stream: id, bytes: grant })

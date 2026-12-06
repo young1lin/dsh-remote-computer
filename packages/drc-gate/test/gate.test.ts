@@ -313,6 +313,148 @@ test('a big download goes out in pieces within maxDataBytes and waits for credit
   })
 })
 
+/** The messages of one WebSocket stream as the Hub's browser side would see them: data-more pieces
+ * joined, closed by the data frame that gives the kind. What the browser must never get is a
+ * truncated message: the page's parser refuses the first one and drops the stream. */
+function joinedMessages(hub: any, stream: number): { text: boolean; payload: Uint8Array }[] {
+  const out: { text: boolean; payload: Uint8Array }[] = []
+  let partial: Uint8Array[] = []
+  for (const frame of hub.frames) {
+    if ('stream' in frame && frame.stream !== stream) continue
+    if (frame.type === 'data-more') partial.push(frame.payload)
+    else if (frame.type === 'data') {
+      const parts = [...partial, frame.payload]
+      partial = []
+      const whole = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0))
+      let at = 0
+      for (const part of parts) { whole.set(part, at); at += part.byteLength }
+      out.push({ text: frame.text, payload: whole })
+    }
+  }
+  return out
+}
+
+const upgrade = (stream: number) => upgradeOpen(stream, [['connection', 'Upgrade'], ['sec-websocket-key', BROWSER_KEY], ['sec-websocket-version', '13']])
+
+test('a WebSocket message over one frame reaches the Hub as data-more pieces closed by one data frame, and joins to the whole message', async () => {
+  // 3 MiB + 12,345 bytes in 64 KiB frames: 48 full pieces and the last piece in the data frame.
+  await scenario({ hub: { ready: { maxDataBytes: 65536, maxMessageBytes: 4 * MIB } } }, async ({ hub, dsh }) => {
+    hub.send(upgrade(1))
+    await hub.waitFor(() => hub.of('head', 1)[0]?.head.status === 101, 4000, 'the 101')
+    const size = 3 * MIB + 12345
+    const payload = new Uint8Array(size)
+    for (let i = 0; i < size; i++) payload[i] = (i * 7 + 3) & 0xff
+    dsh.wsSend(true, payload)
+    // The first window carries 16 pieces; the rest waits for credit, as any data does.
+    await hub.waitFor(() => hub.of('data-more', 1).length >= 16, 6000, 'the first window of pieces')
+    for (const piece of hub.of('data-more', 1)) {
+      assert.ok(piece.payload.byteLength <= 65536)
+      assert.equal('text' in piece, false, 'a piece carries no text bit')
+    }
+    hub.send({ type: 'credit', stream: 1, bytes: 4 * MIB })
+    const last = await hub.waitFor(() => hub.of('data', 1).find((f: any) => f.text === true), 8000, 'the final data frame')
+    assert.ok(last.payload.byteLength <= 65536)
+    const messages = joinedMessages(hub, 1)
+    assert.equal(messages.length, 1, 'exactly one message, never a truncated one')
+    assert.equal(messages[0].text, true, 'text, by the final frame')
+    assert.equal(messages[0].payload.byteLength, size)
+    assert.deepEqual(Buffer.from(messages[0].payload), Buffer.from(payload), 'byte for byte the message DSH sent')
+    assert.equal(hub.of('close', 1).length, 0)
+  })
+})
+
+test('a burst of small messages keeps every boundary when the credit left does not hold the next one: the next one goes out in pieces, it never waits', async () => {
+  // Two 600 KiB messages back to back: the first leaves 424 KiB of the 1 MiB window, less than the
+  // second. Before 2026-12-07 the second was cut at 424 KiB and sent as a data frame: a truncated
+  // message on the browser side. Waiting for the credit instead is no way out: the Hub grants
+  // credit when it receives a frame and the window is at half, so a gate that waits above half
+  // with nothing sent waits for nothing. The second goes out as pieces of what the credit allows.
+  await scenario({ hub: { ready: { maxMessageBytes: 4 * MIB } } }, async ({ hub, dsh }) => {
+    hub.send(upgrade(1))
+    await hub.waitFor(() => hub.of('head', 1)[0]?.head.status === 101, 4000, 'the 101')
+    const first = new Uint8Array(600 * 1024).fill(1)
+    const second = new Uint8Array(600 * 1024).fill(2)
+    dsh.wsSend(true, first)
+    dsh.wsSend(true, second)
+    await hub.waitFor(() => joinedMessages(hub, 1).length === 1, 4000, 'the first message')
+    // The second starts at once: 424 KiB of it as a piece, within the credit left; the rest
+    // follows the grant that the piece itself earns.
+    const piece = await hub.waitFor(() => hub.of('data-more', 1)[0], 4000, 'the first piece of the second message')
+    assert.ok(piece.payload.byteLength <= 1024 * 1024 - first.byteLength, 'a piece stays within the credit left')
+    assert.ok(piece.payload.byteLength > 0 && piece.payload.every((b: number) => b === 2), 'the piece is the start of the second message')
+    assert.equal(joinedMessages(hub, 1).length, 1, 'the second message is not whole yet: it has no final data frame')
+    // The fake Hub grants nothing by itself (the real one grants as it receives); grant as it would.
+    hub.send({ type: 'credit', stream: 1, bytes: 2 * MIB })
+    await hub.waitFor(() => joinedMessages(hub, 1).length === 2, 6000, 'the second message')
+    const messages = joinedMessages(hub, 1)
+    assert.equal(messages[0].payload.byteLength, first.byteLength)
+    assert.equal(messages[1].payload.byteLength, second.byteLength)
+    assert.ok(messages[1].payload.every((b: number) => b === 2), 'the second message is whole')
+    assert.equal(messages[1].text, true, 'text, by its final frame')
+    assert.equal(hub.of('close', 1).length, 0)
+  })
+})
+
+test('against a Hub that announced no maxMessageBytes, a message the credit left does not hold closes the stream with limit instead of waiting', async () => {
+  // Nothing is split for such a Hub, and the credit could never grow while the gate holds the
+  // message: the Hub grants credit when it receives a frame. An explicit limit, never a hang.
+  await scenario({ hub: { ready: { maxDataBytes: 1024 * 1024 } } }, async ({ hub, dsh }) => {
+    hub.send(upgrade(1))
+    await hub.waitFor(() => hub.of('head', 1)[0]?.head.status === 101, 4000, 'the 101')
+    dsh.wsSend(true, new Uint8Array(600 * 1024).fill(1))
+    await hub.waitFor(() => joinedMessages(hub, 1).length === 1, 4000, 'the first message, whole')
+    // 600 KiB again: within one frame, over the 424 KiB of credit left.
+    dsh.wsSend(true, new Uint8Array(600 * 1024).fill(2))
+    const close = await hub.waitFor(() => hub.of('close', 1)[0], 4000, 'the limit close')
+    assert.equal(close.reason.code, 'limit')
+    assert.equal(hub.of('data-more', 1).length, 0, 'no piece to a Hub that takes none')
+    assert.equal(joinedMessages(hub, 1).length, 1, 'nothing of the second message went out')
+  })
+})
+
+test('against a Hub that announced no maxMessageBytes, a message is never split: it waits for the credit, and one over maxDataBytes closes the stream with limit', async () => {
+  // Such a Hub closes the whole tunnel on a data-more frame, so the gate sends none.
+  await scenario({ hub: { ready: { maxDataBytes: 65536 } } }, async ({ hub, dsh }) => {
+    hub.send(upgrade(1))
+    await hub.waitFor(() => hub.of('head', 1)[0]?.head.status === 101, 4000, 'the 101')
+    dsh.wsSend(true, utf8('{"t":"one"}'))
+    dsh.wsSend(true, utf8('{"t":"two"}'))
+    await hub.waitFor(() => hub.of('data', 1).length === 2, 4000, 'two whole small messages')
+    assert.equal(hub.of('data-more', 1).length, 0)
+    assert.deepEqual(joinedMessages(hub, 1).map((m) => Buffer.from(m.payload).toString()), ['{"t":"one"}', '{"t":"two"}'])
+    // A message over maxDataBytes cannot go as one frame to this Hub: an explicit limit, never a cut.
+    dsh.wsSend(true, new Uint8Array(65536 + 1).fill(9))
+    const close = await hub.waitFor(() => hub.of('close', 1)[0], 4000, 'the limit close')
+    assert.equal(close.reason.code, 'limit')
+    assert.equal(hub.of('data-more', 1).length, 0)
+  })
+})
+
+test('a message over maxMessageBytes closes the stream with limit, and a piece boundary may cut a multi-byte character', async () => {
+  await scenario({ hub: { ready: { maxDataBytes: 65536, maxMessageBytes: 128 * 1024 } } }, async ({ hub, dsh }) => {
+    hub.send(upgrade(1))
+    await hub.waitFor(() => hub.of('head', 1)[0]?.head.status === 101, 4000, 'the 101')
+    // Every character is three bytes in UTF-8: a 65536-byte piece ends inside one.
+    // 20,000 repeats make 120,000 bytes: over one 65,536-byte frame, under the 131,072-byte cap.
+    const text = '\u4e2d\u6587'.repeat(20000)
+    const payload = utf8(text)
+    assert.ok(payload.byteLength > 65536 && payload.byteLength < 128 * 1024, String(payload.byteLength))
+    dsh.wsSend(true, payload)
+    await hub.waitFor(() => joinedMessages(hub, 1).length === 1, 6000, 'the whole message')
+    const message = joinedMessages(hub, 1)[0]
+    assert.equal(message.text, true)
+    assert.equal(Buffer.from(message.payload).toString(), text, 'the character cut by a piece is whole again')
+    assert.equal(hub.of('close', 1).length, 0)
+    // Over the announced cap: an explicit limit, never a message the Hub cannot join.
+    hub.send(upgrade(2))
+    await hub.waitFor(() => hub.of('head', 2)[0]?.head.status === 101, 4000, 'the second 101')
+    dsh.wsSend(true, new Uint8Array(128 * 1024 + 1).fill(9))
+    const close = await hub.waitFor(() => hub.of('close', 2)[0], 4000, 'the limit close')
+    assert.equal(close.reason.code, 'limit')
+    assert.equal(hub.of('data', 2).length, 0, 'no piece of it was sent as a message')
+  })
+})
+
 test('a close from the Hub mid-stream aborts the request to DSH silently', async () => {
   await scenario({}, async ({ hub, dsh }) => {
     get(hub, 1, '/api/never')

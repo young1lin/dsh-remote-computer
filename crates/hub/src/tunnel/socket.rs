@@ -7,6 +7,9 @@
 //! the gate's `machine` announcement, whose id must be the hello's device id; the Hub registers
 //! the machine and answers `tunnel-ready`. From then on binary frames are page-tunnel frames
 //! under the heartbeat of `tunnel-ready` (a ping every interval, a pong within two, else 1008).
+//! A WebSocket message of the gate's larger than one frame arrives as `data-more` pieces
+//! closed by a `data` frame (2026-12-07); the Hub hands each piece to the stream's browser
+//! side, which joins them ([`super::relay`]), and the text bit on a piece is an unknown type.
 //!
 //! The hello joins the Hub's peer table like a plugin Host, so the table may still push text
 //! frames to this socket (ops addressed to the device); the gate ignores them
@@ -508,6 +511,9 @@ fn on_binary(tunnels: &super::registry::Tunnels, id: &str, data: &[u8], limits: 
         }
         Frame::Head { stream, head } => delivered(tunnels, id, stream.get(), StreamEvent::Head(head.clone())),
         Frame::Data { stream, text, payload } => delivered(tunnels, id, stream.get(), StreamEvent::Data { text: *text, payload: payload.clone() }),
+        // A piece of a WebSocket message (2026-12-07): the registry turns one on an HTTP stream
+        // into body bytes; the browser side of a WebSocket joins the pieces.
+        Frame::DataMore { stream, payload } => delivered(tunnels, id, stream.get(), StreamEvent::DataMore { payload: payload.clone() }),
         Frame::End { stream } => delivered(tunnels, id, stream.get(), StreamEvent::End),
         Frame::Close { stream, reason } => {
             // The gate's close goes through the Hub's own door: the browser side learns the reason.
@@ -543,6 +549,7 @@ fn header_stream(data: &[u8]) -> Option<StreamId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tunnel::registry;
 
     #[test]
     fn the_stream_id_comes_from_the_header_even_when_the_payload_is_over_the_limit() {
@@ -554,6 +561,57 @@ mod tests {
         assert_eq!(header_stream(&[3, 0, 0]), None);
         assert_eq!(header_stream(&[]), None);
         assert_eq!(header_stream(&[3, 0, 0, 0, 0]), None, "a stream id of 0 names no stream");
+    }
+
+    /// A stream of a fake machine, as `on_binary` needs it.
+    fn stream(tunnels: &registry::Tunnels, kind: registry::StreamKind) -> registry::StreamHandle {
+        tunnels.register(7, registry::NewMachine { id: "m1", name: "fake", capabilities: Value::Null }, tokio::sync::mpsc::channel(registry::GATE_QUEUE).0, 0);
+        tunnels.open_stream("m1", registry::StreamOwner { account_id: 1, session_hash: [1; 32] }, kind, registry::StreamEnds::new(10_000, None), 8, 65_536).expect("the stream opens")
+    }
+
+    /// The pieces of the contract of 2026-12-07 as the gate sends them: a `data-more` frame
+    /// (type byte 9) reaches the stream's browser side as a piece, and on an HTTP stream as
+    /// body bytes (the registry converts it there); the text bit (0x89) is an unknown type,
+    /// which closes the tunnel like every other bad frame; a piece over `maxDataBytes` closes
+    /// its stream with `limit`.
+    #[test]
+    fn a_data_more_frame_reaches_the_stream_and_the_text_bit_on_it_is_a_bad_frame() {
+        let limits = page_tunnel::Limits::DEFAULT;
+        let mut heartbeat = Heartbeat::new(2);
+        let tunnels = registry::Tunnels::new();
+        let mut socket = stream(&tunnels, registry::StreamKind::WebSocket);
+        let mut body = stream(&tunnels, registry::StreamKind::Http);
+        let frame = |id: u32, payload: &[u8]| -> Vec<u8> {
+            let mut bytes = vec![0x09, 0, 0, 0, 0];
+            bytes[1..5].copy_from_slice(&id.to_be_bytes());
+            bytes.extend_from_slice(payload);
+            bytes
+        };
+        let piece = frame(socket.id.get(), b"ab");
+        let piece_http = frame(body.id.get(), b"cd");
+        assert!(matches!(on_binary(&tunnels, "m1", &piece, &limits, &mut heartbeat), BinaryStep::Continue));
+        assert_eq!(socket.rx.try_recv().expect("the piece"), StreamEvent::DataMore { payload: bytes::Bytes::from_static(b"ab") });
+        assert!(matches!(on_binary(&tunnels, "m1", &piece_http, &limits, &mut heartbeat), BinaryStep::Continue));
+        assert_eq!(body.rx.try_recv().expect("body bytes"), StreamEvent::Data { text: false, payload: bytes::Bytes::from_static(b"cd") });
+        // The header of a piece names its stream, as a data frame's does.
+        assert_eq!(header_stream(&piece), Some(socket.id));
+
+        // The text bit is illegal on a piece: 0x89 is an unknown type, and the tunnel closes.
+        let mut with_text = frame(socket.id.get(), b"x");
+        with_text[0] = 0x89;
+        assert_eq!(page_tunnel::decode(&with_text), Err(DecodeError::UnknownType(0x89)));
+        assert!(matches!(on_binary(&tunnels, "m1", &with_text, &limits, &mut heartbeat), BinaryStep::Close(CLOSE_BAD_FRAME)));
+
+        // A piece is bounded like a data frame: over it, its stream closes with limit.
+        let small = page_tunnel::Limits::new(65_536, 8);
+        let over = frame(socket.id.get(), &[0; 9]);
+        assert_eq!(page_tunnel::decode_with_limits(&over, &small), Err(DecodeError::Limit { ty: page_tunnel::FrameType::DataMore, max: 8, got: 9 }));
+        assert!(matches!(on_binary(&tunnels, "m1", &over, &small, &mut heartbeat), BinaryStep::Continue));
+        let reason = match socket.rx.try_recv().expect("the Hub closed the stream") {
+            StreamEvent::Closed { reason, by_hub: true } => reason,
+            other => panic!("a closed event, got {other:?}"),
+        };
+        assert_eq!((reason.code, reason.message.as_str()), (frames::CloseCode::Limit, "data-more payload over the limit of 8 bytes"));
     }
 
     #[test]

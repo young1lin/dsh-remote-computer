@@ -161,22 +161,26 @@ pub struct TunnelLimits {
     pub heartbeat: Duration,
     pub max_streams: u32,
     pub limits: Limits,
+    /// The most bytes one WebSocket message may take, which the Hub announced in tunnel-ready;
+    /// `None` for a Hub that predates the `data-more` pieces, which then must never receive one
+    /// (the contract, 2026-12-07).
+    pub max_message_bytes: Option<u32>,
 }
 
 impl Default for TunnelLimits {
     fn default() -> Self {
-        TunnelLimits { heartbeat: Duration::from_millis(page_tunnel::DEFAULT_HEARTBEAT_MS as u64), max_streams: page_tunnel::DEFAULT_MAX_STREAMS, limits: Limits::DEFAULT }
+        TunnelLimits { heartbeat: Duration::from_millis(page_tunnel::DEFAULT_HEARTBEAT_MS as u64), max_streams: page_tunnel::DEFAULT_MAX_STREAMS, limits: Limits::DEFAULT, max_message_bytes: None }
     }
 }
 
 impl TunnelLimits {
     fn from_ready(message: ConnectionMessage) -> Result<Self, String> {
         match message {
-            ConnectionMessage::TunnelReady { heartbeat_ms, max_streams, max_header_bytes, max_data_bytes } => {
-                if heartbeat_ms == 0 || max_streams == 0 || max_header_bytes == 0 || max_data_bytes == 0 {
+            ConnectionMessage::TunnelReady { heartbeat_ms, max_streams, max_header_bytes, max_data_bytes, max_message_bytes } => {
+                if heartbeat_ms == 0 || max_streams == 0 || max_header_bytes == 0 || max_data_bytes == 0 || max_message_bytes == Some(0) {
                     return Err("tunnel-ready carried a zero heartbeat or limit".to_owned());
                 }
-                Ok(TunnelLimits { heartbeat: Duration::from_millis(heartbeat_ms as u64), max_streams, limits: Limits::new(max_header_bytes, max_data_bytes) })
+                Ok(TunnelLimits { heartbeat: Duration::from_millis(heartbeat_ms as u64), max_streams, limits: Limits::new(max_header_bytes, max_data_bytes), max_message_bytes })
             }
             ConnectionMessage::Machine { .. } | ConnectionMessage::MachineConfirmed { .. } | ConnectionMessage::MachineLeave | ConnectionMessage::AccessRevoked { .. } | ConnectionMessage::RevokeAccess { .. } => {
                 Err("expected tunnel-ready and got another text frame of the connection phase".to_owned())
@@ -346,6 +350,9 @@ struct StreamCtx {
     upstream: Arc<Upstream>,
     out: mpsc::Sender<Out>,
     limits: Limits,
+    /// The most bytes one WebSocket message may take, as the Hub announced it; `None` means the
+    /// Hub predates the `data-more` pieces and must never receive one (the contract, 2026-12-07).
+    max_message_bytes: Option<u32>,
 }
 
 impl StreamCtx {
@@ -468,7 +475,8 @@ impl TunnelClient {
             Ok(limits) => limits,
             Err(e) => return SessionEnd::Failed(e),
         };
-        info!("tunnel ready (heartbeat {} ms, at most {} streams, header {} bytes, data {} bytes)", limits.heartbeat.as_millis(), limits.max_streams, limits.limits.max_header_bytes, limits.limits.max_data_bytes);
+        let max_message = limits.max_message_bytes.map_or("unannounced: no data-more piece".to_owned(), |bytes| format!("{} bytes", bytes));
+        info!("tunnel ready (heartbeat {} ms, at most {} streams, header {} bytes, data {} bytes, a WebSocket message at most {})", limits.heartbeat.as_millis(), limits.max_streams, limits.limits.max_header_bytes, limits.limits.max_data_bytes, max_message);
         loop_end(self.serve(sink, stream, limits).await)
     }
 
@@ -550,10 +558,10 @@ impl TunnelClient {
                         Ok(Frame::Pong) => last_pong = Instant::now(),
                         Ok(Frame::Head { .. }) => warn!("the Hub sent a head; only the gate sends heads"),
                         Ok(Frame::Open { stream: id, request }) => {
-                            let ctx = StreamCtx { upstream: self.upstream.clone(), out: out_tx.clone(), limits: limits.limits };
+                            let ctx = StreamCtx { upstream: self.upstream.clone(), out: out_tx.clone(), limits: limits.limits, max_message_bytes: limits.max_message_bytes };
                             open_stream(id, request, ctx, &mut streams, done_tx.clone(), &mut tasks, limits.max_streams).await;
                         }
-                        Ok(frame @ (Frame::Data { .. } | Frame::End { .. } | Frame::Close { .. } | Frame::Credit { .. })) => {
+                        Ok(frame @ (Frame::Data { .. } | Frame::DataMore { .. } | Frame::End { .. } | Frame::Close { .. } | Frame::Credit { .. })) => {
                             let id = frame.stream().expect("a stream frame has a stream");
                             let inbound = streams.get(&id).cloned();
                             match inbound {
@@ -683,7 +691,9 @@ async fn pump_request_body(
     let mut body = Some(body);
     while let Some(frame) = inbound.recv().await {
         match frame {
-            Frame::Data { payload, .. } => {
+            // The Hub never sends data-more on an HTTP stream; a receiver treats one as data (a body
+            // has no message boundary).
+            Frame::Data { payload, .. } | Frame::DataMore { payload, .. } => {
                 // Consume after the forward: a slow DSH stalls the window instead of memory.
                 // Data after `end` violates the contract; it is counted and dropped so the
                 // Hub's window still completes.
@@ -847,6 +857,9 @@ enum Outcome {
     HubClosed,
     /// A text frame from the browser was not UTF-8.
     BadText,
+    /// A WebSocket message from DSH is over what one message may take on this tunnel: the
+    /// announced `maxMessageBytes`, or one data frame against a Hub that announced none.
+    MessageTooLarge(usize),
     /// The tunnel or DSH's socket is gone; nobody is left to tell.
     Gone(&'static str),
 }
@@ -858,6 +871,7 @@ impl Outcome {
             Outcome::DshFailed(reason) => Some((CloseCode::UpstreamError, reason.clone())),
             Outcome::BrowserFinished => Some((CloseCode::Aborted, "the browser side finished".to_owned())),
             Outcome::BadText => Some((CloseCode::Aborted, "a text frame from the browser was not UTF-8".to_owned())),
+            Outcome::MessageTooLarge(limit) => Some((CloseCode::Limit, format!("a WebSocket message over {limit} bytes"))),
             Outcome::HubClosed | Outcome::Gone(_) => None,
         }
     }
@@ -872,10 +886,41 @@ async fn relay_websocket(ctx: &StreamCtx, id: StreamId, upstream: crate::upstrea
     let mut window = Credit::new(DEFAULT_INITIAL_CREDIT);
     let mut inbound_window = Credit::new(DEFAULT_INITIAL_CREDIT);
     let mut pending: Option<(Bytes, bool)> = None;
+    // A message larger than one frame travels as data-more pieces closed by one data frame, but
+    // only to a Hub that announced maxMessageBytes: an older Hub closes the whole tunnel on the
+    // unknown type. With no announcement a message is never split; it waits for enough credit to
+    // go as one frame (the contract, 2026-12-07).
+    let max_message = ctx.max_message_bytes.map_or(ctx.limits.max_data_bytes as usize, |bytes| bytes as usize);
     let outcome = 'end: loop {
-        // A message from DSH goes out as data frames within the credit the Hub granted.
+        // A message from DSH goes out within the credit the Hub granted.
         if let Some((payload, text)) = pending.take() {
-            while window.available() == 0 {
+            if payload.len() > max_message {
+                break Outcome::MessageTooLarge(max_message);
+            }
+            // The frame that ends the message takes all that is left, so it goes out only when the
+            // credit covers it. Otherwise a piece goes out of what the credit allows, and the gate
+            // waits only at zero credit: the Hub grants credit when it receives a frame and the
+            // window is at half or below, so a gate that waits for credit above zero with nothing
+            // sent waits for nothing. Without an announced cap nothing is split, and a message the
+            // credit does not cover now is refused with `limit`: it could never be sent whole.
+            let splittable = ctx.max_message_bytes.is_some();
+            let last;
+            loop {
+                let left = payload.len() as u64;
+                let whole_frame = left <= ctx.limits.max_data_bytes as u64;
+                let covered = window.available() >= left;
+                if covered {
+                    last = whole_frame;
+                    break;
+                }
+                if !splittable {
+                    warn!("websocket stream {id}: a message of {left} bytes is over the credit left ({}) and the Hub takes no pieces", window.available());
+                    break 'end Outcome::MessageTooLarge(max_message);
+                }
+                if window.available() > 0 {
+                    last = false;
+                    break;
+                }
                 match inbound.recv().await {
                     Some(Frame::Credit { bytes, .. }) => {
                         let _ = window.grant(bytes);
@@ -887,13 +932,16 @@ async fn relay_websocket(ctx: &StreamCtx, id: StreamId, upstream: crate::upstrea
                     None => break 'end Outcome::Gone("the tunnel is gone"),
                 }
             }
-            let take = payload.len().min(ctx.limits.max_data_bytes as usize).min(window.available() as usize);
+            // A piece that is not the whole message leaves at least one byte for the final data
+            // frame, which gives the message its kind.
+            let take = if last { payload.len() } else { (payload.len() - 1).min(ctx.limits.max_data_bytes as usize).min(window.available() as usize) };
             if window.consume(take as u64).is_err() {
                 break Outcome::Gone("credit underflow");
             }
             let piece = payload.slice(..take);
             let tail = payload.slice(take..);
-            if !ctx.send(Frame::Data { stream: id, text, payload: piece }).await {
+            let frame = if tail.is_empty() { Frame::Data { stream: id, text, payload: piece } } else { Frame::DataMore { stream: id, payload: piece } };
+            if !ctx.send(frame).await {
                 break Outcome::Gone("the tunnel is gone");
             }
             if !tail.is_empty() {
@@ -943,14 +991,22 @@ enum Flow {
 /// are forwarded.
 async fn inbound_to_dsh(ctx: &StreamCtx, id: StreamId, frame: Frame, to_dsh: &mut futures_util::stream::SplitSink<crate::upstream::DshWebSocket, Message>, inbound_window: &mut Credit) -> Flow {
     match frame {
-        Frame::Data { payload, text, .. } => {
-            let message = if text {
+        // The Hub never sends data-more; a receiver treats one as data (it has no text bit).
+        Frame::DataMore { payload, .. } | Frame::Data { payload, text: false, .. } => {
+            if to_dsh.send(Message::Binary(payload.clone())).await.is_err() {
+                return Flow::End(Outcome::Gone("the DSH WebSocket is gone"));
+            }
+            if inbound_window.consume(payload.len() as u64).is_ok() && let Some(grant) = inbound_window.take_grant() {
+                let _ = ctx.send(Frame::Credit { stream: id, bytes: grant }).await;
+            }
+            Flow::Continue
+        }
+        Frame::Data { payload, text: true, .. } => {
+            let message = {
                 match std::str::from_utf8(&payload) {
                     Ok(text) => Message::text(text.to_owned()),
                     Err(_) => return Flow::End(Outcome::BadText),
                 }
-            } else {
-                Message::Binary(payload.clone())
             };
             if to_dsh.send(message).await.is_err() {
                 return Flow::End(Outcome::Gone("the DSH WebSocket is gone"));

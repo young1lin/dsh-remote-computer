@@ -25,6 +25,9 @@ pub struct Options {
     pub max_streams: u32,
     pub max_header_bytes: u32,
     pub max_data_bytes: u32,
+    /// Announce `maxMessageBytes` in tunnel-ready: the Hub joins `data-more` pieces. `None`
+    /// (the default) is a Hub that predates the pieces, which a gate must never send one to.
+    pub max_message_bytes: Option<u32>,
     /// Close the tunnel right after tunnel-ready on the first so many connections (the gate
     /// must reconnect; later connections are served).
     pub close_after_ready: u32,
@@ -40,7 +43,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { heartbeat_ms: 15_000, max_streams: 256, max_header_bytes: 64 * 1024, max_data_bytes: 1 << 20, close_after_ready: 0, broadcast: false, revoke_after_ready: false, store_unavailable_first: 0 }
+        Options { heartbeat_ms: 15_000, max_streams: 256, max_header_bytes: 64 * 1024, max_data_bytes: 1 << 20, max_message_bytes: None, close_after_ready: 0, broadcast: false, revoke_after_ready: false, store_unavailable_first: 0 }
     }
 }
 
@@ -226,6 +229,7 @@ async fn serve_connection(io: TcpStream, tunnels: mpsc::UnboundedSender<Tunnel>,
         max_streams: options.max_streams,
         max_header_bytes: options.max_header_bytes,
         max_data_bytes: options.max_data_bytes,
+        max_message_bytes: options.max_message_bytes,
     };
     socket.send(Message::text(serde_json::to_string(&announced).expect("tunnel-ready serializes"))).await.map_err(|e| e.to_string())?;
     if options.broadcast {

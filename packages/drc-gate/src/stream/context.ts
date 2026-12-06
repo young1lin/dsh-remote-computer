@@ -8,6 +8,9 @@ import type { CloseCode, CloseReason } from '../codec/payload.js'
 export interface StreamCtx {
   upstream: Upstream
   limits: Limits
+  /** The most bytes one WebSocket message may take; undefined when the Hub announced none, which
+   * means it predates the data-more pieces and must never receive one (the contract, 2026-12-07). */
+  maxMessageBytes?: number
   log: Logger
   /** Send a frame on the tunnel; false once the tunnel is gone. */
   send(frame: Frame): boolean

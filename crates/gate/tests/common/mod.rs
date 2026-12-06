@@ -303,7 +303,8 @@ async fn mux(State(state): State<SharedState>, ws: WebSocketUpgrade, headers: He
         return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     }
     state.ws_handshakes.lock().await.push(headers.clone());
-    ws.protocols(["dsh.v1"]).on_upgrade(mux_session)
+    // DSH's own reader cap (16 MiB): the fake answers messages over one data frame too.
+    ws.protocols(["dsh.v1"]).max_message_size(16 * 1024 * 1024).max_frame_size(16 * 1024 * 1024).on_upgrade(mux_session)
 }
 
 async fn mux_session(mut socket: WebSocket) {
@@ -312,6 +313,17 @@ async fn mux_session(mut socket: WebSocket) {
             Message::Text(text) if text == "server-close" => {
                 let _ = socket.send(Message::Close(Some(CloseFrame { code: 4001, reason: "fake DSH closes".into() }))).await;
                 return;
+            }
+            // `big:<bytes>`: answer ONE text message of that many bytes, each its offset
+            // mod 26 as a letter (the test checks the whole came back as one message). A message
+            // over one data frame reaches the Hub as `data-more` pieces closed by one `data` frame.
+            Message::Text(text) if text.starts_with("big:") => {
+                let size: usize = text["big:".len()..].parse().expect("big:<bytes>");
+                let payload: Vec<u8> = (0..size).map(|i| b'a' + (i % 26) as u8).collect();
+                let answer = String::from_utf8(payload).expect("letters are ASCII");
+                if socket.send(Message::Text(answer.into())).await.is_err() {
+                    return;
+                }
             }
             Message::Text(text) => {
                 if socket.send(Message::Text(format!("echo:{text}").into())).await.is_err() {

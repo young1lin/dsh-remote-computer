@@ -30,7 +30,7 @@ const toHex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString
 
 test('the vectors file is the one this codec ports', () => {
   assert.equal(vectors.protocol, 'page-tunnel/0')
-  assert.ok(vectors.cases.length >= 40, String(vectors.cases.length))
+  assert.equal(vectors.cases.length, 45, 'the vectors file grew to 45 with the data-more cases (2026-12-07)')
 })
 
 test('every valid vector decodes to its type and stream and re-encodes byte for byte', () => {
@@ -68,7 +68,8 @@ test('the limit cases are about the limits (checked before the payload is parsed
     assert.ok(!refused.ok, vector.name)
     assert.equal(refused.error.kind, 'limit')
     assert.equal(refused.error.ty, vector.type)
-    assert.equal(refused.error.max, vector.type === 'data' ? 8 : 16)
+    // A data frame and a data-more piece are bounded by maxDataBytes, an open by maxHeaderBytes.
+    assert.equal(refused.error.max, vector.type === 'data' || vector.type === 'data-more' ? 8 : 16) 
   }
 })
 

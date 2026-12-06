@@ -6,7 +6,8 @@
 //! both sides share, so neither can drift from the other.
 //!
 //! - [`frame`]: [`Frame`], [`FrameType`], [`StreamId`], [`encode`], [`decode`],
-//!   [`decode_with_limits`], [`peek`] and the refusals [`DecodeError`].
+//!   [`decode_with_limits`], [`peek`] and the refusals [`DecodeError`]. A WebSocket message
+//!   larger than one frame travels as `data-more` pieces closed by one `data` frame (2026-12-07).
 //! - [`payload`]: the JSON of `open`, `head` and `close` ([`OpenRequest`],
 //!   [`ResponseHead`], [`CloseReason`], [`CloseCode`]).
 //! - [`credit`]: the flow-control accounting of one stream direction ([`Credit`]).
@@ -51,6 +52,10 @@ pub const DEFAULT_MAX_HEADER_BYTES: u32 = 64 * 1024;
 
 /// One `data` frame is at most 1 MiB (contract: "Streams", `maxDataBytes`).
 pub const DEFAULT_MAX_DATA_BYTES: u32 = 1 << 20;
+
+/// The most bytes one WebSocket message may take, pieces joined: the gates' own reader cap for a
+/// message from DSH, which the Hub announces as `maxMessageBytes` (contract: "Streams", 2026-12-07).
+pub const DEFAULT_MAX_MESSAGE_BYTES: u32 = 16 << 20;
 
 /// A `ping` every 15 seconds; a `pong` must come back within two of them (contract:
 /// "Connection", `heartbeatMs`).

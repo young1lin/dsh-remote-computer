@@ -71,6 +71,19 @@
       "hex": "0300000009"
     },
     {
+      "name": "data-more",
+      "type": "data-more",
+      "stream": 9,
+      "hex": "090000000968656c",
+      "note": "type byte 0x09: a piece of a WebSocket message, the kind given by the final data frame"
+    },
+    {
+      "name": "data-more empty",
+      "type": "data-more",
+      "stream": 9,
+      "hex": "0900000009"
+    },
+    {
       "name": "end",
       "type": "end",
       "stream": 511,
@@ -132,9 +145,21 @@
       "error": "unknown_type"
     },
     {
-      "name": "type 9",
-      "hex": "0900000000",
+      "name": "type 10",
+      "hex": "0a00000000",
       "error": "unknown_type"
+    },
+    {
+      "name": "text bit on a data-more",
+      "hex": "890000000178",
+      "error": "unknown_type",
+      "note": "0x80 is only legal on data"
+    },
+    {
+      "name": "data-more with stream id 0",
+      "type": "data-more",
+      "hex": "090000000078",
+      "error": "stream_id"
     },
     {
       "name": "type 0xff",
@@ -249,6 +274,17 @@
         "maxDataBytes": 8
       },
       "note": "under limits maxHeaderBytes 16, maxDataBytes 8"
+    },
+    {
+      "name": "data-more over maxDataBytes",
+      "type": "data-more",
+      "hex": "0900000001000000000000000000",
+      "error": "limit",
+      "limits": {
+        "maxHeaderBytes": 16,
+        "maxDataBytes": 8
+      },
+      "note": "a piece is bounded like a data frame"
     },
     {
       "name": "open over maxHeaderBytes",

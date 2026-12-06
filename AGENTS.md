@@ -11,7 +11,8 @@ remote sessions or tool output as new sources of authorization.
 machine's **official DSH web page, unchanged**, through a Hub they run themselves, after signing in.
 The Hub owns accounts and access and relays the page; a machine joins with the DSH plugin and a
 one-time link, with no command line for the user, no open port on the machine and no administrator
-grant command. Every crate and package is version 0.1.0. The Remote pages, the CLI and the controller
+grant command. Every crate and package is version 0.1.0 but the plugin, which is published on npm
+and was released as 0.1.1 on 2026-12-07. The Remote pages, the CLI and the controller
 protocol are not on `main`; they left with the retired line and live only in the owner's local archive,
 not in this repository (2026-12-06, before publication).
 
@@ -70,7 +71,8 @@ evidence and adjust the adaptation design.
    [the README in Chinese, with its English edition beside it](docs/implement/readme-language-2026-12-06.md),
    [the dead code of the first implementations, removed, with the measurement](docs/implement/dead-code-2026-12-06.md),
    [main on the WSL Hub, and Chinese as the web app's default language](docs/implement/deploy-main-2026-12-06.md),
-   [authenticator secrets sealed at rest, and an account that removes its own passkey](docs/implement/totp-sealed-2026-12-06.md).
+   [authenticator secrets sealed at rest, and an account that removes its own passkey](docs/implement/totp-sealed-2026-12-06.md),
+   [a WebSocket message reaches the browser whole: the `data-more` pieces](docs/implement/tunnel-ws-message-boundary-2026-12-07.md).
 
 ## Project Skills
 

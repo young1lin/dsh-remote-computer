@@ -31,6 +31,10 @@ export interface TunnelReady {
   maxHeaderBytes: number
   /** One data frame at most this many bytes. */
   maxDataBytes: number
+  /** One WebSocket message at most this many bytes, its data-more pieces joined. Absent from a
+   * Hub that predates the pieces: a gate that reads none never sends a data-more frame (such a
+   * Hub closes the tunnel on an unknown type). */
+  maxMessageBytes?: number
 }
 
 export type ConnectionMessage = MachineMessage | TunnelReady
@@ -47,6 +51,13 @@ export function tunnelReady(): TunnelReady {
 /** The payload limits a tunnel-ready announced. */
 export function limitsOf(ready: TunnelReady): Limits {
   return { maxHeaderBytes: ready.maxHeaderBytes, maxDataBytes: ready.maxDataBytes }
+}
+
+/** The most bytes one WebSocket message may take when the tunnel announced it: undefined for a
+ * Hub that predates the data-more pieces, which then must never receive one. A malformed value
+ * counts as absent: the gate stays on the safe side with a Hub it could not read. */
+export function maxMessageBytesOf(ready: TunnelReady): number | undefined {
+  return positive(ready.maxMessageBytes) ? ready.maxMessageBytes : undefined
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -66,7 +77,9 @@ export function parseTunnelReady(value: unknown): Result<TunnelReady, string> {
   if (!positive(value['maxStreams'])) return { ok: false, error: 'maxStreams must be a positive integer' }
   if (!positive(value['maxHeaderBytes'])) return { ok: false, error: 'maxHeaderBytes must be a positive integer' }
   if (!positive(value['maxDataBytes'])) return { ok: false, error: 'maxDataBytes must be a positive integer' }
-  return { ok: true, value: { t: 'tunnel-ready', heartbeatMs: value['heartbeatMs'], maxStreams: value['maxStreams'], maxHeaderBytes: value['maxHeaderBytes'], maxDataBytes: value['maxDataBytes'] } }
+  const ready: TunnelReady = { t: 'tunnel-ready', heartbeatMs: value['heartbeatMs'], maxStreams: value['maxStreams'], maxHeaderBytes: value['maxHeaderBytes'], maxDataBytes: value['maxDataBytes'] }
+  if (positive(value['maxMessageBytes'])) ready.maxMessageBytes = value['maxMessageBytes']
+  return { ok: true, value: ready }
 }
 
 /** Parse a text frame of the connection phase: a machine announcement (for the Hub side of a

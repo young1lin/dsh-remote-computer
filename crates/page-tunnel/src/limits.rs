@@ -14,7 +14,7 @@ use crate::{DEFAULT_MAX_DATA_BYTES, DEFAULT_MAX_HEADER_BYTES};
 pub struct Limits {
     /// The most bytes an `open` or `head` payload (the header JSON) may take.
     pub max_header_bytes: u32,
-    /// The most bytes one `data` frame may carry.
+    /// The most bytes one `data` or `data-more` frame may carry.
     pub max_data_bytes: u32,
 }
 
@@ -29,12 +29,12 @@ impl Limits {
     }
 
     /// Whether a payload of `len` bytes of frame type `ty` is within the limits: `open`
-    /// and `head` against `max_header_bytes`, `data` against `max_data_bytes`; the other
-    /// types have a fixed or small payload and always pass (contract: "Streams").
+    /// and `head` against `max_header_bytes`, `data` and `data-more` against `max_data_bytes`;
+    /// the other types have a fixed or small payload and always pass (contract: "Streams").
     pub fn check_payload(&self, ty: FrameType, len: usize) -> Result<(), DecodeError> {
         let max = match ty {
             FrameType::Open | FrameType::Head => self.max_header_bytes,
-            FrameType::Data => self.max_data_bytes,
+            FrameType::Data | FrameType::DataMore => self.max_data_bytes,
             FrameType::End | FrameType::Close | FrameType::Credit | FrameType::Ping | FrameType::Pong => return Ok(()),
         };
         if len > max as usize {
@@ -67,6 +67,8 @@ mod tests {
         assert_eq!(limits.check_payload(FrameType::Head, 11), Err(DecodeError::Limit { ty: FrameType::Head, max: 10, got: 11 }));
         assert_eq!(limits.check_payload(FrameType::Data, 20), Ok(()));
         assert_eq!(limits.check_payload(FrameType::Data, 21), Err(DecodeError::Limit { ty: FrameType::Data, max: 20, got: 21 }));
+        assert_eq!(limits.check_payload(FrameType::DataMore, 20), Ok(()));
+        assert_eq!(limits.check_payload(FrameType::DataMore, 21), Err(DecodeError::Limit { ty: FrameType::DataMore, max: 20, got: 21 }));
         for ty in [FrameType::End, FrameType::Close, FrameType::Credit, FrameType::Ping, FrameType::Pong] {
             assert_eq!(limits.check_payload(ty, usize::MAX), Ok(()), "{ty}");
         }
@@ -80,5 +82,10 @@ mod tests {
         let over = encode(&Frame::Data { stream, text: false, payload: vec![0u8; DEFAULT_MAX_DATA_BYTES as usize + 1].into() });
         assert_eq!(decode_with_limits(&over, &Limits::DEFAULT), Err(DecodeError::Limit { ty: FrameType::Data, max: DEFAULT_MAX_DATA_BYTES, got: DEFAULT_MAX_DATA_BYTES as usize + 1 }));
         assert_eq!(decode(&over).unwrap().ty(), FrameType::Data, "plain decode does not enforce limits");
+        // A piece is bounded by the same limit as a data frame.
+        let piece = encode(&Frame::DataMore { stream, payload: vec![0u8; DEFAULT_MAX_DATA_BYTES as usize].into() });
+        assert_eq!(decode_with_limits(&piece, &Limits::DEFAULT).unwrap().ty(), FrameType::DataMore);
+        let over_piece = encode(&Frame::DataMore { stream, payload: vec![0u8; DEFAULT_MAX_DATA_BYTES as usize + 1].into() });
+        assert_eq!(decode_with_limits(&over_piece, &Limits::DEFAULT), Err(DecodeError::Limit { ty: FrameType::DataMore, max: DEFAULT_MAX_DATA_BYTES, got: DEFAULT_MAX_DATA_BYTES as usize + 1 }));
     }
 }

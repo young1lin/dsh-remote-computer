@@ -22,21 +22,23 @@ use crate::payload::{CloseReason, OpenRequest, ResponseHead};
 /// frame format").
 pub const HEADER_BYTES: usize = 5;
 
-/// Bit 7 of the type byte: on a `data` frame it marks a text WebSocket frame and its absence
+/// Bit 7 of the type byte: on a `data` frame it marks a text WebSocket message and its absence
 /// a binary one; on any other type byte it makes the frame an unknown type (contract: "Binary
 /// frame format").
 pub const TEXT_BIT: u8 = 0x80;
 
-/// The eight frame types in wire order (contract: "Binary frame format", the type table).
+/// The nine frame types in wire order (contract: "Binary frame format", the type table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+// The wire name of the vectors file is `as_str`: kebab-case, so that `DataMore` serializes as
+// "data-more" (every other type is one word, where kebab-case and lower-case agree).
+#[serde(rename_all = "kebab-case")]
 #[repr(u8)]
 pub enum FrameType {
     /// 1, Hub -> gate: one request.
     Open = 1,
     /// 2, gate -> Hub: the answer's status and headers.
     Head = 2,
-    /// 3, both: body bytes or one WebSocket message.
+    /// 3, both: body bytes, one WebSocket message, or the last piece of one.
     Data = 3,
     /// 4, both: the sender finished this direction.
     End = 4,
@@ -48,12 +50,14 @@ pub enum FrameType {
     Ping = 7,
     /// 8, both: the heartbeat's answer.
     Pong = 8,
+    /// 9, gate -> Hub: a piece of a WebSocket message whose remaining pieces follow (2026-12-07).
+    DataMore = 9,
 }
 
 impl FrameType {
     /// Every type, in wire order.
-    pub const ALL: [FrameType; 8] =
-        [FrameType::Open, FrameType::Head, FrameType::Data, FrameType::End, FrameType::Close, FrameType::Credit, FrameType::Ping, FrameType::Pong];
+    pub const ALL: [FrameType; 9] =
+        [FrameType::Open, FrameType::Head, FrameType::Data, FrameType::End, FrameType::Close, FrameType::Credit, FrameType::Ping, FrameType::Pong, FrameType::DataMore];
 
     /// The lower-case name of the type, as the vectors file spells it.
     pub const fn as_str(self) -> &'static str {
@@ -66,6 +70,7 @@ impl FrameType {
             FrameType::Credit => "credit",
             FrameType::Ping => "ping",
             FrameType::Pong => "pong",
+            FrameType::DataMore => "data-more",
         }
     }
 
@@ -76,7 +81,8 @@ impl FrameType {
 
     /// What a type byte names: the type and, for `data`, whether the text bit is set. The
     /// text bit is only legal on `data`; every other byte is `None` (contract: "Binary frame
-    /// format").
+    /// format"). `data-more` carries no text bit: the kind of the message is the final `data`
+    /// frame's.
     pub const fn from_wire_byte(byte: u8) -> Option<(FrameType, bool)> {
         match byte {
             1 => Some((FrameType::Open, false)),
@@ -88,6 +94,7 @@ impl FrameType {
             6 => Some((FrameType::Credit, false)),
             7 => Some((FrameType::Ping, false)),
             8 => Some((FrameType::Pong, false)),
+            9 => Some((FrameType::DataMore, false)),
             _ => None,
         }
     }
@@ -141,8 +148,8 @@ pub enum Frame {
     Open { stream: StreamId, request: OpenRequest },
     /// Type 2, gate -> Hub: the answer's status and headers (contract: "Streams").
     Head { stream: StreamId, head: ResponseHead },
-    /// Type 3, both: request body, response chunk, or one WebSocket message; `text` is the
-    /// type bit (contract: "Binary frame format").
+    /// Type 3, both: request body, response chunk, one WebSocket message, or the last piece of
+    /// one; `text` is the type bit (contract: "Binary frame format").
     Data { stream: StreamId, text: bool, payload: Bytes },
     /// Type 4, both: the sender finished this direction (contract: "Streams").
     End { stream: StreamId },
@@ -151,6 +158,10 @@ pub enum Frame {
     /// Type 6, both: `bytes` more the peer may send on this stream (contract: "Streams",
     /// flow control).
     Credit { stream: StreamId, bytes: u32 },
+    /// Type 9, gate -> Hub: a piece of a WebSocket message whose remaining pieces follow in
+    /// `data-more` frames and end with a `data` frame; it takes credit like `data` (contract:
+    /// "Binary frame format", 2026-12-07).
+    DataMore { stream: StreamId, payload: Bytes },
     /// Type 7, both, empty payload: the heartbeat (contract: "Connection").
     Ping,
     /// Type 8, both, empty payload: the heartbeat's answer (contract: "Connection").
@@ -164,6 +175,7 @@ impl Frame {
             Frame::Open { .. } => FrameType::Open,
             Frame::Head { .. } => FrameType::Head,
             Frame::Data { .. } => FrameType::Data,
+            Frame::DataMore { .. } => FrameType::DataMore,
             Frame::End { .. } => FrameType::End,
             Frame::Close { .. } => FrameType::Close,
             Frame::Credit { .. } => FrameType::Credit,
@@ -179,6 +191,7 @@ impl Frame {
             Frame::Open { stream, .. }
             | Frame::Head { stream, .. }
             | Frame::Data { stream, .. }
+            | Frame::DataMore { stream, .. }
             | Frame::End { stream }
             | Frame::Close { stream, .. }
             | Frame::Credit { stream, .. } => Some(*stream),
@@ -194,11 +207,12 @@ impl Frame {
 pub enum DecodeError {
     /// Fewer than [`HEADER_BYTES`] bytes: not even a type byte and a stream id.
     TooShort { got: usize },
-    /// The type byte is none of the eight types; the text bit is only legal on `data`.
+    /// The type byte is none of the nine types; the text bit is only legal on `data`.
     UnknownType(u8),
     /// The stream id is 0 on a frame other than ping and pong, or non-zero on ping or pong.
     StreamId { ty: FrameType, stream: u32 },
-    /// `end`, `ping` and `pong` need an empty payload and `credit` exactly four bytes.
+    /// `end`, `ping` and `pong` need an empty payload and `credit` exactly four bytes; the
+    /// other types have no fixed length (`data` and `data-more` may be empty).
     PayloadLength { ty: FrameType, expected: usize, got: usize },
     /// An `open`, `head` or `close` payload is not UTF-8.
     InvalidUtf8 { ty: FrameType },
@@ -257,7 +271,7 @@ pub fn encode(frame: &Frame) -> Bytes {
         Frame::Open { request, .. } => put_json(&mut out, request),
         Frame::Head { head, .. } => put_json(&mut out, head),
         Frame::Close { reason, .. } => put_json(&mut out, reason),
-        Frame::Data { payload, .. } => out.extend_from_slice(payload),
+        Frame::Data { payload, .. } | Frame::DataMore { payload, .. } => out.extend_from_slice(payload),
         Frame::Credit { bytes, .. } => out.put_u32(*bytes),
         Frame::End { .. } | Frame::Ping | Frame::Pong => {}
     }
@@ -279,8 +293,8 @@ pub fn decode(bytes: &[u8]) -> Result<Frame, DecodeError> {
 }
 
 /// [`decode`] under the negotiated limits: an `open` or `head` payload over
-/// `max_header_bytes` or a `data` payload over `max_data_bytes` is refused before the
-/// payload is parsed (contract: "Streams", limits).
+/// `max_header_bytes` or a `data` or `data-more` payload over `max_data_bytes` is refused
+/// before the payload is parsed (contract: "Streams", limits).
 pub fn decode_with_limits(bytes: &[u8], limits: &Limits) -> Result<Frame, DecodeError> {
     let (ty, text, stream, payload) = split(bytes)?;
     limits.check_payload(ty, payload.len())?;
@@ -307,7 +321,7 @@ fn split(bytes: &[u8]) -> Result<(FrameType, bool, u32, &[u8]), DecodeError> {
 fn decode_payload(ty: FrameType, text: bool, stream: u32, payload: &[u8]) -> Result<Frame, DecodeError> {
     // The payload length of the fixed-size types, before anything is parsed.
     let expected = match ty {
-        FrameType::Open | FrameType::Head | FrameType::Close | FrameType::Data => None,
+        FrameType::Open | FrameType::Head | FrameType::Close | FrameType::Data | FrameType::DataMore => None,
         FrameType::Credit => Some(4),
         FrameType::End | FrameType::Ping | FrameType::Pong => Some(0),
     };
@@ -322,6 +336,7 @@ fn decode_payload(ty: FrameType, text: bool, stream: u32, payload: &[u8]) -> Res
         FrameType::End => Frame::End { stream: stream_id(ty, stream)? },
         FrameType::Credit => Frame::Credit { stream: stream_id(ty, stream)?, bytes: u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) },
         FrameType::Data => Frame::Data { stream: stream_id(ty, stream)?, text, payload: Bytes::copy_from_slice(payload) },
+        FrameType::DataMore => Frame::DataMore { stream: stream_id(ty, stream)?, payload: Bytes::copy_from_slice(payload) },
         FrameType::Open => Frame::Open { stream: stream_id(ty, stream)?, request: parse_json(ty, payload)? },
         FrameType::Head => Frame::Head { stream: stream_id(ty, stream)?, head: parse_json(ty, payload)? },
         FrameType::Close => Frame::Close { stream: stream_id(ty, stream)?, reason: parse_json(ty, payload)? },
@@ -381,14 +396,40 @@ mod tests {
         let empty = decode(&[0x03, 0, 0, 0, 9]).unwrap();
         assert_eq!(empty, Frame::Data { stream: id(9), text: false, payload: Bytes::new() });
         assert_eq!(encode(&empty).as_ref(), &[0x03, 0, 0, 0, 9]);
-        for byte in [0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88] {
+        for byte in [0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89] {
             let bytes = [byte, 0, 0, 0, 1];
             assert_eq!(decode(&bytes), Err(DecodeError::UnknownType(byte)), "0x{byte:02x}");
         }
         assert_eq!(FrameType::from_wire_byte(0x83), Some((FrameType::Data, true)));
         assert_eq!(FrameType::from_wire_byte(0x03), Some((FrameType::Data, false)));
-        for byte in [0x00, 0x09, 0x7f, 0x80, 0xff] {
+        for byte in [0x00, 0x0a, 0x7f, 0x80, 0xff] {
             assert_eq!(FrameType::from_wire_byte(byte), None, "0x{byte:02x}");
+        }
+    }
+
+    /// `data-more` (2026-12-07): type 9, no text bit, any payload length, a stream id like
+    /// `data`, and it takes credit like `data`.
+    #[test]
+    fn a_data_more_frame_is_a_piece_with_no_text_bit() {
+        let piece = encode(&Frame::DataMore { stream: id(9), payload: Bytes::from_static(b"he") });
+        assert_eq!(piece.as_ref(), &[0x09, 0, 0, 0, 9, b'h', b'e']);
+        assert_eq!(decode(&piece).unwrap(), Frame::DataMore { stream: id(9), payload: Bytes::from_static(b"he") });
+        // An empty piece is a frame, as an empty data frame is.
+        let empty = decode(&[0x09, 0, 0, 0, 9]).unwrap();
+        assert_eq!(empty, Frame::DataMore { stream: id(9), payload: Bytes::new() });
+        assert_eq!(encode(&empty).as_ref(), &[0x09, 0, 0, 0, 9]);
+        assert_eq!(empty.ty(), FrameType::DataMore);
+        assert_eq!(empty.stream(), Some(id(9)));
+        // The text bit is illegal on it, and it needs a stream id.
+        assert_eq!(decode(&[0x89, 0, 0, 0, 9, b'x']), Err(DecodeError::UnknownType(0x89)));
+        assert_eq!(decode(&[0x09, 0, 0, 0, 0, b'x']), Err(DecodeError::StreamId { ty: FrameType::DataMore, stream: 0 }));
+        // decode(encode(frame)) is the frame, in every type.
+        for ty in FrameType::ALL {
+            assert_eq!(FrameType::from_wire_byte(ty.wire_byte()).map(|(t, _)| t), Some(ty), "{ty}");
+        }
+        // The name the vectors file carries is the name serde writes, for every type.
+        for ty in FrameType::ALL {
+            assert_eq!(serde_json::to_string(&ty).unwrap(), format!("\"{}\"", ty.as_str()), "{ty}");
         }
     }
 
@@ -416,7 +457,9 @@ mod tests {
             cases.push((DecodeError::TooShort { got: n }, open[..n].to_vec()));
         }
         cases.push((DecodeError::UnknownType(0x00), vec![0, 0, 0, 0, 0]));
-        cases.push((DecodeError::UnknownType(0x09), vec![9, 0, 0, 0, 1]));
+        cases.push((DecodeError::UnknownType(0x0a), vec![10, 0, 0, 0, 1]));
+        cases.push((DecodeError::UnknownType(0x89), vec![0x89, 0, 0, 0, 1]));
+        cases.push((DecodeError::StreamId { ty: FrameType::DataMore, stream: 0 }, vec![9, 0, 0, 0, 0, b'x']));
         let mut zero = open.to_vec();
         zero[1..5].copy_from_slice(&[0; 4]);
         cases.push((DecodeError::StreamId { ty: FrameType::Open, stream: 0 }, zero.to_vec()));
@@ -459,6 +502,8 @@ mod tests {
         assert_eq!(peek(&[0x01, 0, 0, 0]), Err(DecodeError::TooShort { got: 4 }));
         assert_eq!(peek(&[]), Err(DecodeError::TooShort { got: 0 }));
         assert_eq!(peek(&[0x81, 0, 0, 0, 1]), Err(DecodeError::UnknownType(0x81)));
+        assert_eq!(peek(&[0x09, 0, 0, 0, 9, b'h']), Ok((FrameType::DataMore, false, 9)));
+        assert_eq!(peek(&[0x89, 0, 0, 0, 9]), Err(DecodeError::UnknownType(0x89)));
     }
 
     #[test]

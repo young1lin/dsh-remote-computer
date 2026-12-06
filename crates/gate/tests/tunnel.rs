@@ -4,8 +4,10 @@
 //! upgrade stream relays both ways and every ending closes the stream once, ping is answered
 //! with pong, the gate reconnects with a fresh hello after the Hub closes, text frames after
 //! tunnel-ready are ignored, every stream dies with the tunnel, credit is granted as bodies
-//! are consumed, a close mid-body aborts the request, and the limits close streams with
-//! `limit`.
+//! are consumed, a close mid-body aborts the request, the limits close streams with
+//! `limit`, and a WebSocket message over one frame reaches the Hub as `data-more` pieces closed
+//! by one `data` frame (never a cut message), while a Hub that announced no `maxMessageBytes`
+//! gets none and a message is held until it fits one frame.
 
 mod common;
 
@@ -196,6 +198,196 @@ async fn a_websocket_upgrade_stream_relays_both_ways_and_every_ending_closes_onc
     let handshakes = dsh.ws_handshakes().await;
     assert_eq!(handshakes.len(), 3, "three upgrades reached DSH with the official cookie");
     assert_eq!(handshakes[0].get("sec-websocket-key").unwrap().to_str().unwrap(), "dGhlIHNhbXBsZSBub25jZQ==", "the browser's key reached DSH");
+    gate.stop().await.unwrap();
+}
+
+/// The frames of one WebSocket stream as the Hub's browser side sees them: `data-more` pieces
+/// joined, closed by the `data` frame that gives the kind. Collect until `count` messages are
+/// whole and no piece is open; panics on anything else but credit. Every time the stream's
+/// window runs dry the Hub grants `grant` more (as the real Hub does at half).
+async fn ws_messages_granting(tunnel: &Tunnel, stream: u32, count: usize, grant: u32) -> Vec<(bool, Vec<u8>)> {
+    let id = page_tunnel::StreamId::new(stream).unwrap();
+    let mut out = Vec::new();
+    let mut partial: Vec<u8> = Vec::new();
+    let mut pieces = 0usize;
+    let mut window = 1u64 << 20;
+    while out.len() < count {
+        let frame = tokio::time::timeout(Duration::from_secs(2), tunnel.recv()).await;
+        let frame = match frame {
+            Ok(frame) => frame,
+            // The window is dry and the gate waits: grant, as the Hub does once half is used.
+            Err(_) => {
+                tunnel.send(Frame::Credit { stream: id, bytes: grant }).await;
+                window += grant as u64;
+                continue;
+            }
+        };
+        match frame {
+            Frame::Credit { .. } => continue,
+            Frame::DataMore { stream, payload } if stream == id => {
+                assert!(payload.len() <= 1 << 20, "a piece is within maxDataBytes");
+                assert!(window >= payload.len() as u64, "a piece never exceeds the credit the gate has");
+                window -= payload.len() as u64;
+                partial.extend_from_slice(&payload);
+                pieces += 1;
+            }
+            Frame::Data { stream, text, payload } if stream == id => {
+                assert!(window >= payload.len() as u64, "the last piece never exceeds the credit the gate has");
+                window -= payload.len() as u64;
+                partial.extend_from_slice(&payload);
+                out.push((text, std::mem::take(&mut partial)));
+            }
+            other => panic!("expected a piece or a message and got {other:?}"),
+        }
+    }
+    assert!(partial.is_empty(), "no piece is left open");
+    // The first test wants the count; the others never get here.
+    PIECES.with(|p| p.set(pieces));
+    out
+}
+
+thread_local! {
+    static PIECES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The next frame of a stream that must never carry a `data-more` piece: every frame before the
+/// one wanted is asserted not to be one (credit may interleave).
+async fn expect_close_with_limit(tunnel: &Tunnel, stream: u32) -> page_tunnel::CloseReason {
+    let id = page_tunnel::StreamId::new(stream).unwrap();
+    loop {
+        match tunnel.recv().await {
+            Frame::Credit { .. } => continue,
+            Frame::DataMore { stream, .. } => panic!("a data-more piece on stream {stream} of {id}: this Hub must never get one"),
+            Frame::Close { reason, .. } => return reason,
+            other => panic!("expected a limit close and got {other:?}"),
+        }
+    }
+}
+
+fn ws_open(stream: u32, n: u8) -> Frame {
+    open(stream, "GET", "/api/remote.mux", &[("host", "m1.hub.example"), ("upgrade", "websocket"), ("sec-websocket-key", &base64_key(n)), ("sec-websocket-version", "13"), ("origin", "https://m1.hub.example")])
+}
+
+fn base64_key(n: u8) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode([n; 16])
+}
+
+#[tokio::test]
+async fn a_websocket_message_over_one_frame_reaches_the_hub_as_data_more_pieces_closed_by_one_data_frame() {
+    let dsh = FakeDsh::start().await;
+    let hub = FakeHub::start(Options { max_message_bytes: Some(4 << 20), ..Options::default() }).await;
+    let gate = start_gate(&hub, &dsh).await;
+    let tunnel = hub.next_tunnel().await;
+    let id = page_tunnel::StreamId::new(7).unwrap();
+    tunnel.send(ws_open(7, 1)).await;
+    head(&tunnel, 101).await;
+    // 3 MiB + 12345 bytes in 1 MiB frames: three pieces, then the last piece in the data frame.
+    let size = 3 * (1 << 20) + 12345;
+    tunnel.send(Frame::Data { stream: id, text: true, payload: Bytes::from(format!("big:{size}")) }).await;
+    let messages = ws_messages_granting(&tunnel, 7, 1, 1 << 20).await;
+    assert_eq!(PIECES.with(|p| p.get()), 3, "three data-more pieces, then the last piece in the data frame");
+    let (text, payload) = &messages[0];
+    assert!(*text, "the kind of the whole message is the final frame's");
+    assert_eq!(payload.len(), size, "the whole message, byte for byte");
+    assert!(payload.iter().enumerate().all(|(i, b)| *b == b'a' + (i % 26) as u8), "not a byte moved");
+    gate.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_message_the_credit_left_does_not_hold_goes_out_in_pieces_it_never_waits() {
+    // Two 600 KiB messages back to back: the first leaves 424 KiB of the 1 MiB window, less than
+    // the second. Waiting for the credit is no way out: the Hub grants credit when it receives a
+    // frame and the window is at half, so a gate that waits above half with nothing sent waits for
+    // nothing (the review of 2026-12-07). The second starts at once, as a piece within the credit.
+    let dsh = FakeDsh::start().await;
+    let hub = FakeHub::start(Options { max_message_bytes: Some(4 << 20), ..Options::default() }).await;
+    let gate = start_gate(&hub, &dsh).await;
+    let tunnel = hub.next_tunnel().await;
+    let id = page_tunnel::StreamId::new(9).unwrap();
+    tunnel.send(ws_open(9, 2)).await;
+    head(&tunnel, 101).await;
+    // The first message goes whole: the credit covers it.
+    tunnel.send(Frame::Data { stream: id, text: true, payload: Bytes::from_static(b"big:614400") }).await;
+    let first = ws_messages_granting(&tunnel, 9, 1, 1 << 20).await;
+    assert_eq!(first[0], (true, big_answer(614400)), "the first message, whole");
+    // 424 KiB of credit left. The second 600 KiB message must start at once: a piece, within
+    // the credit, well before any grant could be asked for (the helper would grant at 2 s).
+    tunnel.send(Frame::Data { stream: id, text: true, payload: Bytes::from_static(b"big:614400") }).await;
+    let started = tokio::time::Instant::now();
+    let piece = tokio::time::timeout(Duration::from_millis(700), tunnel.recv()).await.expect("the second message starts without a grant");
+    let Frame::DataMore { payload, .. } = piece else { panic!("a piece, not {piece:?}") };
+    assert!(started.elapsed() < Duration::from_millis(700), "no wait for credit");
+    assert_eq!(payload.len(), (1 << 20) - 614400, "the piece is exactly the credit left");
+    assert_eq!(&payload[..8], &big_answer(614400)[..8], "it is the start of the second message");
+    // The rest follows the grant the piece itself earns; the message joins whole.
+    tunnel.send(Frame::Credit { stream: id, bytes: 1 << 20 }).await;
+    let mut rest = ws_messages_granting(&tunnel, 9, 1, 1 << 20).await;
+    let mut joined = payload.to_vec();
+    joined.extend_from_slice(&rest.remove(0).1);
+    assert_eq!(joined, big_answer(614400), "the second message is whole");
+    gate.stop().await.unwrap();
+}
+
+/// The fake DSH's answer to `big:<bytes>`: that many bytes, each `a` plus its offset mod 26.
+fn big_answer(size: usize) -> Vec<u8> {
+    (0..size).map(|i| b'a' + (i % 26) as u8).collect()
+}
+
+#[tokio::test]
+async fn against_a_hub_that_announced_no_max_message_bytes_no_piece_is_ever_sent() {
+    // Such a Hub closes the whole tunnel on a data-more frame.
+    let dsh = FakeDsh::start().await;
+    let hub = FakeHub::start(Options { max_data_bytes: 64 * 1024, ..Options::default() }).await;
+    let gate = start_gate(&hub, &dsh).await;
+    let tunnel = hub.next_tunnel().await;
+    let id = page_tunnel::StreamId::new(8).unwrap();
+    tunnel.send(ws_open(8, 2)).await;
+    head(&tunnel, 101).await;
+    // A message within one frame goes whole.
+    tunnel.send(Frame::Data { stream: id, text: true, payload: Bytes::from_static(b"echo:hello") }).await;
+    assert_eq!(tunnel.recv().await, Frame::Data { stream: id, text: true, payload: Bytes::from_static(b"echo:echo:hello") });
+    // One over a frame cannot go as a whole to this Hub: an explicit limit, never a cut, and no
+    // piece before it.
+    tunnel.send(Frame::Data { stream: id, text: true, payload: Bytes::from_static(b"big:70000") }).await;
+    let reason = expect_close_with_limit(&tunnel, 8).await;
+    assert_eq!(reason.code, CloseCode::Limit, "an explicit limit: {}", reason.message);
+    gate.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn against_a_hub_that_announced_no_max_message_bytes_a_message_the_credit_does_not_hold_closes_with_limit() {
+    // Nothing is split for such a Hub, and the credit could never grow while the gate holds the
+    // message: the Hub grants credit when it receives a frame. An explicit limit, never a hang.
+    let dsh = FakeDsh::start().await;
+    let hub = FakeHub::start(Options::default()).await;
+    let gate = start_gate(&hub, &dsh).await;
+    let tunnel = hub.next_tunnel().await;
+    let id = page_tunnel::StreamId::new(10).unwrap();
+    tunnel.send(ws_open(10, 2)).await;
+    head(&tunnel, 101).await;
+    tunnel.send(Frame::Data { stream: id, text: true, payload: Bytes::from_static(b"big:614400") }).await;
+    let first = ws_messages_granting(&tunnel, 10, 1, 1 << 20).await;
+    assert_eq!(first[0].1.len(), 614400, "the first message, whole");
+    // 600 KiB again: within one frame (1 MiB), over the 424 KiB of credit left.
+    tunnel.send(Frame::Data { stream: id, text: true, payload: Bytes::from_static(b"big:614400") }).await;
+    let reason = tokio::time::timeout(Duration::from_secs(2), expect_close_with_limit(&tunnel, 10)).await.expect("a close, not a wait");
+    assert_eq!(reason.code, CloseCode::Limit, "an explicit limit: {}", reason.message);
+    gate.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_message_over_max_message_bytes_closes_the_stream_with_limit() {
+    let dsh = FakeDsh::start().await;
+    let hub = FakeHub::start(Options { max_message_bytes: Some(128 * 1024), ..Options::default() }).await;
+    let gate = start_gate(&hub, &dsh).await;
+    let tunnel = hub.next_tunnel().await;
+    let id = page_tunnel::StreamId::new(9).unwrap();
+    tunnel.send(ws_open(9, 3)).await;
+    head(&tunnel, 101).await;
+    tunnel.send(Frame::Data { stream: id, text: true, payload: Bytes::from_static(b"big:200000") }).await;
+    let reason = expect_close_with_limit(&tunnel, 9).await;
+    assert_eq!(reason.code, CloseCode::Limit, "an explicit limit: {}", reason.message);
     gate.stop().await.unwrap();
 }
 
