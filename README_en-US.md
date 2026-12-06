@@ -36,6 +36,15 @@ feature what was exercised and what was not. Read the security model below befor
   chooses, lets the person set a password at the link (the way in where the Hub has an IP address for
   its origin, since browsers make no passkey there). Opening a machine, changing a factor and every
   administrator action ask for a fresh proof. An access is per account and per machine, with no permission levels.
+- **An authenticator secret is its owner's alone.** The secret of an authenticator app (TOTP) is shown once, to
+  its owner, at the set-up, and is sealed with AES-256-GCM before it is stored, under a key in a file outside
+  the database (`DRC_SECRETS_KEY_FILE`): neither the database nor a dump or a backup of it holds anything that
+  computes a code. The web app, the command line and an administrator cannot read it; they reset it
+  (`dsh-remote-hub account totp <name> --clear`, audited). So the database alone opens nobody's account. A
+  person may hold several devices, one passkey each, and removes any of them after a proof; the Hub keeps the
+  last way to sign in. The limits: whoever holds both the key file and the database computes codes, and root on
+  the Hub's host reads the key; an authenticator app is a shared secret by nature, a passkey is the factor of
+  which the Hub holds a public key only.
 - **A refusal is explicit.** A foreign Origin, an expired access, a spent proof or a failed ticket is refused
   with its code, never silently downgraded.
 - **Remote content is untrusted input** to the tunnel codec, the Hub and the plugin. Nothing a peer, a browser
@@ -92,8 +101,9 @@ start-up. Give it the URL as `DRC_PG_URL` (the environment, or `.env` in the wor
 as `DRC_SECRETS_KEY_FILE` (the Hub seals each account's authenticator secret under it before storing it, so
 neither the database nor a backup of it holds anything that computes a code; the Hub creates the file with 32
 random bytes, readable by its user only, when it does not exist, and never rewrites it. A lost key means every
-account enrols its authenticator again, so keep it with the database backups), and give the origin browsers
-reach it at:
+account enrols its authenticator again, so keep it with the database backups. With a database and no key file
+named the Hub refuses to start; an upgrade seals the secrets an earlier version left in clear at its first
+start), and give the origin browsers reach it at:
 
 ```sh
 DRC_PG_URL=postgresql://drc:<password>@127.0.0.1:5432/drc \
