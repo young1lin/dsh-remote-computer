@@ -174,10 +174,20 @@ announced cap) and the old Hub's codec at `84ffc7a` (`FrameType::ALL` of 8, so `
   is read as right but still has no test of its own: under Not Verified.
 - **S5 (adopted):** the TypeScript `tunnel ready` log line carries the message cap, as the Rust one.
 - **S6 (adopted):** `AGENTS.md` no longer says every package is 0.1.0; the plugin is 0.1.1.
-- **T1 (not verified):** how often the credit band is hit on a live session is not measured. The
-  real-artifact run below opened five sessions before the review; the corrected TypeScript gate
-  was verified by its tests, the corrected Rust gate by its tests in WSL, and the run was not
-  repeated with them.
+- **T1 (not verified):** how often the credit band is hit on a live session is not measured.
+- **After the review (2026-12-07 02:58 +08:00):** the plugin was packed again from the committed
+  tree (`b11fc9e`; the bundle carries the corrected gate, checked by its new log line), installed
+  into the e2e profile in place of the first cut, and the e2e DSH restarted. The Chromium run was
+  repeated on the same five sessions through the WSL Hub: 33 Remote stream frames, the same four
+  messages over 1 Mi` (9,135,897 / 4,804,182 / 2,459,050 / 1,487,278 bytes) arriving whole, 0 frame
+  errors, no `Failed to load history`. The Hub's log: `tunnel ready conn=3` after the
+  restart, 0 `ERROR`.
+- **Deployed (02:56 +08:00):** the Hub of `b11fc9e` built in WSL (sha256 `a7e23003...`, 13,459,624
+  bytes) was installed on the swiss target `test` in place of the build of 2026-12-06 (kept as
+  `dsh-remote-hub.pre-0.1.1`); the service restarted, `/healthz` 200 with PostgreSQL on, and both
+  machines of the owner reconnected within a second (their plugins are still 0.1.0: the
+  new-Hub-old-gate pairing, where nothing is split). The owner's `web` profile now holds the
+  published 0.1.1 and takes it at the next start of DSH.
 
 ## The Real Artifacts
 
