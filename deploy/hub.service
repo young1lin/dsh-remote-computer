@@ -1,0 +1,47 @@
+# Recipe only: nothing in this file has been installed or executed. systemd unit for the
+# dsh-remote-hub (the gateway Hub: accounts, the page tunnel and the web app) on a Linux host, or in
+# a WSL distro with systemd enabled. Target path on the host: /etc/systemd/system/dsh-remote-hub.service.
+# See deploy/hub-service.md for the install, backup and resource notes.
+
+[Unit]
+Description=DSH Remote Computer Hub (accounts, the page tunnel and the web app)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dsh-hub
+Group=dsh-hub
+# Secrets live only in this file (mode 0600, owner root), never in the unit or in argv:
+#   DRC_PG_URL=postgres://drc:<password>@127.0.0.1:5433/drc
+#   DRC_PG_RETENTION_DAYS=30        (optional; how many days an ended session row is kept before it is pruned)
+# Without DRC_PG_URL the Hub is in-memory only: the login answers 503 and, admission being closed by
+# default, every hello is refused.
+EnvironmentFile=/etc/dsh-remote-hub/env
+# The Hub binds to loopback; Caddy (deploy/Caddyfile) is the only caller. The Hub's own
+# environment name for the address is DSH_HUB_BIND; the unit passes --bind with this value
+# and sets no DSH_HUB_BIND, so the two cannot disagree.
+Environment=DRC_BIND=127.0.0.1:50590
+# The origin browsers reach the Hub at: the scope of the session cookie, the Origin boundary,
+# the CSP and the WebAuthn relying party. It is the https:// name Caddy serves (the same name as
+# in the Caddyfile); the Hub cannot guess it behind the proxy.
+Environment=DRC_PUBLIC_ORIGIN=https://hub.lan.example
+ExecStart=/usr/local/bin/dsh-remote-hub --bind ${DRC_BIND} --public-origin ${DRC_PUBLIC_ORIGIN}
+WorkingDirectory=/var/lib/dsh-remote-hub
+Restart=on-failure
+RestartSec=3
+# SIGTERM is the graceful path (axum graceful shutdown, in-flight frames finish, 2 s close timeout).
+KillSignal=SIGTERM
+TimeoutStopSec=10
+# Ceilings of the recipe, not measurements: tighten or relax after deploy/hub-service.md's
+# budget table has been measured on the target host.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/dsh-remote-hub
+MemoryMax=512M
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target

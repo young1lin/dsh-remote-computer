@@ -1,0 +1,1623 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="generator" content="drc-document v2">
+<title>The gateway line in sequence - from an account to a relayed page, every refusal and every end</title>
+<style>
+/* drc-document design system v2 — THE single source of truth for every generated HTML.
+   Rule: build_docs.py inlines this file byte-identical as the only <style> block; pages add no CSS.
+   To restyle: edit this file, then rebuild the examples and re-run check_docs.py. Never fork.
+   Class names are fixed by templates/HTML-CONTRACT.md — extend that file first.
+   VOICE   an engineering document its owner reads in order to decide, verify or integrate
+   IDEA    paper and blue-black ink, one highlighter yellow, one marking red
+   COLOUR  white paper, navy ink, highlighter for attention, red pen for risk, tinted participants
+   TYPE    Noto Serif SC for display, Noto Sans SC for text, JetBrains Mono for code and numbers
+   LAYOUT  sticky doc-set bar, yellow hero, sticky contents on the left, one reading column */
+
+:root {
+  color-scheme: light;
+  /* paper and ink */
+  --bg: #ffffff; --pane: #f6f6f2;
+  --ink: #1a1f3d; --soft: #545a78; --faint: #6b7190;
+  --line: #d5d8e6; --line-soft: #e8eaf2; --life: #b4b8cc;
+  /* attention: highlighter yellow, red pen, link blue */
+  --field: #ffe14d; --mark: #ffe98a; --pen: #c01030;
+  --blue: #2436a8; --blue-soft: #e9edfc;
+  --solid: #1a1f3d; --onsolid: #ffffff;
+  /* participants: same meaning as v1 */
+  --server: #2f5fd0;  --server-soft: #e9effc;
+  --service: #a86400; --service-soft: #fcf0dc;
+  --queue: #18805a; --queue-soft: #e0f3ea;
+  --gateway: #0b7285;  --gateway-soft: #def2f6;
+  --client: #7646c8; --client-soft: #f0e9fb;
+  --store: #4a5568; --store-soft: #eceff3;
+  /* status */
+  --ok: #1d7f4a;  --ok-soft: #e2f3e8;
+  --warn: #a4640a; --warn-soft: #fbf0db;
+  --bad: #c03a3a; --bad-soft: #fbe7e7;
+  /* code: white panel by the reader's explicit preference */
+  --code-bg: #eef1f5; --code-panel: #ffffff; --code-ink: #000000;
+  /* type */
+  --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "Microsoft YaHei", serif;
+  --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+  /* layout */
+  --gutter: max(20px, 3.2vw); --page: 1280px; --toc-w: 236px; --measure: 46em; --bar-h: 48px;
+  --seq-row: 64px; /* minimum pitch between two messages */
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: calc(var(--bar-h) + 16px); }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15.5px/1.8 var(--sans); overflow-x: clip; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+main { min-width: 0; }
+h1, h2, h3 { font-family: var(--serif); line-height: 1.25; margin: 0; text-wrap: balance; }
+h2 { font-size: clamp(22px, 2.5vw, 29px); font-weight: 900; }
+h3 { font-size: 19px; font-weight: 700; margin: 34px 0 8px; }
+h4 { font-size: 16px; font-weight: 700; margin: 22px 0 6px; }
+h5, h6 { font-size: 14.5px; margin: 18px 0 4px; }
+p { margin: 10px 0 0; max-width: var(--measure); text-wrap: pretty; }
+ul, ol { margin: 10px 0 0; padding-left: 1.4em; }
+li { margin: 4px 0 0; }
+li > ul, li > ol { margin-top: 4px; }
+li.task { list-style: none; margin-left: -1.4em; }
+li.task input { margin: 0 7px 0 0; accent-color: var(--ink); width: 15px; height: 15px; vertical-align: -2px; }
+a { color: var(--blue); text-underline-offset: 3px; text-decoration-color: rgba(36, 54, 168, .35); }
+a:hover { text-decoration-color: currentColor; }
+strong, b { font-weight: 700; }
+mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 2px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 36px 0 0; }
+blockquote { margin: 16px 0 0; padding: 2px 0 2px 16px; border-left: 3px solid var(--line); color: var(--soft); }
+blockquote p { max-width: none; margin-top: 6px; }
+code, pre { font-family: var(--mono); }
+code { font-size: .86em; background: var(--pane); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.skip { position: absolute; left: -999px; top: 8px; z-index: 100; background: var(--solid); color: var(--onsolid); padding: 8px 14px; border-radius: 6px; text-decoration: none; }
+.skip:focus { left: 12px; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.docbar :focus-visible, .hero :focus-visible { outline-color: var(--ink); }
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; border-radius: 8px; }
+.pagebreak { display: none; }
+
+/* ---------- doc-set bar ---------- */
+.docbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 6px 20px; min-height: var(--bar-h); padding: 0 var(--gutter); background: var(--solid); color: var(--onsolid); }
+.docbar .brand { color: inherit; text-decoration: none; font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 38vw; }
+.docbar .tabs { display: flex; gap: 2px; margin-left: auto; overflow-x: auto; scrollbar-width: none; }
+.docbar .tabs::-webkit-scrollbar { display: none; }
+.docbar .tabs a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; font-size: 13.5px; line-height: 1.4; padding: 7px 12px; border-radius: 7px; white-space: nowrap; opacity: .78; }
+.docbar .tabs a:hover { background: rgba(255, 255, 255, .14); opacity: 1; }
+.docbar .tabs a[aria-current="page"] { background: var(--field); color: var(--ink); font-weight: 700; opacity: 1; }
+.docbar .tabs a i { font-style: normal; font: 600 10.5px/1.5 var(--mono); border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; opacity: .75; }
+.docbar .print { font: 600 12.5px/1.4 var(--sans); color: inherit; background: transparent; border: 1px solid rgba(255, 255, 255, .55); border-radius: 7px; padding: 7px 12px; cursor: pointer; white-space: nowrap; }
+.docbar .print:hover { background: rgba(255, 255, 255, .14); }
+
+/* ---------- hero ---------- */
+.hero { background: var(--field); border-bottom: 1px solid #e8d23a; padding: clamp(30px, 5vw, 58px) var(--gutter) clamp(26px, 4vw, 46px); }
+.hero .in { max-width: var(--page); margin: 0 auto; }
+.eyebrow { margin: 0 0 10px; font: 600 12.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); opacity: .74; }
+.hero h1 { font-size: clamp(30px, 4.2vw, 46px); font-weight: 900; line-height: 1.15; letter-spacing: .005em; max-width: 24em; }
+.hero .lead { font-size: clamp(16px, 1.5vw, 18.5px); line-height: 1.7; max-width: 46em; margin: 14px 0 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.5; padding: 3px 11px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--soft); font-variant-numeric: tabular-nums; }
+.chip b { color: var(--ink); font-weight: 600; }
+.chip.ok { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+.chip.warn { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
+.chip.bad { border-color: var(--pen); color: var(--pen); background: var(--bad-soft); }
+.chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+
+/* ---------- shell: contents + reading column ---------- */
+.shell { max-width: var(--page); margin: 0 auto; padding: 0 var(--gutter); display: grid; grid-template-columns: var(--toc-w) minmax(0, 1fr); gap: 56px; align-items: start; }
+.toc { position: sticky; top: calc(var(--bar-h) + 24px); max-height: calc(100vh - var(--bar-h) - 44px); overflow-y: auto; padding: 34px 0 40px; font-size: 13.5px; line-height: 1.5; scrollbar-width: thin; }
+.toc .t { margin: 20px 0 6px; font: 600 11.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.toc .t:first-child { margin-top: 0; }
+.toc a { display: flex; gap: 8px; align-items: baseline; color: var(--soft); text-decoration: none; padding: 6px 10px; margin: 1px 0; border-radius: 6px; border-left: 2px solid transparent; }
+.toc a .n { font: 600 11.5px/1 var(--mono); color: var(--faint); min-width: 1.6em; font-variant-numeric: tabular-nums; }
+.toc a:hover { background: var(--pane); color: var(--ink); }
+.toc a.on { background: var(--mark); color: var(--ink); font-weight: 600; border-left-color: var(--ink); }
+.toc a.on .n { color: var(--ink); }
+main { padding: 36px 0 72px; }
+/* Pages without a table of contents have main as the first grid child. */
+.shell > main:first-child { grid-column: 1 / -1; }
+.sec { margin-top: 44px; padding-top: 30px; border-top: 1px solid var(--line); scroll-margin-top: calc(var(--bar-h) + 16px); }
+main > .sec:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.sechead { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; }
+.sechead .no { flex: none; font: 700 13px/1 var(--mono); color: var(--ink); background: var(--mark); padding: 6px 8px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.sec:target > .sechead h2, h3:target { text-decoration: underline; text-decoration-color: var(--field); text-decoration-thickness: .18em; text-underline-offset: .16em; }
+h3 { scroll-margin-top: calc(var(--bar-h) + 16px); }
+.foot { border-top: 1px solid var(--line); margin-top: 40px; padding: 18px var(--gutter) 44px; display: flex; flex-wrap: wrap; gap: 6px 24px; font-size: 12.5px; line-height: 1.6; color: var(--faint); }
+.foot span:first-child { color: var(--soft); font-weight: 600; }
+
+/* ---------- tables, callouts, pills ---------- */
+.scroll { overflow-x: auto; margin: 14px 0 0; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.65; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); }
+th { font-size: 13px; color: var(--soft); font-weight: 600; white-space: nowrap; border-bottom: 2px solid var(--ink); }
+tbody tr:hover { background: #fffbe0; }
+td:first-child { font-weight: 600; }
+td code, th code { font-size: 12.5px; }
+.callout { margin: 18px 0 0; padding: 13px 18px 6px; border: 1px solid var(--line); border-left: 5px solid var(--blue); border-radius: 0 10px 10px 0; background: var(--pane); }
+.callout p { max-width: none; }
+.callout p:last-child, .callout ul:last-child, .callout ol:last-child { margin-bottom: 8px; }
+.callout .ct { margin: 0 0 4px; font-weight: 700; font-size: 14px; color: var(--blue); }
+.callout.tip { border-left-color: var(--ok); }
+.callout.tip .ct { color: var(--ok); }
+.callout.important { border-left-color: var(--ink); border-color: #ead96a; background: var(--mark); }
+.callout.important .ct { color: var(--ink); }
+.callout.warning { border-left-color: var(--pen); background: #fff6f6; }
+.callout.warning .ct { color: var(--pen); }
+.callout.caution { border: 2px solid var(--pen); border-left-width: 6px; background: #fff1f1; }
+.callout.caution .ct { color: var(--pen); }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; line-height: 1.7; padding: 0 9px; border-radius: 999px; white-space: nowrap; background: var(--pane); color: var(--soft); border: 1px solid var(--line); vertical-align: 1px; font-variant-numeric: tabular-nums; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.pill.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.pill.bad { background: var(--bad-soft); color: var(--pen); border-color: transparent; }
+.pill.mut { background: var(--pane); color: var(--faint); border-color: var(--line-soft); }
+
+/* ---------- cards, key figures, stages ---------- */
+.cols { display: grid; gap: 16px; margin: 18px 0 0; align-items: start; }
+.cols2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cols3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cols .cell { min-width: 0; }
+.cols .cell.card, .card { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 15px 18px 6px; }
+.card { padding-bottom: 14px; margin: 16px 0 0; }
+.cell.card > h4:first-child, .card > h4:first-child { margin-top: 0; font-family: var(--serif); font-size: 17px; font-weight: 700; }
+.cell.card > :last-child { margin-bottom: 8px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 18px 0 0; }
+.kpi { min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 12px; }
+.kpi b { display: block; font: 700 26px/1.2 var(--mono); color: var(--ink); letter-spacing: -.01em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.kpi span { display: block; margin-top: 6px; font-size: 12.5px; line-height: 1.55; color: var(--soft); }
+.track { list-style: none; margin: 18px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.track li { display: grid; grid-template-columns: 3.2em minmax(9em, 1fr) minmax(6em, 2fr) auto; align-items: center; gap: 6px 14px; padding: 10px 16px; margin: 0; border-top: 1px solid var(--line-soft); font-size: 14px; }
+.track li:first-child { border-top: 0; }
+.track .id { font: 700 12.5px/1 var(--mono); color: var(--soft); }
+.track .name { font-weight: 600; }
+.track .bar { display: block; height: 8px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
+.track .bar i { display: block; height: 100%; background: var(--ink); border-radius: inherit; }
+.track .count { font: 500 12.5px/1.4 var(--mono); color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.track .done .bar i { background: var(--ok); }
+.track .current { background: #fffbe0; }
+.track .current .bar i { background: var(--blue); }
+.track .later .name { color: var(--soft); font-weight: 500; }
+
+/* ---------- decisions: the reader picks, then pastes the reply back ---------- */
+.decisions { margin: 18px 0 0; display: grid; gap: 12px; }
+.decision { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--bg); }
+.decision:target { border-color: var(--ink); }
+.d-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.d-head .qno { font: 700 13px/1 var(--mono); background: var(--solid); color: var(--onsolid); padding: 6px 7px; border-radius: 4px; }
+.d-head b { font-size: 15.5px; }
+.d-head .pill { margin-left: auto; }
+.d-why { margin: 8px 0 0; color: var(--soft); font-size: 14px; max-width: none; }
+.d-opts { display: grid; gap: 6px; margin: 10px 0 0; }
+.opt { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; line-height: 1.5; }
+.opt:hover { background: var(--pane); }
+.opt input { margin: 0; flex: none; width: 16px; height: 16px; accent-color: var(--ink); }
+.opt input:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.opt .k { font: 700 12.5px/1 var(--mono); color: var(--soft); min-width: 1.2em; }
+.opt .tx { flex: 1; min-width: 0; }
+.opt.is-rec { border-color: #e2c94a; background: #fffbe0; }
+.opt .rec { font-style: normal; flex: none; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--field); color: var(--ink); }
+.opt.is-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.opt.is-pick { border-color: var(--ok); background: var(--ok-soft); }
+.decision.is-decided { background: var(--pane); }
+.decision.is-decided .opt:not(.is-pick) { opacity: .62; }
+.d-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.d-hint { font-size: 13px; color: var(--soft); }
+.btn { font: 600 13.5px/1.4 var(--sans); padding: 8px 14px; border-radius: 8px; border: 1.5px solid var(--ink); background: var(--ink); color: var(--onsolid); cursor: pointer; }
+.btn:hover { background: var(--blue); border-color: var(--blue); }
+.btn.ghost { background: transparent; color: var(--ink); }
+.btn.ghost:hover { background: var(--pane); color: var(--ink); }
+.btn.is-done { background: var(--ok); border-color: var(--ok); color: var(--onsolid); }
+
+/* ---------- acceptance scenarios ---------- */
+.scns { display: grid; gap: 10px; margin: 18px 0 0; }
+.scn { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.scn:target { border-color: var(--ink); }
+.scn summary, .ev summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; cursor: pointer; font-size: 14.5px; line-height: 1.5; }
+.scn summary::before, .ev summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 2px 0 4px; border: solid var(--ink); border-width: 0 2px 2px 0; padding: 2.5px; transform: rotate(-45deg); transition: transform .15s; }
+.scn[open] summary::before, .ev[open] summary::before { transform: rotate(45deg); }
+.scn summary:hover, .ev summary:hover { background: var(--pane); }
+.scn summary b { flex: none; font: 700 12.5px/1 var(--mono); background: var(--mark); padding: 5px 6px; border-radius: 4px; }
+.scn summary span:nth-child(2) { flex: 1; min-width: 0; font-weight: 600; }
+.scn-body { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 6px 16px; margin: 0; padding: 4px 16px 14px 39px; font-size: 14px; line-height: 1.7; }
+.scn-body dt { color: var(--soft); font-weight: 600; }
+.scn-body dd { margin: 0; }
+.scn-body dd p, .scn-body dd ul, .scn-body dd ol { margin-top: 0; max-width: none; }
+
+/* ---------- numbered steps ---------- */
+.steps { list-style: none; margin: 18px 0 0; padding: 0; }
+.step { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); gap: 14px; padding: 12px 0; margin: 0; border-top: 1px solid var(--line-soft); }
+.step:first-child { border-top: 0; padding-top: 0; }
+.step:last-child { padding-bottom: 0; }
+.step .no { font: 900 30px/1 var(--serif); color: var(--ink); text-align: center; padding-top: 3px; font-variant-numeric: tabular-nums; }
+.step.is-done .no { color: var(--ok); }
+.step.is-plan .no { color: var(--faint); }
+.step.is-blocked .no { color: var(--pen); }
+.step .sb { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.step .sb b { order: 0; font-size: 15.5px; }
+.step .sb .loc, .step .sb .pill { order: 1; }
+.step .sb .loc { font-size: 12px; background: var(--blue-soft); }
+.step .sb p { order: 2; flex-basis: 100%; margin-top: 1px; font-size: 14px; color: var(--soft); max-width: none; }
+
+/* ---------- code: white panel, green fields, values coloured by type ---------- */
+.code { position: relative; margin: 16px 0 0; }
+.code::before { content: attr(data-lang); position: absolute; top: -1px; right: 14px; z-index: 1; font: 600 10.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); background: var(--code-panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 4px 4px 0 0; padding: 5px 6px 4px; }
+.code .copy { position: absolute; top: 8px; right: 8px; z-index: 2; font: 600 12px/1 var(--sans); padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--code-panel); color: var(--soft); cursor: pointer; opacity: 0; transition: opacity .12s, color .12s; }
+.code:hover .copy, .code .copy:focus-visible, .code .copy.is-done { opacity: 1; }
+.code .copy:hover { color: var(--ink); border-color: var(--ink); }
+.code .copy.is-done { color: var(--ok); border-color: var(--ok); }
+pre { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--code-panel); color: var(--code-ink); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.7; tab-size: 2; }
+pre code { display: block; padding: 0; background: none; border-radius: 0; font-size: inherit; line-height: inherit; color: inherit; overflow-wrap: inherit; }
+pre .token.property { color: #008000; font-weight: 600; }
+pre .token.string { color: #a31515; }
+pre .token.number { color: #1750eb; }
+pre .token.keyword { color: #000080; font-weight: 600; }
+pre .token.boolean { color: #7a3e9d; font-weight: 700; }
+pre .token.null { color: #6b7280; font-style: italic; font-weight: 400; }
+pre .token.function, pre .token.builtin, pre .token.class-name { color: #000080; font-weight: 600; }
+pre .token.parameter, pre .token.variable, pre .token.constant { color: #660e7a; }
+pre .token.operator, pre .token.punctuation { color: var(--code-ink); }
+pre .token.comment { color: #808080; font-style: italic; }
+pre .json-indent { background: repeating-linear-gradient(to right, #dfe4ea 0, #dfe4ea 1px, transparent 1px, transparent 2ch); }
+pre .token.punctuation.json-depth-0 { color: #475569; font-weight: 700; }
+pre .token.punctuation.json-depth-1 { color: #2563eb; font-weight: 700; }
+pre .token.punctuation.json-depth-2 { color: #b45309; font-weight: 700; }
+
+/* ---------- evidence: a claim with its verdict and the lines that prove it ---------- */
+.ev { margin: 10px 0 0; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.ev summary { font-size: 14px; }
+.ev .t { flex: 1; min-width: 0; font-weight: 600; }
+.ev .loc { flex: none; font-size: 12px; white-space: nowrap; }
+.ev .v { flex: none; font-size: 12px; font-weight: 700; padding: 1px 9px; border-radius: 999px; white-space: nowrap; background: var(--pane); color: var(--soft); }
+.dot { flex: none; width: 9px; height: 9px; margin-left: 4px; border-radius: 50%; border: 2px solid var(--faint); }
+.dot.holds { background: var(--ok); border-color: var(--ok); }
+.v.holds { background: var(--ok-soft); color: var(--ok); }
+.dot.partly { background: var(--warn-soft); border-color: var(--warn); }
+.v.partly { background: var(--warn-soft); color: var(--warn); }
+.dot.broken { background: var(--pen); border-color: var(--pen); }
+.v.broken { background: var(--bad-soft); color: var(--pen); }
+.dot.unchecked { border-style: dashed; }
+.dot.planned { border: 2px dotted var(--blue); }
+.v.planned { background: var(--blue-soft); color: var(--blue); }
+pre.src { border: 0; border-top: 1px solid var(--line); border-radius: 0 0 9px 9px; padding: 10px 0; background: var(--code-panel); white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+pre.src .ln { display: block; min-height: 1.7em; padding-right: 14px; }
+pre.src .ln > i { font-style: normal; display: inline-block; width: 3.6em; padding-right: 1.2em; margin-right: 1.2em; text-align: right; color: var(--faint); border-right: 1px solid var(--line-soft); user-select: none; }
+pre.src .ln.hit { background: #fff3a8; box-shadow: inset 4px 0 0 var(--field); }
+
+/* ---------- sequence diagrams: drawn by the grid, arrows are pseudo-elements ---------- */
+.figure { margin: 20px 0 0; }
+.figure figcaption { margin: 10px 0 0; text-align: center; font-size: 13px; color: var(--soft); }
+.figure svg { display: block; max-width: 100%; height: auto; font-family: var(--sans); }
+.seq figcaption { margin: 0 0 8px; text-align: left; font-size: 14px; font-weight: 600; color: var(--ink); }
+.seq figcaption b { font: 700 12.5px/1 var(--mono); background: var(--mark); color: var(--ink); padding: 5px 6px; border-radius: 4px; margin-right: 8px; vertical-align: 1px; }
+.seq .scroll { margin-top: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.seq-body { position: relative; min-width: calc(var(--n) * 150px + 40px); padding: 18px 20px 22px; }
+.actors { position: relative; z-index: 2; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+.actor { justify-self: center; max-width: calc(100% - 10px); min-width: 5.5em; text-align: center; font-size: 13px; font-weight: 700; line-height: 1.35; padding: 7px 12px; background: var(--pane); border: 1.5px solid var(--ink); border-radius: 8px; overflow-wrap: anywhere; }
+.actor.client { border-color: var(--client); background: var(--client-soft); }
+.actor.v3s { border-color: var(--server); background: var(--server-soft); }
+.actor.service { border-color: var(--service); background: var(--service-soft); }
+.actor.gateway { border-color: var(--gateway); background: var(--gateway-soft); }
+.actor.db { border-color: var(--store); background: var(--store-soft); }
+.actor.queue { border-color: var(--queue); background: var(--queue-soft); }
+.stage { position: relative; margin-top: 12px; padding-bottom: 14px; }
+.life { position: absolute; z-index: 0; top: 0; bottom: 0; left: calc((var(--i) + .5) / var(--n) * 100%); border-left: 1.5px dashed var(--life); transform: translateX(-.75px); }
+.life::before { content: ""; position: absolute; top: -3px; left: -4.25px; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
+.xrow { position: relative; z-index: 1; min-height: var(--seq-row); }
+.xrow.tall { min-height: 92px; }
+.msg { position: absolute; bottom: 22px; height: 0; left: calc((var(--x0) + .5) / var(--n) * 100%); width: calc(var(--w) / var(--n) * 100%); border-top: 1.6px solid var(--ink); }
+.msg::after { content: ""; position: absolute; top: -5.3px; right: -1px; border: 4.5px solid transparent; border-left: 9px solid var(--ink); border-right: 0; }
+.msg.ret { border-top-style: dashed; }
+.msg.open::after { top: -6.3px; right: -2px; border: 0; width: 10px; height: 10px; border-top: 1.6px solid var(--ink); border-right: 1.6px solid var(--ink); transform: rotate(45deg); background: transparent; }
+.msg.rtl::after { right: auto; left: -1px; border-left: 0; border-right: 9px solid var(--ink); }
+.msg.rtl.open::after { left: -2px; transform: rotate(-135deg); }
+.msg.new { border-top-color: var(--blue); }
+.msg.new::after { border-left-color: var(--blue); }
+.msg.new.rtl::after { border-right-color: var(--blue); }
+.msg.new.open::after { border-color: var(--blue); }
+.lbl { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: max-content; max-width: min(calc(100% + 9em), 24em); padding: 0 7px; border-radius: 4px; background: var(--bg); font-size: 12.5px; line-height: 1.5; text-align: center; }
+.lbl .no { font: 700 11px/1 var(--mono); background: var(--solid); color: var(--onsolid); padding: 3px 5px; border-radius: 3px; margin-right: 5px; vertical-align: 1px; font-variant-numeric: tabular-nums; }
+.msg.new .lbl .no { background: var(--blue); }
+.msg.edge-l .lbl { left: 0; transform: none; text-align: left; }
+.msg.edge-r .lbl { left: auto; right: 0; transform: none; text-align: right; }
+.msg.edge-l.edge-r .lbl { left: 50%; right: auto; transform: translateX(-50%); text-align: center; }
+.msg.self { width: 52px; height: 22px; border: 1.6px solid var(--ink); border-left: 0; border-radius: 0 9px 9px 0; }
+.msg.self::after { top: auto; right: auto; bottom: -5.5px; left: -5.5px; border: 4.5px solid transparent; border-right: 9px solid var(--ink); border-left: 0; }
+.msg.self.ret { border-right-style: dashed; border-bottom-style: dashed; }
+.msg.self.new { border-color: var(--blue); border-left: 0; }
+.msg.self.new::after { border-right-color: var(--blue); }
+.msg.self.open::after { bottom: -7px; left: -5px; border: 0; width: 9px; height: 9px; border-top: 1.6px solid var(--ink); border-left: 1.6px solid var(--ink); transform: rotate(-45deg); }
+.msg.self.new.open::after { border-color: var(--blue); }
+.msg.self .lbl { left: 50%; right: auto; bottom: calc(100% + 3px); transform: translateX(-50%); max-width: 16em; text-align: center; }
+.msg.self.edge-r .lbl { left: auto; right: 0; transform: none; text-align: right; }
+.xnote { position: absolute; bottom: 21px; left: calc((var(--x0) + (var(--w) - 1) / 2 + .5) / var(--n) * 100%); transform: translateX(-50%); width: max-content; max-width: calc((var(--w) - 1) / var(--n) * 100% + 10em); }
+.xnote > span { display: block; font-size: 12.5px; line-height: 1.5; text-align: center; background: var(--mark); border: 1px solid #e6d36a; border-radius: 6px; padding: 4px 10px; }
+.xnote.side.l { transform: translateX(calc(-100% - 1.2em)); max-width: 14em; }
+.xnote.side.r { transform: translateX(1.2em); max-width: 14em; }
+/* Negative side margins cancel the frame border so rows keep the stage's coordinate system at any nesting depth. */
+.xframe { position: relative; z-index: 1; margin: 8px -1.2px 0; border: 1.2px solid var(--ink); border-radius: 8px; padding: 16px 0 2px; }
+.xtab { position: absolute; top: 0; left: -1.2px; transform: translateY(-58%); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.4; padding: 3px 12px 3px 10px; background: var(--ink); color: var(--onsolid); border-radius: 7px 0 7px 0; }
+.xtab b, .xdiv b { font-family: var(--mono); font-weight: 700; margin-right: 6px; opacity: .85; }
+.xdiv { position: relative; margin-top: 2px; padding: 4px 10px 4px 32px; font-size: 12px; font-weight: 600; line-height: 1.5; border-top: 1.2px dashed var(--ink); background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(26, 31, 61, .05) 6px 12px); }
+.xdiv::before { content: ""; position: absolute; left: 10px; top: -4.6px; width: 7px; height: 7px; background: var(--bg); border: 1.2px solid var(--ink); transform: rotate(45deg); }
+.legend { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 16px 0 0; font-size: 13px; color: var(--soft); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.lg { position: relative; display: inline-block; width: 44px; height: 0; border-top: 1.6px solid var(--ink); }
+.lg.dash { border-top-style: dashed; }
+.lg.new { border-top-color: var(--blue); }
+.lg::after { content: ""; position: absolute; top: -5.3px; right: -1px; border: 4.5px solid transparent; border-left: 9px solid var(--ink); border-right: 0; }
+.lg.new::after { border-left-color: var(--blue); }
+.lg.open::after { top: -6.3px; border: 0; width: 10px; height: 10px; border-top: 1.6px solid var(--ink); border-right: 1.6px solid var(--ink); transform: rotate(45deg); }
+.legend .no { font: 700 11px/1 var(--mono); background: var(--solid); color: var(--onsolid); padding: 3px 5px; border-radius: 3px; }
+
+/* ---------- narrow screens ---------- */
+@media (max-width: 1040px) {
+  .shell { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .toc { display: none; }
+  main { padding-top: 28px; }
+}
+@media (max-width: 720px) {
+  body { font-size: 15px; }
+  /* Two rows: brand and print on top, every tab visible below without scrolling. */
+  :root { --bar-h: 85px; }
+  .docbar { flex-wrap: wrap; gap: 4px 12px; padding-top: 7px; padding-bottom: 7px; }
+  .docbar .brand { max-width: none; flex: 1; min-width: 0; }
+  .docbar .tabs { order: 3; flex: 1 0 100%; margin-left: 0; }
+  .cols2, .cols3 { grid-template-columns: minmax(0, 1fr); }
+  .kpis { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+  .track li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .track .name { flex: 1; }
+  .track .count { order: 3; }
+  .track .bar { order: 4; flex-basis: 100%; }
+  .scn-body { grid-template-columns: minmax(0, 1fr); padding-left: 16px; gap: 2px 0; }
+  .scn-body dd { margin-bottom: 6px; }
+  .step { grid-template-columns: 2em minmax(0, 1fr); gap: 10px; }
+  .step .no { font-size: 24px; }
+  .seq-body { padding: 14px 12px 18px; }
+  th, td { padding-right: 12px; }
+  /* Tables with three or more columns scroll sideways instead of squeezing cells to a few characters. */
+  .scroll table:has(th:nth-child(3)) { min-width: 30em; }
+  /* The verdict and location badges drop to a second line instead of squeezing the title. */
+  .ev summary { flex-wrap: wrap; row-gap: 4px; }
+  .ev .t { flex: 1 1 55%; }
+  .ev .v { margin-left: auto; }
+  .ev .loc { white-space: normal; overflow-wrap: anywhere; }
+  /* The always-visible copy button gets its own strip above the code, next to the language tag. */
+  .code .copy { opacity: 1; }
+  .code pre { padding-top: 48px; }
+  .code::before { top: 12px; right: 62px; border-bottom: 1px solid var(--line); border-radius: 4px; }
+}
+
+/* ---------- print: paper output without interactive parts ---------- */
+@page { margin: 14mm; }
+@media print {
+  html { scroll-behavior: auto; }
+  body { font-size: 10.5pt; line-height: 1.55; background: #fff; color: #000; }
+  .no-print, .docbar, .toc, .skip, .copy, .d-foot { display: none !important; }
+  .shell { display: block; padding: 0; max-width: none; }
+  main { padding: 0; }
+  .hero { background: #fff; border-bottom: 2px solid #000; padding: 0 0 10pt; }
+  .hero h1 { font-size: 24pt; }
+  .sec { margin-top: 18pt; padding-top: 12pt; }
+  .kpi, .card, .callout, .scn, .ev, .figure, .track, .step, tr, .decision, .cols { break-inside: avoid; }
+  .scroll, pre { overflow: visible; }
+  .seq-body { min-width: 0; padding: 8pt 0 4pt; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 8.5pt; color: #555; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body class="ds-sequence">
+<a class="skip" href="#main">Skip to main content</a>
+<header class="docbar">
+  <a class="brand" href="2026-12-04-gateway-flow-overview.html">The gateway line in sequence - from an account to a relayed page, every refusal and every end</a>
+  <nav class="tabs" aria-label="Document set">
+    <a href="2026-12-04-gateway-flow-overview.html">Overview</a>
+    <a href="2026-12-04-gateway-flow-sequence.html" aria-current="page">Sequence</a>
+    <a href="2026-12-04-gateway-flow-findings.md" class="md">Findings<i>md</i></a>
+  </nav>
+  <button class="print no-print" type="button" data-print>Print / PDF</button>
+</header>
+<header class="hero" id="top">
+  <div class="in">
+    <p class="eyebrow">DRC GATEWAY · Sequence</p>
+    <h1>The gateway line in sequence - from an account to a relayed page, every refusal and every end</h1>
+    <p class="lead">Eleven figures that follow main at 4730da9 message by message - the main chain, each stage, the refusals, revocation, recovery - and the two boundary cases behind findings R1, R2 and R4. Read from the tree on 2026-12-04; nothing was run for this document.</p>
+    <div class="chips">
+      <span class="chip">Implemented · the figures marked R are what the code does today, not what it should do</span>
+    </div>
+  </div>
+</header>
+<div class="shell">
+  <aside class="toc">
+    <p class="t">Contents</p>
+    <a href="#legend"><span class="n">1</span>Legend and Participants</a>
+    <a href="#flow"><span class="n">2</span>Main Chain, End to End</a>
+    <a href="#signin"><span class="n">3</span>Account and First Sign-In</a>
+    <a href="#join"><span class="n">4</span>Join and Confirm</a>
+    <a href="#open"><span class="n">5</span>Open: Proof, Enter, Redeem</a>
+    <a href="#relay"><span class="n">6</span>Relay: HTTP and WebSocket</a>
+    <a href="#refusals"><span class="n">7</span>Refusals on a Relayed Request</a>
+    <a href="#revocation"><span class="n">8</span>Revocation and Leave</a>
+    <a href="#recovery"><span class="n">9</span>Recovery: Tunnel Drop and Hub Restart</a>
+    <a href="#stuck"><span class="n">10</span>A Transient Store Error Stops the Gate (R4)</a>
+    <a href="#one-origin"><span class="n">11</span>One Origin: A Machine Page Reaches Further (R2)</a>
+    <a href="#stolen"><span class="n">12</span>A Stolen Session Takes the Second Factor (R1)</a>
+    <a href="#cases"><span class="n">13</span>Scenario Quick Reference</a>
+    <p class="t">Document set</p>
+    <a href="2026-12-04-gateway-flow-overview.html">Overview</a>
+    <a href="2026-12-04-gateway-flow-findings.md">Findings</a>
+  </aside>
+  <main id="main">
+<div class="intro">
+<p><a href="2026-12-04-gateway-flow-overview.html#flowchart">Overview</a> · <a href="2026-12-04-gateway-flow-findings.md">Findings R1-R12</a> · the wire contract (<code>protocol/page-tunnel-v0.md</code>). Messages marked <code>[New]</code> in a figure do not exist today: they are the direction a finding proposes and wait for the owner's decision.</p>
+</div>
+<section class="sec" id="legend">
+  <div class="sechead"><span class="no">01</span><h2>Legend and Participants</h2></div>
+<div class="legend"><span><i class="lg solid"></i>Request</span><span><i class="lg dash"></i>Return</span><span><i class="lg open"></i>Async / open arrow</span><span><i class="lg new"></i>New / planned</span><span><b class="no">1</b>Step number, keyed to the explanation table below the figure</span></div>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Participant</th>
+<th>Responsibilities and boundaries</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>B Browser</td>
+<td>Any device the user signs in from; the Hub web app at <code>/</code> and every machine page under <code>/m/&lt;id&gt;/</code> share its one origin</td>
+</tr>
+<tr>
+<td>H Hub</td>
+<td><code>dsh-remote-hub</code> behind nginx on the public IP: accounts, the second factor, proofs, tickets, access, the tunnel registry and the relay</td>
+</tr>
+<tr>
+<td>S PostgreSQL</td>
+<td>Accounts, sessions, the device allowlist, access rows, join tickets (hashed); proofs, enter tickets and machine cookies are in the Hub's memory instead</td>
+</tr>
+<tr>
+<td>P Plugin page</td>
+<td>The plugin's page inside the DSH page at the machine; the user pastes the link here and reads the state</td>
+</tr>
+<tr>
+<td>G Plugin and gate</td>
+<td>The plugin's Host half running the gate library inside the DSH Host: device key, Hub pin, the tunnel, the private header</td>
+</tr>
+<tr>
+<td>D DSH</td>
+<td>DSH's own web server on the machine's loopback; the private header is the owner Peer to it</td>
+</tr>
+<tr>
+<td>C Hub command line</td>
+<td><code>dsh-remote-hub account ...</code> run by the operator on the Hub host</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="flow">
+  <div class="sechead"><span class="no">02</span><h2>Main Chain, End to End</h2></div>
+<p>Preconditions: an account made on the Hub host with TOTP already on; DSH running with the plugin. One pass from sign-in to a relayed page.</p>
+<figure class="figure seq" id="fig-1">
+<figcaption><b>Figure 1</b> From sign-in to the official page through the Hub</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:6" role="img" aria-label="Sequence diagram: participants Browser, Hub, PostgreSQL, Plugin page, Plugin and gate, DSH; 1 Browser to Hub login: password + code; 2 Hub to PostgreSQL Check hash and TOTP step; 3 Hub to Browser Session cookie; 4 Browser to Hub POST machines/join; 5 Hub to PostgreSQL Ticket hash, 15 min; 6 Hub to Browser Link: ticket, Room, code; 7 Browser to Plugin page The user pastes the link; 8 Plugin page to Plugin and gate Join with the link; 9 Plugin and gate to Hub hello + join ticket; 10 Hub to PostgreSQL Take ticket, allowlist key; 11 Hub to Plugin and gate welcome; 12 Plugin and gate to Hub machine; 13 Hub to Plugin and gate tunnel-ready; 14 Browser to Hub Poll: pending, same code; 15 Browser to Hub join/confirm, lifetime; 16 Hub to PostgreSQL Create the access row; 17 Hub to Plugin and gate machine-confirmed; 18 Browser to Hub POST prove with a code; 19 Browser to Hub GET machines/id/enter; 20 Hub to Browser 303 with an enter ticket; 21 Browser to Hub GET /m/id/?ticket=; 22 Hub to Browser 303, machine cookie; 23 Browser to Hub GET /m/id/ + cookie; 24 Hub to Plugin and gate open, end; 25 Plugin and gate to DSH Loopback + owner header; 26 DSH to Plugin and gate The official page; 27 Plugin and gate to Hub head, data, end; 28 Hub to Browser Page, set-cookie dropped">
+  <div class="actors">
+    <div class="actor client"><b>Browser</b></div>
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor db"><b>PostgreSQL</b></div>
+    <div class="actor client"><b>Plugin page</b></div>
+    <div class="actor gateway"><b>Plugin and gate</b></div>
+    <div class="actor service"><b>DSH</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i><i class="life" style="--i:3"></i><i class="life" style="--i:4"></i><i class="life" style="--i:5"></i>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">1</b>login: password + code</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">2</b>Check hash and TOTP step</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">3</b>Session cookie</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">4</b>POST machines/join</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">5</b>Ticket hash, 15 min</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">6</b>Link: ticket, Room, code</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:3"><span class="lbl"><b class="no">7</b>The user pastes the link</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:3;--w:1"><span class="lbl"><b class="no">8</b>Join with the link</span></div></div>
+    <div class="xrow"><div class="msg rtl" style="--x0:1;--w:3"><span class="lbl"><b class="no">9</b>hello + join ticket</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">10</b>Take ticket, allowlist key</span></div></div>
+    <div class="xrow"><div class="msg ret" style="--x0:1;--w:3"><span class="lbl"><b class="no">11</b>welcome</span></div></div>
+    <div class="xrow"><div class="msg rtl" style="--x0:1;--w:3"><span class="lbl"><b class="no">12</b>machine</span></div></div>
+    <div class="xrow"><div class="msg ret" style="--x0:1;--w:3"><span class="lbl"><b class="no">13</b>tunnel-ready</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">14</b>Poll: pending, same code</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">15</b>join/confirm, lifetime</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">16</b>Create the access row</span></div></div>
+    <div class="xrow"><div class="msg ret" style="--x0:1;--w:3"><span class="lbl"><b class="no">17</b>machine-confirmed</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">18</b>POST prove with a code</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">19</b>GET machines/id/enter</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">20</b>303 with an enter ticket</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">21</b>GET /m/id/?ticket=</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">22</b>303, machine cookie</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">23</b>GET /m/id/ + cookie</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:3"><span class="lbl"><b class="no">24</b>open, end</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:4;--w:1"><span class="lbl"><b class="no">25</b>Loopback + owner header</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-r" style="--x0:4;--w:1"><span class="lbl"><b class="no">26</b>The official page</span></div></div>
+    <div class="xrow"><div class="msg ret rtl" style="--x0:1;--w:3"><span class="lbl"><b class="no">27</b>head, data, end</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">28</b>Page, set-cookie dropped</span></div></div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s2-1">Figure 1 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1–3</td>
+<td>One request carries the password and the code once TOTP is on; the session is not bound to an address</td>
+<td><code>POST /api/v0/login</code>; 401 <code>totp_required</code> or <code>totp_wrong</code>; 12 h, or 30 d with "Keep me signed in"</td>
+</tr>
+<tr>
+<td>4–6</td>
+<td>A one-time link for the account's Room</td>
+<td><code>POST /api/v0/machines/join</code>; <code>https://&lt;IP&gt;/add#ticket=…&amp;room=…&amp;code=…</code> (R6)</td>
+</tr>
+<tr>
+<td>7–8</td>
+<td>The user carries the link to the machine; the plugin page hands it to its Host half</td>
+<td><code>POST /api/dsh-remote-computer/join</code> (R7: no prompt about what is granted)</td>
+</tr>
+<tr>
+<td>9–13</td>
+<td>The gate dials out; the Hub takes the ticket once, allowlists the key with no access, and the tunnel is up</td>
+<td><code>crates/hub/src/tunnel/socket.rs:313</code>; <code>hello</code>, <code>welcome</code>, <code>machine</code>, <code>tunnel-ready</code></td>
+</tr>
+<tr>
+<td>14–17</td>
+<td>The web page finds the pending row with the same code; the account confirms and picks the lifetime</td>
+<td><code>POST /api/v0/machines/join/confirm { ticket, matchCode, days }</code>; frame <code>machine-confirmed</code></td>
+</tr>
+<tr>
+<td>18–22</td>
+<td>A fresh proof, the enter route, the enter ticket redeemed for the machine cookie</td>
+<td><code>crates/hub/src/tunnel/enter.rs:71</code>, <code>:154</code>; Figure 4</td>
+</tr>
+<tr>
+<td>23–28</td>
+<td>Every request is checked again and relayed as a stream; the gate replays it on loopback</td>
+<td><code>crates/hub/src/tunnel/relay.rs:98</code>; Figure 5</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="signin">
+  <div class="sechead"><span class="no">03</span><h2>Account and First Sign-In</h2></div>
+<figure class="figure seq" id="fig-2">
+<figcaption><b>Figure 2</b> The operator makes the account; the first login enrolls TOTP</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:4" role="img" aria-label="Sequence diagram: participants Hub command line, Browser, Hub, PostgreSQL; 1 Hub command line to PostgreSQL account add, password; 2 Hub command line self-call Prints a dead invitation; 3 Browser to Hub login: password only; 4 Hub to PostgreSQL Verify Argon2id hash; 5 Hub to Browser Session, factor missing; 6 Browser to Hub GET machines; 7 Hub to Browser 403 second_factor_required; 8 Browser to Hub POST totp/setup; 9 Hub to PostgreSQL Store secret, still off; 10 Hub to Browser Secret and otpauth URI; 11 Browser to Hub totp/verify with a code; 12 Hub to PostgreSQL TOTP on, step recorded; 13 Hub to Browser Lock lifted; Note Every later login: password and code together">
+  <div class="actors">
+    <div class="actor service"><b>Hub command line</b></div>
+    <div class="actor client"><b>Browser</b></div>
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor db"><b>PostgreSQL</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i><i class="life" style="--i:3"></i>
+    <div class="xrow"><div class="msg edge-l edge-r" style="--x0:0;--w:3"><span class="lbl"><b class="no">1</b>account add, password</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:0"><span class="lbl"><b class="no">2</b>Prints a dead invitation</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">3</b>login: password only</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:2;--w:1"><span class="lbl"><b class="no">4</b>Verify Argon2id hash</span></div></div>
+    <div class="xrow"><div class="msg ret rtl" style="--x0:1;--w:1"><span class="lbl"><b class="no">5</b>Session, factor missing</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">6</b>GET machines</span></div></div>
+    <div class="xrow"><div class="msg ret rtl" style="--x0:1;--w:1"><span class="lbl"><b class="no">7</b>403 second_factor_required</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">8</b>POST totp/setup</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:2;--w:1"><span class="lbl"><b class="no">9</b>Store secret, still off</span></div></div>
+    <div class="xrow"><div class="msg ret rtl" style="--x0:1;--w:1"><span class="lbl"><b class="no">10</b>Secret and otpauth URI</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">11</b>totp/verify with a code</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:2;--w:1"><span class="lbl"><b class="no">12</b>TOTP on, step recorded</span></div></div>
+    <div class="xrow"><div class="msg ret rtl" style="--x0:1;--w:1"><span class="lbl"><b class="no">13</b>Lock lifted</span></div></div>
+    <div class="xrow"><div class="xnote" style="--x0:1;--w:2"><span>Every later login: password and code together</span></div></div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s3-2">Figure 2 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1–2</td>
+<td>The account exists only once the operator runs the command; the passkey invitation it prints is useless on the IP origin (R12)</td>
+<td><code>crates/hub/src/main.rs:678</code></td>
+</tr>
+<tr>
+<td>3–5</td>
+<td>Without a factor the session is locked: only <code>whoami</code>, <code>logout</code> and the TOTP routes answer</td>
+<td><code>crates/hub/src/router.rs</code> login</td>
+</tr>
+<tr>
+<td>6–7</td>
+<td>Every other route refuses</td>
+<td>403 <code>second_factor_required</code></td>
+</tr>
+<tr>
+<td>8–10</td>
+<td>Setup answers a new secret whenever TOTP is off; the secret is shown once, never logged</td>
+<td><code>POST /api/v0/totp/setup</code>, <code>crates/hub/src/accounts.rs:613</code></td>
+</tr>
+<tr>
+<td>11–13</td>
+<td>One valid code turns it on</td>
+<td><code>POST /api/v0/totp/verify</code>; the step is kept against replay</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="join">
+  <div class="sechead"><span class="no">04</span><h2>Join and Confirm</h2></div>
+<figure class="figure seq" id="fig-3">
+<figcaption><b>Figure 3</b> A machine joins with a one-time link and waits for the owner's confirmation</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:5" role="img" aria-label="Sequence diagram: participants Browser, Hub, PostgreSQL, Plugin page, Plugin and gate; 1 Browser to Hub POST machines/join, days; 2 Hub to PostgreSQL Store the ticket hash; 3 Hub to Browser Link and matching code; 4 Browser to Plugin page The user pastes the link; 5 Plugin page to Plugin and gate POST join with the link; 6 Plugin and gate self-call Make or load device key; 7 Plugin and gate to Hub hello + auth + join ticket; 8 Hub to PostgreSQL Key already a machine?; 9 PostgreSQL to Hub Not yet; 10 Hub to PostgreSQL Take the ticket, once; 11 Hub to PostgreSQL Allowlist row, no access; 12 Hub to Plugin and gate welcome; 13 Plugin and gate self-call Pin the Hub by URL; 14 Plugin and gate to Hub machine: id, name; 15 Hub to Plugin and gate tunnel-ready; 16 Plugin and gate to Plugin page Joined, shows the code; 17 Browser to Hub GET machines; 18 Hub to Browser Pending row, same code; 19 Browser to Hub join/confirm code, days; 20 Hub to PostgreSQL Create the access row; 21 Hub to Plugin and gate machine-confirmed; 22 Plugin and gate to Plugin page Paired as the name; 23 Browser to Hub join/reject; 24 Hub to PostgreSQL Delete machine rows; 25 Hub to Plugin and gate Close the tunnel">
+  <div class="actors">
+    <div class="actor client"><b>Browser</b></div>
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor db"><b>PostgreSQL</b></div>
+    <div class="actor client"><b>Plugin page</b></div>
+    <div class="actor gateway"><b>Plugin and gate</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i><i class="life" style="--i:3"></i><i class="life" style="--i:4"></i>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">1</b>POST machines/join, days</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">2</b>Store the ticket hash</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">3</b>Link and matching code</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:3"><span class="lbl"><b class="no">4</b>The user pastes the link</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:3;--w:1"><span class="lbl"><b class="no">5</b>POST join with the link</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:4"><span class="lbl"><b class="no">6</b>Make or load device key</span></div></div>
+    <div class="xrow"><div class="msg rtl edge-r" style="--x0:1;--w:3"><span class="lbl"><b class="no">7</b>hello + auth + join ticket</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">8</b>Key already a machine?</span></div></div>
+    <div class="xrow"><div class="msg ret rtl" style="--x0:1;--w:1"><span class="lbl"><b class="no">9</b>Not yet</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">10</b>Take the ticket, once</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">11</b>Allowlist row, no access</span></div></div>
+    <div class="xrow"><div class="msg ret edge-r" style="--x0:1;--w:3"><span class="lbl"><b class="no">12</b>welcome</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:4"><span class="lbl"><b class="no">13</b>Pin the Hub by URL</span></div></div>
+    <div class="xrow"><div class="msg rtl edge-r" style="--x0:1;--w:3"><span class="lbl"><b class="no">14</b>machine: id, name</span></div></div>
+    <div class="xrow"><div class="msg ret edge-r" style="--x0:1;--w:3"><span class="lbl"><b class="no">15</b>tunnel-ready</span></div></div>
+    <div class="xrow"><div class="msg rtl edge-r" style="--x0:3;--w:1"><span class="lbl"><b class="no">16</b>Joined, shows the code</span></div></div>
+    <div class="xframe">
+      <div class="xtab"><b>loop</b>Every 2 s, up to 15 min</div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">17</b>GET machines</span></div></div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">18</b>Pending row, same code</span></div></div>
+    </div>
+    <div class="xframe">
+      <div class="xtab"><b>alt</b>Confirm</div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">19</b>join/confirm code, days</span></div></div>
+      <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">20</b>Create the access row</span></div></div>
+      <div class="xrow"><div class="msg ret edge-r" style="--x0:1;--w:3"><span class="lbl"><b class="no">21</b>machine-confirmed</span></div></div>
+      <div class="xrow"><div class="msg rtl edge-r" style="--x0:3;--w:1"><span class="lbl"><b class="no">22</b>Paired as the name</span></div></div>
+      <div class="xdiv"><b>else</b>Reject</div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">23</b>join/reject</span></div></div>
+      <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">24</b>Delete machine rows</span></div></div>
+      <div class="xrow"><div class="msg ret edge-r" style="--x0:1;--w:3"><span class="lbl"><b class="no">25</b>Close the tunnel</span></div></div>
+    </div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s4-3">Figure 3 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1–3</td>
+<td>A ticket of 15 minutes, hashed at rest, bound to the account and its Room; the code is SHA-256 of the ticket, first 3 bytes</td>
+<td><code>crates/hub/src/machine_join.rs:42</code>, <code>:151</code>, <code>:178</code></td>
+</tr>
+<tr>
+<td>4–6</td>
+<td>The plugin keeps <code>identity.json</code>: a <code>dsh-&lt;12 hex&gt;</code> device id and its Ed25519 key</td>
+<td><code>packages/dsh-plugin/src/host/gate-service.ts</code>; the link's Hub wins over a configured one (<code>:75</code>, R7)</td>
+</tr>
+<tr>
+<td>7–11</td>
+<td>The ticket is read only for a key that is not yet a machine; it is spent before the rows are written</td>
+<td><code>crates/hub/src/tunnel/socket.rs:313-345</code>; a bad or spent ticket: 1008 <code>bad_join_ticket</code></td>
+</tr>
+<tr>
+<td>12–16</td>
+<td>The usual exchange; the plugin pins the tunnel URL (trust on first use)</td>
+<td><code>hub-pin.json</code></td>
+</tr>
+<tr>
+<td>17–19</td>
+<td>The web page polls for a pending row whose code equals the one it already holds (R6: so does anyone holding the link)</td>
+<td><code>apps/web/src/pages/AddMachine.tsx:95</code>, <code>:140</code></td>
+</tr>
+<tr>
+<td>20–23</td>
+<td>Confirm within 15 minutes of the take; the lifetime is 7, 30, 90 (default), 365 days or never</td>
+<td><code>crates/hub/src/machine_join.rs:274</code></td>
+</tr>
+<tr>
+<td>24–27</td>
+<td>Reject removes the machine and its allowlist row and closes its tunnel</td>
+<td><code>POST /api/v0/machines/join/reject</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="open">
+  <div class="sechead"><span class="no">05</span><h2>Open: Proof, Enter, Redeem</h2></div>
+<figure class="figure seq" id="fig-4">
+<figcaption><b>Figure 4</b> Opening a machine turns a fresh proof into a machine cookie</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:3" role="img" aria-label="Sequence diagram: participants Browser, Hub, PostgreSQL; 1 Browser to Hub POST prove: code, remember; 2 Hub to PostgreSQL Check code and step; 3 Hub self-call Proof: session and IP; 4 Hub to Browser Proof held; 5 Browser to Hub GET machines/id/enter; 6 Hub to PostgreSQL Session live, factor on; 7 Hub self-call Proof from this IP, spent; 8 Hub to PostgreSQL Newest access row; 9 Hub self-call Machine online, same Room; 10 Hub to Browser 303 /m/id/?ticket=; 11 Browser to Hub GET /m/id/?ticket=; 12 Hub self-call Take ticket: session, IP; 13 Hub to PostgreSQL Session still live; 14 Hub to Browser 303 /m/id/, cookie set; Note Machine cookie: Path=/m/id/, SameSite=Lax, lives as long as the session (R3)">
+  <div class="actors">
+    <div class="actor client"><b>Browser</b></div>
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor db"><b>PostgreSQL</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">1</b>POST prove: code, remember</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">2</b>Check code and step</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">3</b>Proof: session and IP</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">4</b>Proof held</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">5</b>GET machines/id/enter</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">6</b>Session live, factor on</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">7</b>Proof from this IP, spent</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">8</b>Newest access row</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">9</b>Machine online, same Room</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">10</b>303 /m/id/?ticket=</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">11</b>GET /m/id/?ticket=</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">12</b>Take ticket: session, IP</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">13</b>Session still live</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">14</b>303 /m/id/, cookie set</span></div></div>
+    <div class="xrow"><div class="xnote" style="--x0:0;--w:2"><span>Machine cookie: Path=/m/id/, SameSite=Lax, lives as long as the session (R3)</span></div></div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s5-4">Figure 4 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1–4</td>
+<td>A proof is single use within 60 s, or with <code>remember</code> a 10-minute proof; both bound to the session and the address</td>
+<td><code>POST /api/v0/prove { code, remember }</code>; <code>crates/hub/src/proofs.rs</code></td>
+</tr>
+<tr>
+<td>5–10</td>
+<td>Checks in order: session, factor, proof, access and expiry, online, Room; no ticket is issued on any refusal</td>
+<td><code>crates/hub/src/tunnel/relay.rs:236</code> (<code>admit_session</code>), 403 <code>proof_required</code></td>
+</tr>
+<tr>
+<td>10</td>
+<td>The Location is built on the configured public origin, never on a Host header</td>
+<td><code>crates/hub/src/tunnel/enter.rs:83</code></td>
+</tr>
+<tr>
+<td>11–14</td>
+<td>The ticket (60 s, once) redeems only under the session that asked for it and from the same address; it is spent either way</td>
+<td><code>crates/hub/src/tunnel/enter.rs:154</code>; 403 <code>bad_ticket</code>, <code>ip_changed</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="relay">
+  <div class="sechead"><span class="no">06</span><h2>Relay: HTTP and WebSocket</h2></div>
+<figure class="figure seq" id="fig-5">
+<figcaption><b>Figure 5</b> Every relayed request is admitted again and replayed on the machine's loopback</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:4" role="img" aria-label="Sequence diagram: participants Browser, Hub, Plugin and gate, DSH; 1 Browser to Hub GET /m/id/path + cookie; 2 Hub self-call Cookie, IP, session; 3 Hub self-call Factor, access, online; 4 Hub to Plugin and gate open: path, cookie dropped; 5 Hub to Plugin and gate end; 6 Plugin and gate self-call Loopback Host and Origin; 7 Plugin and gate to DSH Request + private header; 8 DSH self-call Header is the owner Peer; 9 DSH to Plugin and gate Status, headers, body; 10 Plugin and gate to Hub head, data, end; 11 Hub to Browser Same, set-cookie dropped; 12 Browser to Hub Upgrade under /m/id/; 13 Hub self-call Same admission; 14 Hub to Plugin and gate open with upgrade; 15 Plugin and gate to DSH Loopback WebSocket; 16 Plugin and gate to Hub head 101; 17 Hub to Browser 101 Switching Protocols; 18 Browser to Hub WebSocket message; 19 Hub to Plugin and gate data; 20 Plugin and gate to DSH Message">
+  <div class="actors">
+    <div class="actor client"><b>Browser</b></div>
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor gateway"><b>Plugin and gate</b></div>
+    <div class="actor service"><b>DSH</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i><i class="life" style="--i:3"></i>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">1</b>GET /m/id/path + cookie</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">2</b>Cookie, IP, session</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">3</b>Factor, access, online</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">4</b>open: path, cookie dropped</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">5</b>end</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:2"><span class="lbl"><b class="no">6</b>Loopback Host and Origin</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:2;--w:1"><span class="lbl"><b class="no">7</b>Request + private header</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:3"><span class="lbl"><b class="no">8</b>Header is the owner Peer</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-r" style="--x0:2;--w:1"><span class="lbl"><b class="no">9</b>Status, headers, body</span></div></div>
+    <div class="xrow"><div class="msg ret rtl" style="--x0:1;--w:1"><span class="lbl"><b class="no">10</b>head, data, end</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">11</b>Same, set-cookie dropped</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">12</b>Upgrade under /m/id/</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">13</b>Same admission</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">14</b>open with upgrade</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:2;--w:1"><span class="lbl"><b class="no">15</b>Loopback WebSocket</span></div></div>
+    <div class="xrow"><div class="msg ret rtl" style="--x0:1;--w:1"><span class="lbl"><b class="no">16</b>head 101</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">17</b>101 Switching Protocols</span></div></div>
+    <div class="xframe">
+      <div class="xtab"><b>loop</b>Each message, either way</div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">18</b>WebSocket message</span></div></div>
+      <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">19</b>data</span></div></div>
+      <div class="xrow"><div class="msg edge-r" style="--x0:2;--w:1"><span class="lbl"><b class="no">20</b>Message</span></div></div>
+    </div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s6-5">Figure 5 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1–3</td>
+<td>The machine cookie is the only credential read here; the Hub's own cookie under <code>/m/</code> is ignored</td>
+<td><code>crates/hub/src/tunnel/relay.rs:191</code> (<code>admit</code>)</td>
+</tr>
+<tr>
+<td>4–5</td>
+<td><code>/m/&lt;id&gt;</code> is stripped; the browser's <code>cookie</code> never travels</td>
+<td><code>relay.rs:69</code> (<code>DROPPED_REQUEST_HEADERS</code>), binary <code>open</code> then <code>end</code></td>
+</tr>
+<tr>
+<td>6–8</td>
+<td>The gate sets <code>host</code>, <code>origin</code>, <code>referer</code> to the loopback listener and adds the private header; DSH's provider answers the owner Peer for its exact value</td>
+<td><code>packages/drc-gate/src/headers.ts:68</code>; <code>packages/dsh-plugin/src/host/private-header.ts:67</code> (R8, R9)</td>
+</tr>
+<tr>
+<td>9–11</td>
+<td>Status and body pass unchanged; DSH's <code>set-cookie</code> is dropped, a <code>Location</code> starting with <code>/</code> gets the prefix</td>
+<td><code>relay.rs:72</code>, <code>:617</code>; 1 MiB of credit per stream direction</td>
+</tr>
+<tr>
+<td>12–17</td>
+<td>An upgrade is an <code>open</code> whose headers carry <code>upgrade: websocket</code>; the Hub forwards only <code>sec-websocket-protocol</code> of the 101</td>
+<td><code>relay.rs:379</code> (<code>relay_websocket</code>)</td>
+</tr>
+<tr>
+<td>18–21</td>
+<td>Each WebSocket message is one <code>data</code> frame; control frames stay on each side</td>
+<td>The contract, "Streams"</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="refusals">
+  <div class="sechead"><span class="no">07</span><h2>Refusals on a Relayed Request</h2></div>
+<p>The branches follow the order of the checks in <code>admit</code> and <code>admit_owner</code>; the first that fails answers. The enter route runs the same checks with the Hub's cookie and a proof instead of the machine cookie.</p>
+<figure class="figure seq" id="fig-6">
+<figcaption><b>Figure 6</b> The first failed check answers, with its code</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:3" role="img" aria-label="Sequence diagram: participants Browser, Hub, PostgreSQL; 1 Browser to Hub GET /m/id/... + cookie; 2 Hub to Browser 401 unauthenticated; 3 Hub to Browser 403 device_revoked; 4 Hub to Browser 403 ip_changed; 5 Hub to Browser 401 unauthenticated; 6 Hub to Browser 403 second_factor_required; 7 Hub to Browser 503 store_unavailable; 8 Hub to Browser 403 access_revoked; 9 Hub to Browser 403 grant_expired; 10 Hub to Browser 403 forbidden; 11 Hub to Browser 503 machine_offline; 12 Hub to Browser 403 forbidden; 13 Hub to Browser 503 machine_busy">
+  <div class="actors">
+    <div class="actor client"><b>Browser</b></div>
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor db"><b>PostgreSQL</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">1</b>GET /m/id/... + cookie</span></div></div>
+    <div class="xframe">
+      <div class="xtab"><b>alt</b>No cookie, or unknown</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">2</b>401 unauthenticated</span></div></div>
+      <div class="xdiv"><b>else</b>Device revoked</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">3</b>403 device_revoked</span></div></div>
+      <div class="xdiv"><b>else</b>Another address</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">4</b>403 ip_changed</span></div></div>
+      <div class="xdiv"><b>else</b>Hub session ended</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">5</b>401 unauthenticated</span></div></div>
+      <div class="xdiv"><b>else</b>Factor turned off</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">6</b>403 second_factor_required</span></div></div>
+      <div class="xdiv"><b>else</b>Access row unreadable</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">7</b>503 store_unavailable</span></div></div>
+      <div class="xdiv"><b>else</b>Access revoked</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">8</b>403 access_revoked</span></div></div>
+      <div class="xdiv"><b>else</b>Access expired</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">9</b>403 grant_expired</span></div></div>
+      <div class="xdiv"><b>else</b>No access row</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">10</b>403 forbidden</span></div></div>
+      <div class="xdiv"><b>else</b>Tunnel not connected</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">11</b>503 machine_offline</span></div></div>
+      <div class="xdiv"><b>else</b>Another Room</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">12</b>403 forbidden</span></div></div>
+      <div class="xdiv"><b>else</b>At maxStreams</div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">13</b>503 machine_busy</span></div></div>
+    </div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s7-6">Figure 6 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2</td>
+<td>No machine cookie, or one the Hub's memory does not know (after a restart, every cookie)</td>
+<td><code>relay.rs:195-200</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td>The device that entered was revoked</td>
+<td><code>relay.rs:202</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td>The cookie works from the address that entered only; it is kept, so the same device can come back</td>
+<td><code>relay.rs:211</code>; S6 in <a href="2026-12-04-gateway-flow-overview.html#scenarios">the overview</a></td>
+</tr>
+<tr>
+<td>5–6</td>
+<td>The Hub session is resolved again on every request</td>
+<td><code>relay.rs:215</code>; <code>relay.rs:170</code></td>
+</tr>
+<tr>
+<td>7–10</td>
+<td>The newest access row decides; a store error is 503 here (contrast R4 on the tunnel)</td>
+<td><code>relay.rs:259-281</code></td>
+</tr>
+<tr>
+<td>11–12</td>
+<td>Online, then the Room</td>
+<td><code>relay.rs:286-293</code></td>
+</tr>
+<tr>
+<td>13</td>
+<td>Over the tunnel's stream limit</td>
+<td><code>relay.rs:317</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>None of these answers is a page: an open DSH page receives JSON it does not know (R10).</p>
+</section>
+<section class="sec" id="revocation">
+  <div class="sechead"><span class="no">08</span><h2>Revocation and Leave</h2></div>
+<p>The branches are alternatives. Messages marked <code>[New]</code> are what the contract requires of the plugin and the TypeScript gate does not do yet (R5).</p>
+<figure class="figure seq" id="fig-7">
+<figcaption><b>Figure 7</b> Four ways an access or a machine ends</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:5" role="img" aria-label="Sequence diagram: participants Browser, Hub, PostgreSQL, Plugin and gate, Plugin page; 1 Browser to Hub grant/revoke + proof; 2 Hub to PostgreSQL Mark the access revoked; 3 Hub to Plugin and gate close{revoked} on streams; 4 Hub to Plugin and gate access-revoked; 5 Plugin and gate to Plugin page Show the notice; 6 Browser to Hub revoke machine + proof; 7 Hub to PostgreSQL Delete allowlist row; 8 Hub to Plugin and gate 1008 machine_revoked; 9 Plugin and gate self-call Today: reconnect, refused; 10 Plugin and gate to Plugin page Today: shows offline; 11 Plugin and gate self-call Delete pin and key; 12 Plugin and gate to Plugin page Show revoked; 13 Plugin page to Plugin and gate Revoke this account; 14 Plugin and gate to Hub revoke-access; 15 Hub to PostgreSQL Mark the access revoked; 16 Hub to Plugin and gate access-revoked; 17 Plugin page to Plugin and gate Leave; 18 Plugin and gate to Hub machine-leave; 19 Hub to PostgreSQL Delete access and allowlist; 20 Hub to Plugin and gate 1008 machine_left; 21 Plugin and gate self-call Delete pin and key">
+  <div class="actors">
+    <div class="actor client"><b>Browser</b></div>
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor db"><b>PostgreSQL</b></div>
+    <div class="actor gateway"><b>Plugin and gate</b></div>
+    <div class="actor client"><b>Plugin page</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i><i class="life" style="--i:3"></i><i class="life" style="--i:4"></i>
+    <div class="xframe">
+      <div class="xtab"><b>alt</b>The Hub revokes an access</div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">1</b>grant/revoke + proof</span></div></div>
+      <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">2</b>Mark the access revoked</span></div></div>
+      <div class="xrow"><div class="msg" style="--x0:1;--w:2"><span class="lbl"><b class="no">3</b>close{revoked} on streams</span></div></div>
+      <div class="xrow"><div class="msg ret" style="--x0:1;--w:2"><span class="lbl"><b class="no">4</b>access-revoked</span></div></div>
+      <div class="xrow"><div class="msg new edge-r" style="--x0:3;--w:1"><span class="lbl"><b class="no">5</b>Show the notice</span></div></div>
+      <div class="xdiv"><b>else</b>The Hub revokes the machine</div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">6</b>revoke machine + proof</span></div></div>
+      <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">7</b>Delete allowlist row</span></div></div>
+      <div class="xrow"><div class="msg ret" style="--x0:1;--w:2"><span class="lbl"><b class="no">8</b>1008 machine_revoked</span></div></div>
+      <div class="xrow tall"><div class="msg self" style="--x0:3"><span class="lbl"><b class="no">9</b>Today: reconnect, refused</span></div></div>
+      <div class="xrow"><div class="msg edge-r" style="--x0:3;--w:1"><span class="lbl"><b class="no">10</b>Today: shows offline</span></div></div>
+      <div class="xrow tall"><div class="msg new self" style="--x0:3"><span class="lbl"><b class="no">11</b>Delete pin and key</span></div></div>
+      <div class="xrow"><div class="msg new edge-r" style="--x0:3;--w:1"><span class="lbl"><b class="no">12</b>Show revoked</span></div></div>
+      <div class="xdiv"><b>else</b>The machine revokes an account</div>
+      <div class="xrow"><div class="msg rtl new edge-r" style="--x0:3;--w:1"><span class="lbl"><b class="no">13</b>Revoke this account</span></div></div>
+      <div class="xrow"><div class="msg rtl new" style="--x0:1;--w:2"><span class="lbl"><b class="no">14</b>revoke-access</span></div></div>
+      <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">15</b>Mark the access revoked</span></div></div>
+      <div class="xrow"><div class="msg ret" style="--x0:1;--w:2"><span class="lbl"><b class="no">16</b>access-revoked</span></div></div>
+      <div class="xdiv"><b>else</b>The machine leaves</div>
+      <div class="xrow"><div class="msg rtl edge-r" style="--x0:3;--w:1"><span class="lbl"><b class="no">17</b>Leave</span></div></div>
+      <div class="xrow"><div class="msg rtl" style="--x0:1;--w:2"><span class="lbl"><b class="no">18</b>machine-leave</span></div></div>
+      <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">19</b>Delete access and allowlist</span></div></div>
+      <div class="xrow"><div class="msg ret" style="--x0:1;--w:2"><span class="lbl"><b class="no">20</b>1008 machine_left</span></div></div>
+      <div class="xrow tall"><div class="msg self" style="--x0:3"><span class="lbl"><b class="no">21</b>Delete pin and key</span></div></div>
+    </div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s8-7">Figure 7 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1–5</td>
+<td>The account's streams close at once; its next request answers 403 <code>access_revoked</code></td>
+<td><code>POST /api/v0/machines/&lt;id&gt;/grant/revoke</code> with a proof</td>
+</tr>
+<tr>
+<td>6–12</td>
+<td>Today the TypeScript gate reads the 1008 after <code>tunnel-ready</code> as a dropped tunnel, reconnects, is refused at the hello and stops in <code>offline</code> with its key and pin (R4's mapping, R5)</td>
+<td><code>POST /api/v0/machines/&lt;id&gt;/revoke</code>; <code>packages/drc-gate/src/tunnel.ts:276</code></td>
+</tr>
+<tr>
+<td>13–16</td>
+<td>Only the Rust gate can send <code>revoke-access</code> today (a stdin line); the plugin page has no control</td>
+<td>The contract, "Access and mutual revocation"</td>
+</tr>
+<tr>
+<td>17–21</td>
+<td>Leave is implemented in the plugin; the machine must join again with a new link</td>
+<td><code>POST /api/dsh-remote-computer/leave</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>An access that expires needs no message: the next request answers 403 <code>grant_expired</code>, and the owner renews it with a proof (<code>POST /api/v0/machines/&lt;id&gt;/renew</code>).</p>
+</section>
+<section class="sec" id="recovery">
+  <div class="sechead"><span class="no">09</span><h2>Recovery: Tunnel Drop and Hub Restart</h2></div>
+<figure class="figure seq" id="fig-8">
+<figcaption><b>Figure 8</b> What comes back by itself and what needs the user</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:3" role="img" aria-label="Sequence diagram: participants Browser, Hub, Plugin and gate; 1 Plugin and gate to Hub ping; 2 Plugin and gate self-call No pong for 2 beats: close; 3 Hub self-call Machine offline, streams end; 4 Browser to Hub GET /m/id/...; 5 Hub to Browser 503 machine_offline; 6 Plugin and gate to Hub hello, no ticket; 7 Hub to Plugin and gate welcome; 8 Plugin and gate to Hub machine; 9 Hub to Plugin and gate tunnel-ready; 10 Browser to Hub Same cookie: page again; 11 Hub self-call Memory cleared; 12 Plugin and gate to Hub Reconnect as above; 13 Browser to Hub GET /m/id/ + old cookie; 14 Hub to Browser 401 unauthenticated; 15 Browser to Hub prove, then enter again; 16 Hub to Browser New machine cookie">
+  <div class="actors">
+    <div class="actor client"><b>Browser</b></div>
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor gateway"><b>Plugin and gate</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i>
+    <div class="xframe">
+      <div class="xtab"><b>alt</b>The tunnel drops</div>
+      <div class="xrow"><div class="msg rtl edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">1</b>ping</span></div></div>
+      <div class="xrow tall"><div class="msg self" style="--x0:2"><span class="lbl"><b class="no">2</b>No pong for 2 beats: close</span></div></div>
+      <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">3</b>Machine offline, streams end</span></div></div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">4</b>GET /m/id/...</span></div></div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">5</b>503 machine_offline</span></div></div>
+      <div class="xframe">
+        <div class="xtab"><b>loop</b>Backoff 1 s, doubling to 30 s</div>
+        <div class="xrow"><div class="msg rtl edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">6</b>hello, no ticket</span></div></div>
+        <div class="xrow"><div class="msg ret edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">7</b>welcome</span></div></div>
+        <div class="xrow"><div class="msg rtl edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">8</b>machine</span></div></div>
+        <div class="xrow"><div class="msg ret edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">9</b>tunnel-ready</span></div></div>
+      </div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">10</b>Same cookie: page again</span></div></div>
+      <div class="xdiv"><b>else</b>The Hub restarts</div>
+      <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">11</b>Memory cleared</span></div></div>
+      <div class="xrow"><div class="msg rtl edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">12</b>Reconnect as above</span></div></div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">13</b>GET /m/id/ + old cookie</span></div></div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">14</b>401 unauthenticated</span></div></div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">15</b>prove, then enter again</span></div></div>
+      <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">16</b>New machine cookie</span></div></div>
+    </div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s9-8">Figure 8 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1–3</td>
+<td>Heartbeats every 15 s both ways; two missed beats close the tunnel; every stream dies with it</td>
+<td><code>heartbeatMs</code> 15000; <code>crates/hub/src/tunnel/socket.rs:226</code></td>
+</tr>
+<tr>
+<td>4–5</td>
+<td>While the tunnel is down the page gets 503</td>
+<td><code>machine_offline</code></td>
+</tr>
+<tr>
+<td>6–10</td>
+<td>The gate reconnects with backoff; a machine already registered ignores any ticket</td>
+<td><code>packages/drc-gate/src/tunnel.ts</code></td>
+</tr>
+<tr>
+<td>11</td>
+<td>The machine cookie survives a tunnel drop (it lives in the Hub, not in the tunnel)</td>
+<td></td>
+</tr>
+<tr>
+<td>12–17</td>
+<td>Proofs, enter tickets and machine cookies live in the Hub's memory; the Hub session cookie survives in PostgreSQL</td>
+<td>R10: the open page sees JSON 401, not the way back</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="stuck">
+  <div class="sechead"><span class="no">10</span><h2>A Transient Store Error Stops the Gate (R4)</h2></div>
+<figure class="figure seq" id="fig-9">
+<figcaption><b>Figure 9</b> A database hiccup during a reconnect ends the plugin's gate until DSH restarts</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:4" role="img" aria-label="Sequence diagram: participants Hub, PostgreSQL, Plugin and gate, Plugin page; 1 Plugin and gate to Hub hello, after a drop; 2 Hub to PostgreSQL Allowlist lookup; 3 PostgreSQL to Hub Error: pool timed out; 4 Hub to Plugin and gate 1008 admission refused; 5 Plugin and gate self-call 1008 in handshake: refused; 6 Plugin and gate to Plugin page offline, gate stopped; Note No retry until the DSH Host restarts; 7 Hub to Plugin and gate 1013 store_unavailable; 8 Plugin and gate self-call Back off and retry; 9 Plugin and gate to Hub hello again">
+  <div class="actors">
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor db"><b>PostgreSQL</b></div>
+    <div class="actor gateway"><b>Plugin and gate</b></div>
+    <div class="actor client"><b>Plugin page</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i><i class="life" style="--i:3"></i>
+    <div class="xrow"><div class="msg rtl edge-l" style="--x0:0;--w:2"><span class="lbl"><b class="no">1</b>hello, after a drop</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">2</b>Allowlist lookup</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">3</b>Error: pool timed out</span></div></div>
+    <div class="xframe">
+      <div class="xtab"><b>alt</b>Today</div>
+      <div class="xrow"><div class="msg ret edge-l" style="--x0:0;--w:2"><span class="lbl"><b class="no">4</b>1008 admission refused</span></div></div>
+      <div class="xrow tall"><div class="msg self" style="--x0:2"><span class="lbl"><b class="no">5</b>1008 in handshake: refused</span></div></div>
+      <div class="xrow"><div class="msg edge-r" style="--x0:2;--w:1"><span class="lbl"><b class="no">6</b>offline, gate stopped</span></div></div>
+      <div class="xrow"><div class="xnote" style="--x0:2;--w:2"><span>No retry until the DSH Host restarts</span></div></div>
+      <div class="xdiv"><b>else</b>After Q4 (a)</div>
+      <div class="xrow"><div class="msg ret new edge-l" style="--x0:0;--w:2"><span class="lbl"><b class="no">7</b>1013 store_unavailable</span></div></div>
+      <div class="xrow tall"><div class="msg new self" style="--x0:2"><span class="lbl"><b class="no">8</b>Back off and retry</span></div></div>
+      <div class="xrow"><div class="msg rtl new edge-l" style="--x0:0;--w:2"><span class="lbl"><b class="no">9</b>hello again</span></div></div>
+    </div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s10-9">Figure 9 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1–3</td>
+<td>Any store error at admission</td>
+<td><code>crates/hub/src/conn.rs:314-324</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td>The same close as a stranger's hello</td>
+<td><code>CLOSE_ADMISSION</code> (1008)</td>
+</tr>
+<tr>
+<td>5–6</td>
+<td>Any 1008 that is not <code>bad_join_ticket</code> during the handshake is <code>refused</code>, and <code>refused</code> ends the run loop</td>
+<td><code>packages/drc-gate/src/tunnel.ts:276-277</code>, <code>:181</code>; <code>packages/drc-gate/src/gate.ts:222</code></td>
+</tr>
+<tr>
+<td>7–9</td>
+<td>Proposed: a close code that means "try later", retried with the usual backoff</td>
+<td>A contract change; Q4 in <a href="2026-12-04-gateway-flow-overview.html#decisions">the overview</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The first join has the same edge: a store error before the take closes with <code>bad_join_ticket the account store is unavailable</code> (<code>crates/hub/src/tunnel/socket.rs:316-336</code>), so the plugin shows <code>bad-ticket</code> and asks for a new link although the ticket may never have been spent.</p>
+</section>
+<section class="sec" id="one-origin">
+  <div class="sechead"><span class="no">11</span><h2>One Origin: A Machine Page Reaches Further (R2)</h2></div>
+<p>What a script in machine A's page can do today with the browser's own cookies. Nothing here needs a bug in the Hub: it is what one origin means.</p>
+<figure class="figure seq" id="fig-10">
+<figcaption><b>Figure 10</b> A script in machine A's page uses machine B and the Hub API</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:4" role="img" aria-label="Sequence diagram: participants Script in A&#x27;s page, Hub, Machine B gate, Machine B DSH; 1 Script in A&#x27;s page to Hub fetch /m/B/api/...; Note The browser adds B&#x27;s cookie: the path matches; 2 Hub self-call B&#x27;s cookie, same IP: admit; 3 Hub to Machine B gate open on machine B; 4 Machine B gate to Machine B DSH Request as owner Peer; 5 Machine B DSH to Machine B gate Answer; 6 Machine B gate to Hub head, data, end; 7 Hub to Script in A&#x27;s page Readable: same origin; 8 Script in A&#x27;s page to Hub POST /api/v0/totp/disable; Note x-drc: 1 and the Hub&#x27;s own Origin pass; 9 Hub to Script in A&#x27;s page TOTP off (R1)">
+  <div class="actors">
+    <div class="actor client"><b>Script in A's page</b></div>
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor gateway"><b>Machine B gate</b></div>
+    <div class="actor service"><b>Machine B DSH</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i><i class="life" style="--i:3"></i>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">1</b>fetch /m/B/api/...</span></div></div>
+    <div class="xrow"><div class="xnote" style="--x0:0;--w:2"><span>The browser adds B's cookie: the path matches</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">2</b>B's cookie, same IP: admit</span></div></div>
+    <div class="xrow"><div class="msg" style="--x0:1;--w:1"><span class="lbl"><b class="no">3</b>open on machine B</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:2;--w:1"><span class="lbl"><b class="no">4</b>Request as owner Peer</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-r" style="--x0:2;--w:1"><span class="lbl"><b class="no">5</b>Answer</span></div></div>
+    <div class="xrow"><div class="msg ret rtl" style="--x0:1;--w:1"><span class="lbl"><b class="no">6</b>head, data, end</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">7</b>Readable: same origin</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">8</b>POST /api/v0/totp/disable</span></div></div>
+    <div class="xrow"><div class="xnote" style="--x0:0;--w:2"><span>x-drc: 1 and the Hub's own Origin pass</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">9</b>TOTP off (R1)</span></div></div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s11-10">Figure 10 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1–7</td>
+<td>A cookie's <code>Path</code> decides when the browser sends it, by the request's URL, not by the page that asks; no proof is needed while B's cookie lives (R3)</td>
+<td><code>relay.rs:191</code>; the cookie's <code>Path=/m/&lt;id&gt;/</code></td>
+</tr>
+<tr>
+<td>8–9</td>
+<td>The Hub API checks the session, <code>x-drc: 1</code> and the Origin; a same-origin script has all three</td>
+<td><code>crates/hub/src/router.rs:339-357</code></td>
+</tr>
+<tr>
+<td>—</td>
+<td>Not shown: <code>localStorage</code>, <code>IndexedDB</code> and caches are shared by the Hub app and every machine page (to verify against DSH)</td>
+<td>R2, item 3</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="stolen">
+  <div class="sechead"><span class="no">12</span><h2>A Stolen Session Takes the Second Factor (R1)</h2></div>
+<figure class="figure seq" id="fig-11">
+<figcaption><b>Figure 11</b> A Hub session alone replaces the owner's TOTP</figcaption>
+<div class="scroll">
+<div class="seq-body" style="--n:3" role="img" aria-label="Sequence diagram: participants Another device, Hub, PostgreSQL; 1 Another device to Hub totp/disable, stolen cookie; 2 Hub self-call Session and Origin only; 3 Hub to PostgreSQL Secret cleared, factor off; 4 Another device to Hub POST totp/setup; 5 Hub to Another device A new secret; 6 Another device to Hub totp/verify with a code; 7 Hub to PostgreSQL Factor on, new secret; 8 Another device to Hub prove, enter, redeem; 9 Hub to Another device Machine cookie; Note The owner learns of it when their own codes stop working; 10 Another device to Hub totp/disable, no proof; 11 Hub to Another device 403 proof_required">
+  <div class="actors">
+    <div class="actor client"><b>Another device</b></div>
+    <div class="actor server"><b>Hub</b></div>
+    <div class="actor db"><b>PostgreSQL</b></div>
+  </div>
+  <div class="stage">
+    <i class="life" style="--i:0"></i><i class="life" style="--i:1"></i><i class="life" style="--i:2"></i>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">1</b>totp/disable, stolen cookie</span></div></div>
+    <div class="xrow tall"><div class="msg self" style="--x0:1"><span class="lbl"><b class="no">2</b>Session and Origin only</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">3</b>Secret cleared, factor off</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">4</b>POST totp/setup</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">5</b>A new secret</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">6</b>totp/verify with a code</span></div></div>
+    <div class="xrow"><div class="msg edge-r" style="--x0:1;--w:1"><span class="lbl"><b class="no">7</b>Factor on, new secret</span></div></div>
+    <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">8</b>prove, enter, redeem</span></div></div>
+    <div class="xrow"><div class="msg ret rtl edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">9</b>Machine cookie</span></div></div>
+    <div class="xrow"><div class="xnote" style="--x0:0;--w:2"><span>The owner learns of it when their own codes stop working</span></div></div>
+    <div class="xframe">
+      <div class="xtab"><b>alt</b>After Q1 (a)</div>
+      <div class="xrow"><div class="msg edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">10</b>totp/disable, no proof</span></div></div>
+      <div class="xrow"><div class="msg ret rtl new edge-l" style="--x0:0;--w:1"><span class="lbl"><b class="no">11</b>403 proof_required</span></div></div>
+    </div>
+  </div>
+</div>
+</div>
+</figure>
+<h3 id="s12-11">Figure 11 Message Descriptions</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Description</th>
+<th>Interface / parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1–3</td>
+<td><code>totp_disable</code> reads the session cookie and checks the Origin; no code, no proof</td>
+<td><code>crates/hub/src/router.rs:1359</code>, <code>crates/hub/src/accounts.rs:701</code></td>
+</tr>
+<tr>
+<td>4–7</td>
+<td>Setup answers a secret whenever TOTP is off; one code from it turns it on</td>
+<td><code>router.rs:1185</code>, <code>accounts.rs:613</code></td>
+</tr>
+<tr>
+<td>8–9</td>
+<td>The proof and the enter ticket are bound to the attacker's own address, so they pass</td>
+<td>Figure 4</td>
+</tr>
+<tr>
+<td>10–11</td>
+<td>Proposed: disabling needs a single-use proof made with the current secret</td>
+<td>Q1 in <a href="2026-12-04-gateway-flow-overview.html#decisions">the overview</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="cases">
+  <div class="sechead"><span class="no">13</span><h2>Scenario Quick Reference</h2></div>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Scenario</th>
+<th>Behaviour today</th>
+<th>Figure</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>First sign-in</td>
+<td>Locked until TOTP is on</td>
+<td><a href="2026-12-04-gateway-flow-sequence.html#signin">Figure 2</a></td>
+</tr>
+<tr>
+<td>Join and confirm</td>
+<td>One link, one take, one confirmation with the code</td>
+<td><a href="2026-12-04-gateway-flow-sequence.html#join">Figure 3</a></td>
+</tr>
+<tr>
+<td>Open a machine</td>
+<td>Proof, enter ticket, machine cookie</td>
+<td><a href="2026-12-04-gateway-flow-sequence.html#open">Figure 4</a></td>
+</tr>
+<tr>
+<td>Use the page</td>
+<td>Every request re-checked, official page unchanged</td>
+<td><a href="2026-12-04-gateway-flow-sequence.html#relay">Figure 5</a></td>
+</tr>
+<tr>
+<td>A refused request</td>
+<td>JSON with its code; the first failed check answers</td>
+<td><a href="2026-12-04-gateway-flow-sequence.html#refusals">Figure 6</a></td>
+</tr>
+<tr>
+<td>Revocation from either side</td>
+<td>Works on the Hub and the Rust gate; the plugin shows <code>offline</code> (R5)</td>
+<td><a href="2026-12-04-gateway-flow-sequence.html#revocation">Figure 7</a></td>
+</tr>
+<tr>
+<td>Tunnel drop, Hub restart</td>
+<td>The tunnel comes back alone; after a restart the user enters again</td>
+<td><a href="2026-12-04-gateway-flow-sequence.html#recovery">Figure 8</a></td>
+</tr>
+<tr>
+<td>Database hiccup at reconnect</td>
+<td>The plugin's gate stops until DSH restarts (R4)</td>
+<td><a href="2026-12-04-gateway-flow-sequence.html#stuck">Figure 9</a></td>
+</tr>
+<tr>
+<td>A script in a machine page</td>
+<td>Reaches other opened machines and the Hub API (R2)</td>
+<td><a href="2026-12-04-gateway-flow-sequence.html#one-origin">Figure 10</a></td>
+</tr>
+<tr>
+<td>A stolen Hub cookie</td>
+<td>Replaces the TOTP and opens every machine (R1)</td>
+<td><a href="2026-12-04-gateway-flow-sequence.html#stolen">Figure 11</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><a href="2026-12-04-gateway-flow-overview.html#status">Back to the overview</a></p>
+</section>
+  </main>
+</div>
+<footer class="foot">
+  <span>The gateway line in sequence - from an account to a relayed page, every refusal and every end</span><span>Last checked 2026-12-04</span><span>Source file 2026-12-04-gateway-flow-sequence.src.md</span>
+</footer>
+<script>
+/* drc-document shared behaviour v2 — build_docs.py inlines this file byte-identical, once per page.
+   Progressive enhancement only: without JS every page stays complete and readable.
+   1. contents: mark the section in view
+   2. print: the toolbar button, and open every <details> while printing
+   3. code: copy buttons
+   4. decisions: remember the reader's picks and build a reply to paste back into the chat
+   Pages are permanently light: nothing here reads or writes a theme preference. */
+(function () {
+  'use strict';
+  var doc = document;
+  function all(selector, root) { return Array.prototype.slice.call((root || doc).querySelectorAll(selector)); }
+  function remember(key, value) {
+    try {
+      if (value === undefined) { return window.localStorage.getItem(key); }
+      if (value === null) { window.localStorage.removeItem(key); } else { window.localStorage.setItem(key, value); }
+    } catch (e) { return null; }
+  }
+
+  /* 1. contents */
+  var links = all('.toc a[href^="#"]');
+  var byId = {};
+  links.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+  var sections = all('main section.sec[id]').filter(function (s) { return byId[s.id]; });
+  var current = null;
+  function mark(link) {
+    if (!link || link === current) { return; }
+    links.forEach(function (a) { a.classList.remove('on'); });
+    link.classList.add('on');
+    current = link;
+  }
+  /* A short last section cannot scroll up into the band, so the end of the page counts as in view. */
+  function atPageEnd() {
+    return window.pageYOffset > 0 && window.innerHeight + window.pageYOffset >= doc.documentElement.scrollHeight - 8;
+  }
+  function markInView(entries) {
+    var last = sections[sections.length - 1];
+    if (atPageEnd() && last) { mark(byId[last.id]); return; }
+    entries.forEach(function (entry) {
+      if (entry.isIntersecting && byId[entry.target.id]) { mark(byId[entry.target.id]); }
+    });
+  }
+  if ('IntersectionObserver' in window && links.length) {
+    var observer = new IntersectionObserver(markInView, { rootMargin: '-10% 0px -70% 0px' });
+    sections.forEach(function (s) { observer.observe(s); });
+    var timer = 0;
+    window.addEventListener('scroll', function () {
+      if (timer) { return; }
+      timer = window.setTimeout(function () { timer = 0; if (atPageEnd()) { markInView([]); } }, 80);
+    }, { passive: true });
+  }
+
+  /* 2. print */
+  var openedForPrint = [];
+  all('[data-print]').forEach(function (button) {
+    button.addEventListener('click', function () { window.print(); });
+  });
+  window.addEventListener('beforeprint', function () {
+    openedForPrint = all('details:not([open])');
+    openedForPrint.forEach(function (d) { d.open = true; });
+  });
+  window.addEventListener('afterprint', function () {
+    openedForPrint.forEach(function (d) { d.open = false; });
+    openedForPrint = [];
+  });
+
+  /* 3. code */
+  function flash(button, text) {
+    var previous = button.textContent;
+    button.textContent = text;
+    button.classList.add('is-done');
+    window.setTimeout(function () { button.textContent = previous; button.classList.remove('is-done'); }, 1400);
+  }
+  function copyText(text, done, fail) {
+    function fallback() {
+      var area = doc.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      doc.body.appendChild(area);
+      area.select();
+      var ok = false;
+      try { ok = doc.execCommand('copy'); } catch (e) { ok = false; }
+      doc.body.removeChild(area);
+      if (ok) { done(); } else { fail(); }
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else { fallback(); }
+  }
+  all('[data-copy]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var box = button.parentNode;
+      var code = box ? box.querySelector('pre > code') : null;
+      copyText(code ? code.textContent : '', function () { flash(button, 'Copied'); }, function () { flash(button, 'Copy failed'); });
+    });
+  });
+
+  /* 4. decisions */
+  all('[data-decisions]').forEach(function (group) {
+    var boxes = all('input[type=radio]', group).filter(function (b) { return !b.disabled; });
+    if (!boxes.length) { return; }
+    var owner = group.closest ? group.closest('[id]') : null;
+    var key = 'drcdoc-decisions:' + location.pathname + '#' + (owner ? owner.id : 'page');
+    var names = [];
+    boxes.forEach(function (b) { if (names.indexOf(b.name) < 0) { names.push(b.name); } });
+    var hint = group.querySelector('.d-hint');
+    function paint() {
+      all('label.opt', group).forEach(function (label) {
+        var input = label.querySelector('input');
+        label.classList.toggle('is-on', !!(input && input.checked));
+      });
+    }
+    function restore() {
+      var saved = {};
+      try { saved = JSON.parse(remember(key) || '{}') || {}; } catch (e) { saved = {}; }
+      boxes.forEach(function (b) { b.checked = String(saved[b.name] || '') === b.value; });
+      paint();
+    }
+    function save() {
+      var data = {};
+      boxes.forEach(function (b) { if (b.checked) { data[b.name] = b.value; } });
+      remember(key, JSON.stringify(data));
+    }
+    function isRecommended(b) {
+      var label = b.parentNode;
+      return !!(label && label.classList && label.classList.contains('is-rec'));
+    }
+    restore();
+    group.addEventListener('change', function () {
+      paint();
+      save();
+      if (hint) { hint.textContent = 'Your picks are saved; copy the reply and paste it back into the chat.'; }
+    });
+    var copy = group.querySelector('[data-copy-decisions]');
+    if (copy) {
+      copy.addEventListener('click', function () {
+        var lines = [];
+        var everyQuestionHasRecommendation = names.every(function (name) {
+          return boxes.some(function (b) { return b.name === name && isRecommended(b); });
+        });
+        names.forEach(function (name) {
+          boxes.forEach(function (b) {
+            if (b.name !== name || !b.checked) { return; }
+            var label = b.parentNode;
+            var text = label ? label.querySelector('.tx') : null;
+            lines.push(name.toUpperCase() + ' (' + b.value + ') ' + (text ? text.textContent : ''));
+          });
+        });
+        var reply = lines.length ? lines.join('; ') : (everyQuestionHasRecommendation ? 'All as recommended.' : '(nothing selected yet)');
+        copyText(reply, function () { flash(copy, 'Reply copied'); }, function () { flash(copy, 'Copy failed'); });
+      });
+    }
+    var reset = group.querySelector('[data-reset-decisions]');
+    if (reset) {
+      reset.addEventListener('click', function () {
+        boxes.forEach(function (b) { b.checked = false; });
+        remember(key, null);
+        paint();
+        if (hint) { hint.textContent = 'Selection cleared; questions without a pick follow the recommendation.'; }
+      });
+    }
+  });
+})();
+</script>
+</body>
+</html>

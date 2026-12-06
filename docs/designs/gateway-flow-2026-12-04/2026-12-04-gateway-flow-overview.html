@@ -1,0 +1,1509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="generator" content="drc-document v2">
+<title>The gateway line end to end - sign in with TOTP, join with a link, open with a proof, every request re-checked</title>
+<style>
+/* drc-document design system v2 — THE single source of truth for every generated HTML.
+   Rule: build_docs.py inlines this file byte-identical as the only <style> block; pages add no CSS.
+   To restyle: edit this file, then rebuild the examples and re-run check_docs.py. Never fork.
+   Class names are fixed by templates/HTML-CONTRACT.md — extend that file first.
+   VOICE   an engineering document its owner reads in order to decide, verify or integrate
+   IDEA    paper and blue-black ink, one highlighter yellow, one marking red
+   COLOUR  white paper, navy ink, highlighter for attention, red pen for risk, tinted participants
+   TYPE    Noto Serif SC for display, Noto Sans SC for text, JetBrains Mono for code and numbers
+   LAYOUT  sticky doc-set bar, yellow hero, sticky contents on the left, one reading column */
+
+:root {
+  color-scheme: light;
+  /* paper and ink */
+  --bg: #ffffff; --pane: #f6f6f2;
+  --ink: #1a1f3d; --soft: #545a78; --faint: #6b7190;
+  --line: #d5d8e6; --line-soft: #e8eaf2; --life: #b4b8cc;
+  /* attention: highlighter yellow, red pen, link blue */
+  --field: #ffe14d; --mark: #ffe98a; --pen: #c01030;
+  --blue: #2436a8; --blue-soft: #e9edfc;
+  --solid: #1a1f3d; --onsolid: #ffffff;
+  /* participants: same meaning as v1 */
+  --server: #2f5fd0;  --server-soft: #e9effc;
+  --service: #a86400; --service-soft: #fcf0dc;
+  --queue: #18805a; --queue-soft: #e0f3ea;
+  --gateway: #0b7285;  --gateway-soft: #def2f6;
+  --client: #7646c8; --client-soft: #f0e9fb;
+  --store: #4a5568; --store-soft: #eceff3;
+  /* status */
+  --ok: #1d7f4a;  --ok-soft: #e2f3e8;
+  --warn: #a4640a; --warn-soft: #fbf0db;
+  --bad: #c03a3a; --bad-soft: #fbe7e7;
+  /* code: white panel by the reader's explicit preference */
+  --code-bg: #eef1f5; --code-panel: #ffffff; --code-ink: #000000;
+  /* type */
+  --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "Microsoft YaHei", serif;
+  --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+  /* layout */
+  --gutter: max(20px, 3.2vw); --page: 1280px; --toc-w: 236px; --measure: 46em; --bar-h: 48px;
+  --seq-row: 64px; /* minimum pitch between two messages */
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: calc(var(--bar-h) + 16px); }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15.5px/1.8 var(--sans); overflow-x: clip; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+main { min-width: 0; }
+h1, h2, h3 { font-family: var(--serif); line-height: 1.25; margin: 0; text-wrap: balance; }
+h2 { font-size: clamp(22px, 2.5vw, 29px); font-weight: 900; }
+h3 { font-size: 19px; font-weight: 700; margin: 34px 0 8px; }
+h4 { font-size: 16px; font-weight: 700; margin: 22px 0 6px; }
+h5, h6 { font-size: 14.5px; margin: 18px 0 4px; }
+p { margin: 10px 0 0; max-width: var(--measure); text-wrap: pretty; }
+ul, ol { margin: 10px 0 0; padding-left: 1.4em; }
+li { margin: 4px 0 0; }
+li > ul, li > ol { margin-top: 4px; }
+li.task { list-style: none; margin-left: -1.4em; }
+li.task input { margin: 0 7px 0 0; accent-color: var(--ink); width: 15px; height: 15px; vertical-align: -2px; }
+a { color: var(--blue); text-underline-offset: 3px; text-decoration-color: rgba(36, 54, 168, .35); }
+a:hover { text-decoration-color: currentColor; }
+strong, b { font-weight: 700; }
+mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 2px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 36px 0 0; }
+blockquote { margin: 16px 0 0; padding: 2px 0 2px 16px; border-left: 3px solid var(--line); color: var(--soft); }
+blockquote p { max-width: none; margin-top: 6px; }
+code, pre { font-family: var(--mono); }
+code { font-size: .86em; background: var(--pane); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.skip { position: absolute; left: -999px; top: 8px; z-index: 100; background: var(--solid); color: var(--onsolid); padding: 8px 14px; border-radius: 6px; text-decoration: none; }
+.skip:focus { left: 12px; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.docbar :focus-visible, .hero :focus-visible { outline-color: var(--ink); }
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; border-radius: 8px; }
+.pagebreak { display: none; }
+
+/* ---------- doc-set bar ---------- */
+.docbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 6px 20px; min-height: var(--bar-h); padding: 0 var(--gutter); background: var(--solid); color: var(--onsolid); }
+.docbar .brand { color: inherit; text-decoration: none; font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 38vw; }
+.docbar .tabs { display: flex; gap: 2px; margin-left: auto; overflow-x: auto; scrollbar-width: none; }
+.docbar .tabs::-webkit-scrollbar { display: none; }
+.docbar .tabs a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; font-size: 13.5px; line-height: 1.4; padding: 7px 12px; border-radius: 7px; white-space: nowrap; opacity: .78; }
+.docbar .tabs a:hover { background: rgba(255, 255, 255, .14); opacity: 1; }
+.docbar .tabs a[aria-current="page"] { background: var(--field); color: var(--ink); font-weight: 700; opacity: 1; }
+.docbar .tabs a i { font-style: normal; font: 600 10.5px/1.5 var(--mono); border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; opacity: .75; }
+.docbar .print { font: 600 12.5px/1.4 var(--sans); color: inherit; background: transparent; border: 1px solid rgba(255, 255, 255, .55); border-radius: 7px; padding: 7px 12px; cursor: pointer; white-space: nowrap; }
+.docbar .print:hover { background: rgba(255, 255, 255, .14); }
+
+/* ---------- hero ---------- */
+.hero { background: var(--field); border-bottom: 1px solid #e8d23a; padding: clamp(30px, 5vw, 58px) var(--gutter) clamp(26px, 4vw, 46px); }
+.hero .in { max-width: var(--page); margin: 0 auto; }
+.eyebrow { margin: 0 0 10px; font: 600 12.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); opacity: .74; }
+.hero h1 { font-size: clamp(30px, 4.2vw, 46px); font-weight: 900; line-height: 1.15; letter-spacing: .005em; max-width: 24em; }
+.hero .lead { font-size: clamp(16px, 1.5vw, 18.5px); line-height: 1.7; max-width: 46em; margin: 14px 0 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.5; padding: 3px 11px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--soft); font-variant-numeric: tabular-nums; }
+.chip b { color: var(--ink); font-weight: 600; }
+.chip.ok { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+.chip.warn { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
+.chip.bad { border-color: var(--pen); color: var(--pen); background: var(--bad-soft); }
+.chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+
+/* ---------- shell: contents + reading column ---------- */
+.shell { max-width: var(--page); margin: 0 auto; padding: 0 var(--gutter); display: grid; grid-template-columns: var(--toc-w) minmax(0, 1fr); gap: 56px; align-items: start; }
+.toc { position: sticky; top: calc(var(--bar-h) + 24px); max-height: calc(100vh - var(--bar-h) - 44px); overflow-y: auto; padding: 34px 0 40px; font-size: 13.5px; line-height: 1.5; scrollbar-width: thin; }
+.toc .t { margin: 20px 0 6px; font: 600 11.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.toc .t:first-child { margin-top: 0; }
+.toc a { display: flex; gap: 8px; align-items: baseline; color: var(--soft); text-decoration: none; padding: 6px 10px; margin: 1px 0; border-radius: 6px; border-left: 2px solid transparent; }
+.toc a .n { font: 600 11.5px/1 var(--mono); color: var(--faint); min-width: 1.6em; font-variant-numeric: tabular-nums; }
+.toc a:hover { background: var(--pane); color: var(--ink); }
+.toc a.on { background: var(--mark); color: var(--ink); font-weight: 600; border-left-color: var(--ink); }
+.toc a.on .n { color: var(--ink); }
+main { padding: 36px 0 72px; }
+/* Pages without a table of contents have main as the first grid child. */
+.shell > main:first-child { grid-column: 1 / -1; }
+.sec { margin-top: 44px; padding-top: 30px; border-top: 1px solid var(--line); scroll-margin-top: calc(var(--bar-h) + 16px); }
+main > .sec:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.sechead { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; }
+.sechead .no { flex: none; font: 700 13px/1 var(--mono); color: var(--ink); background: var(--mark); padding: 6px 8px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.sec:target > .sechead h2, h3:target { text-decoration: underline; text-decoration-color: var(--field); text-decoration-thickness: .18em; text-underline-offset: .16em; }
+h3 { scroll-margin-top: calc(var(--bar-h) + 16px); }
+.foot { border-top: 1px solid var(--line); margin-top: 40px; padding: 18px var(--gutter) 44px; display: flex; flex-wrap: wrap; gap: 6px 24px; font-size: 12.5px; line-height: 1.6; color: var(--faint); }
+.foot span:first-child { color: var(--soft); font-weight: 600; }
+
+/* ---------- tables, callouts, pills ---------- */
+.scroll { overflow-x: auto; margin: 14px 0 0; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.65; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); }
+th { font-size: 13px; color: var(--soft); font-weight: 600; white-space: nowrap; border-bottom: 2px solid var(--ink); }
+tbody tr:hover { background: #fffbe0; }
+td:first-child { font-weight: 600; }
+td code, th code { font-size: 12.5px; }
+.callout { margin: 18px 0 0; padding: 13px 18px 6px; border: 1px solid var(--line); border-left: 5px solid var(--blue); border-radius: 0 10px 10px 0; background: var(--pane); }
+.callout p { max-width: none; }
+.callout p:last-child, .callout ul:last-child, .callout ol:last-child { margin-bottom: 8px; }
+.callout .ct { margin: 0 0 4px; font-weight: 700; font-size: 14px; color: var(--blue); }
+.callout.tip { border-left-color: var(--ok); }
+.callout.tip .ct { color: var(--ok); }
+.callout.important { border-left-color: var(--ink); border-color: #ead96a; background: var(--mark); }
+.callout.important .ct { color: var(--ink); }
+.callout.warning { border-left-color: var(--pen); background: #fff6f6; }
+.callout.warning .ct { color: var(--pen); }
+.callout.caution { border: 2px solid var(--pen); border-left-width: 6px; background: #fff1f1; }
+.callout.caution .ct { color: var(--pen); }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; line-height: 1.7; padding: 0 9px; border-radius: 999px; white-space: nowrap; background: var(--pane); color: var(--soft); border: 1px solid var(--line); vertical-align: 1px; font-variant-numeric: tabular-nums; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.pill.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.pill.bad { background: var(--bad-soft); color: var(--pen); border-color: transparent; }
+.pill.mut { background: var(--pane); color: var(--faint); border-color: var(--line-soft); }
+
+/* ---------- cards, key figures, stages ---------- */
+.cols { display: grid; gap: 16px; margin: 18px 0 0; align-items: start; }
+.cols2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cols3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cols .cell { min-width: 0; }
+.cols .cell.card, .card { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 15px 18px 6px; }
+.card { padding-bottom: 14px; margin: 16px 0 0; }
+.cell.card > h4:first-child, .card > h4:first-child { margin-top: 0; font-family: var(--serif); font-size: 17px; font-weight: 700; }
+.cell.card > :last-child { margin-bottom: 8px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 18px 0 0; }
+.kpi { min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 12px; }
+.kpi b { display: block; font: 700 26px/1.2 var(--mono); color: var(--ink); letter-spacing: -.01em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.kpi span { display: block; margin-top: 6px; font-size: 12.5px; line-height: 1.55; color: var(--soft); }
+.track { list-style: none; margin: 18px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.track li { display: grid; grid-template-columns: 3.2em minmax(9em, 1fr) minmax(6em, 2fr) auto; align-items: center; gap: 6px 14px; padding: 10px 16px; margin: 0; border-top: 1px solid var(--line-soft); font-size: 14px; }
+.track li:first-child { border-top: 0; }
+.track .id { font: 700 12.5px/1 var(--mono); color: var(--soft); }
+.track .name { font-weight: 600; }
+.track .bar { display: block; height: 8px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
+.track .bar i { display: block; height: 100%; background: var(--ink); border-radius: inherit; }
+.track .count { font: 500 12.5px/1.4 var(--mono); color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.track .done .bar i { background: var(--ok); }
+.track .current { background: #fffbe0; }
+.track .current .bar i { background: var(--blue); }
+.track .later .name { color: var(--soft); font-weight: 500; }
+
+/* ---------- decisions: the reader picks, then pastes the reply back ---------- */
+.decisions { margin: 18px 0 0; display: grid; gap: 12px; }
+.decision { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--bg); }
+.decision:target { border-color: var(--ink); }
+.d-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.d-head .qno { font: 700 13px/1 var(--mono); background: var(--solid); color: var(--onsolid); padding: 6px 7px; border-radius: 4px; }
+.d-head b { font-size: 15.5px; }
+.d-head .pill { margin-left: auto; }
+.d-why { margin: 8px 0 0; color: var(--soft); font-size: 14px; max-width: none; }
+.d-opts { display: grid; gap: 6px; margin: 10px 0 0; }
+.opt { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; line-height: 1.5; }
+.opt:hover { background: var(--pane); }
+.opt input { margin: 0; flex: none; width: 16px; height: 16px; accent-color: var(--ink); }
+.opt input:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.opt .k { font: 700 12.5px/1 var(--mono); color: var(--soft); min-width: 1.2em; }
+.opt .tx { flex: 1; min-width: 0; }
+.opt.is-rec { border-color: #e2c94a; background: #fffbe0; }
+.opt .rec { font-style: normal; flex: none; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--field); color: var(--ink); }
+.opt.is-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.opt.is-pick { border-color: var(--ok); background: var(--ok-soft); }
+.decision.is-decided { background: var(--pane); }
+.decision.is-decided .opt:not(.is-pick) { opacity: .62; }
+.d-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.d-hint { font-size: 13px; color: var(--soft); }
+.btn { font: 600 13.5px/1.4 var(--sans); padding: 8px 14px; border-radius: 8px; border: 1.5px solid var(--ink); background: var(--ink); color: var(--onsolid); cursor: pointer; }
+.btn:hover { background: var(--blue); border-color: var(--blue); }
+.btn.ghost { background: transparent; color: var(--ink); }
+.btn.ghost:hover { background: var(--pane); color: var(--ink); }
+.btn.is-done { background: var(--ok); border-color: var(--ok); color: var(--onsolid); }
+
+/* ---------- acceptance scenarios ---------- */
+.scns { display: grid; gap: 10px; margin: 18px 0 0; }
+.scn { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.scn:target { border-color: var(--ink); }
+.scn summary, .ev summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; cursor: pointer; font-size: 14.5px; line-height: 1.5; }
+.scn summary::before, .ev summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 2px 0 4px; border: solid var(--ink); border-width: 0 2px 2px 0; padding: 2.5px; transform: rotate(-45deg); transition: transform .15s; }
+.scn[open] summary::before, .ev[open] summary::before { transform: rotate(45deg); }
+.scn summary:hover, .ev summary:hover { background: var(--pane); }
+.scn summary b { flex: none; font: 700 12.5px/1 var(--mono); background: var(--mark); padding: 5px 6px; border-radius: 4px; }
+.scn summary span:nth-child(2) { flex: 1; min-width: 0; font-weight: 600; }
+.scn-body { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 6px 16px; margin: 0; padding: 4px 16px 14px 39px; font-size: 14px; line-height: 1.7; }
+.scn-body dt { color: var(--soft); font-weight: 600; }
+.scn-body dd { margin: 0; }
+.scn-body dd p, .scn-body dd ul, .scn-body dd ol { margin-top: 0; max-width: none; }
+
+/* ---------- numbered steps ---------- */
+.steps { list-style: none; margin: 18px 0 0; padding: 0; }
+.step { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); gap: 14px; padding: 12px 0; margin: 0; border-top: 1px solid var(--line-soft); }
+.step:first-child { border-top: 0; padding-top: 0; }
+.step:last-child { padding-bottom: 0; }
+.step .no { font: 900 30px/1 var(--serif); color: var(--ink); text-align: center; padding-top: 3px; font-variant-numeric: tabular-nums; }
+.step.is-done .no { color: var(--ok); }
+.step.is-plan .no { color: var(--faint); }
+.step.is-blocked .no { color: var(--pen); }
+.step .sb { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.step .sb b { order: 0; font-size: 15.5px; }
+.step .sb .loc, .step .sb .pill { order: 1; }
+.step .sb .loc { font-size: 12px; background: var(--blue-soft); }
+.step .sb p { order: 2; flex-basis: 100%; margin-top: 1px; font-size: 14px; color: var(--soft); max-width: none; }
+
+/* ---------- code: white panel, green fields, values coloured by type ---------- */
+.code { position: relative; margin: 16px 0 0; }
+.code::before { content: attr(data-lang); position: absolute; top: -1px; right: 14px; z-index: 1; font: 600 10.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); background: var(--code-panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 4px 4px 0 0; padding: 5px 6px 4px; }
+.code .copy { position: absolute; top: 8px; right: 8px; z-index: 2; font: 600 12px/1 var(--sans); padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--code-panel); color: var(--soft); cursor: pointer; opacity: 0; transition: opacity .12s, color .12s; }
+.code:hover .copy, .code .copy:focus-visible, .code .copy.is-done { opacity: 1; }
+.code .copy:hover { color: var(--ink); border-color: var(--ink); }
+.code .copy.is-done { color: var(--ok); border-color: var(--ok); }
+pre { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--code-panel); color: var(--code-ink); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.7; tab-size: 2; }
+pre code { display: block; padding: 0; background: none; border-radius: 0; font-size: inherit; line-height: inherit; color: inherit; overflow-wrap: inherit; }
+pre .token.property { color: #008000; font-weight: 600; }
+pre .token.string { color: #a31515; }
+pre .token.number { color: #1750eb; }
+pre .token.keyword { color: #000080; font-weight: 600; }
+pre .token.boolean { color: #7a3e9d; font-weight: 700; }
+pre .token.null { color: #6b7280; font-style: italic; font-weight: 400; }
+pre .token.function, pre .token.builtin, pre .token.class-name { color: #000080; font-weight: 600; }
+pre .token.parameter, pre .token.variable, pre .token.constant { color: #660e7a; }
+pre .token.operator, pre .token.punctuation { color: var(--code-ink); }
+pre .token.comment { color: #808080; font-style: italic; }
+pre .json-indent { background: repeating-linear-gradient(to right, #dfe4ea 0, #dfe4ea 1px, transparent 1px, transparent 2ch); }
+pre .token.punctuation.json-depth-0 { color: #475569; font-weight: 700; }
+pre .token.punctuation.json-depth-1 { color: #2563eb; font-weight: 700; }
+pre .token.punctuation.json-depth-2 { color: #b45309; font-weight: 700; }
+
+/* ---------- evidence: a claim with its verdict and the lines that prove it ---------- */
+.ev { margin: 10px 0 0; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.ev summary { font-size: 14px; }
+.ev .t { flex: 1; min-width: 0; font-weight: 600; }
+.ev .loc { flex: none; font-size: 12px; white-space: nowrap; }
+.ev .v { flex: none; font-size: 12px; font-weight: 700; padding: 1px 9px; border-radius: 999px; white-space: nowrap; background: var(--pane); color: var(--soft); }
+.dot { flex: none; width: 9px; height: 9px; margin-left: 4px; border-radius: 50%; border: 2px solid var(--faint); }
+.dot.holds { background: var(--ok); border-color: var(--ok); }
+.v.holds { background: var(--ok-soft); color: var(--ok); }
+.dot.partly { background: var(--warn-soft); border-color: var(--warn); }
+.v.partly { background: var(--warn-soft); color: var(--warn); }
+.dot.broken { background: var(--pen); border-color: var(--pen); }
+.v.broken { background: var(--bad-soft); color: var(--pen); }
+.dot.unchecked { border-style: dashed; }
+.dot.planned { border: 2px dotted var(--blue); }
+.v.planned { background: var(--blue-soft); color: var(--blue); }
+pre.src { border: 0; border-top: 1px solid var(--line); border-radius: 0 0 9px 9px; padding: 10px 0; background: var(--code-panel); white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+pre.src .ln { display: block; min-height: 1.7em; padding-right: 14px; }
+pre.src .ln > i { font-style: normal; display: inline-block; width: 3.6em; padding-right: 1.2em; margin-right: 1.2em; text-align: right; color: var(--faint); border-right: 1px solid var(--line-soft); user-select: none; }
+pre.src .ln.hit { background: #fff3a8; box-shadow: inset 4px 0 0 var(--field); }
+
+/* ---------- sequence diagrams: drawn by the grid, arrows are pseudo-elements ---------- */
+.figure { margin: 20px 0 0; }
+.figure figcaption { margin: 10px 0 0; text-align: center; font-size: 13px; color: var(--soft); }
+.figure svg { display: block; max-width: 100%; height: auto; font-family: var(--sans); }
+.seq figcaption { margin: 0 0 8px; text-align: left; font-size: 14px; font-weight: 600; color: var(--ink); }
+.seq figcaption b { font: 700 12.5px/1 var(--mono); background: var(--mark); color: var(--ink); padding: 5px 6px; border-radius: 4px; margin-right: 8px; vertical-align: 1px; }
+.seq .scroll { margin-top: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.seq-body { position: relative; min-width: calc(var(--n) * 150px + 40px); padding: 18px 20px 22px; }
+.actors { position: relative; z-index: 2; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+.actor { justify-self: center; max-width: calc(100% - 10px); min-width: 5.5em; text-align: center; font-size: 13px; font-weight: 700; line-height: 1.35; padding: 7px 12px; background: var(--pane); border: 1.5px solid var(--ink); border-radius: 8px; overflow-wrap: anywhere; }
+.actor.client { border-color: var(--client); background: var(--client-soft); }
+.actor.v3s { border-color: var(--server); background: var(--server-soft); }
+.actor.service { border-color: var(--service); background: var(--service-soft); }
+.actor.gateway { border-color: var(--gateway); background: var(--gateway-soft); }
+.actor.db { border-color: var(--store); background: var(--store-soft); }
+.actor.queue { border-color: var(--queue); background: var(--queue-soft); }
+.stage { position: relative; margin-top: 12px; padding-bottom: 14px; }
+.life { position: absolute; z-index: 0; top: 0; bottom: 0; left: calc((var(--i) + .5) / var(--n) * 100%); border-left: 1.5px dashed var(--life); transform: translateX(-.75px); }
+.life::before { content: ""; position: absolute; top: -3px; left: -4.25px; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
+.xrow { position: relative; z-index: 1; min-height: var(--seq-row); }
+.xrow.tall { min-height: 92px; }
+.msg { position: absolute; bottom: 22px; height: 0; left: calc((var(--x0) + .5) / var(--n) * 100%); width: calc(var(--w) / var(--n) * 100%); border-top: 1.6px solid var(--ink); }
+.msg::after { content: ""; position: absolute; top: -5.3px; right: -1px; border: 4.5px solid transparent; border-left: 9px solid var(--ink); border-right: 0; }
+.msg.ret { border-top-style: dashed; }
+.msg.open::after { top: -6.3px; right: -2px; border: 0; width: 10px; height: 10px; border-top: 1.6px solid var(--ink); border-right: 1.6px solid var(--ink); transform: rotate(45deg); background: transparent; }
+.msg.rtl::after { right: auto; left: -1px; border-left: 0; border-right: 9px solid var(--ink); }
+.msg.rtl.open::after { left: -2px; transform: rotate(-135deg); }
+.msg.new { border-top-color: var(--blue); }
+.msg.new::after { border-left-color: var(--blue); }
+.msg.new.rtl::after { border-right-color: var(--blue); }
+.msg.new.open::after { border-color: var(--blue); }
+.lbl { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: max-content; max-width: min(calc(100% + 9em), 24em); padding: 0 7px; border-radius: 4px; background: var(--bg); font-size: 12.5px; line-height: 1.5; text-align: center; }
+.lbl .no { font: 700 11px/1 var(--mono); background: var(--solid); color: var(--onsolid); padding: 3px 5px; border-radius: 3px; margin-right: 5px; vertical-align: 1px; font-variant-numeric: tabular-nums; }
+.msg.new .lbl .no { background: var(--blue); }
+.msg.edge-l .lbl { left: 0; transform: none; text-align: left; }
+.msg.edge-r .lbl { left: auto; right: 0; transform: none; text-align: right; }
+.msg.edge-l.edge-r .lbl { left: 50%; right: auto; transform: translateX(-50%); text-align: center; }
+.msg.self { width: 52px; height: 22px; border: 1.6px solid var(--ink); border-left: 0; border-radius: 0 9px 9px 0; }
+.msg.self::after { top: auto; right: auto; bottom: -5.5px; left: -5.5px; border: 4.5px solid transparent; border-right: 9px solid var(--ink); border-left: 0; }
+.msg.self.ret { border-right-style: dashed; border-bottom-style: dashed; }
+.msg.self.new { border-color: var(--blue); border-left: 0; }
+.msg.self.new::after { border-right-color: var(--blue); }
+.msg.self.open::after { bottom: -7px; left: -5px; border: 0; width: 9px; height: 9px; border-top: 1.6px solid var(--ink); border-left: 1.6px solid var(--ink); transform: rotate(-45deg); }
+.msg.self.new.open::after { border-color: var(--blue); }
+.msg.self .lbl { left: 50%; right: auto; bottom: calc(100% + 3px); transform: translateX(-50%); max-width: 16em; text-align: center; }
+.msg.self.edge-r .lbl { left: auto; right: 0; transform: none; text-align: right; }
+.xnote { position: absolute; bottom: 21px; left: calc((var(--x0) + (var(--w) - 1) / 2 + .5) / var(--n) * 100%); transform: translateX(-50%); width: max-content; max-width: calc((var(--w) - 1) / var(--n) * 100% + 10em); }
+.xnote > span { display: block; font-size: 12.5px; line-height: 1.5; text-align: center; background: var(--mark); border: 1px solid #e6d36a; border-radius: 6px; padding: 4px 10px; }
+.xnote.side.l { transform: translateX(calc(-100% - 1.2em)); max-width: 14em; }
+.xnote.side.r { transform: translateX(1.2em); max-width: 14em; }
+/* Negative side margins cancel the frame border so rows keep the stage's coordinate system at any nesting depth. */
+.xframe { position: relative; z-index: 1; margin: 8px -1.2px 0; border: 1.2px solid var(--ink); border-radius: 8px; padding: 16px 0 2px; }
+.xtab { position: absolute; top: 0; left: -1.2px; transform: translateY(-58%); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.4; padding: 3px 12px 3px 10px; background: var(--ink); color: var(--onsolid); border-radius: 7px 0 7px 0; }
+.xtab b, .xdiv b { font-family: var(--mono); font-weight: 700; margin-right: 6px; opacity: .85; }
+.xdiv { position: relative; margin-top: 2px; padding: 4px 10px 4px 32px; font-size: 12px; font-weight: 600; line-height: 1.5; border-top: 1.2px dashed var(--ink); background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(26, 31, 61, .05) 6px 12px); }
+.xdiv::before { content: ""; position: absolute; left: 10px; top: -4.6px; width: 7px; height: 7px; background: var(--bg); border: 1.2px solid var(--ink); transform: rotate(45deg); }
+.legend { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 16px 0 0; font-size: 13px; color: var(--soft); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.lg { position: relative; display: inline-block; width: 44px; height: 0; border-top: 1.6px solid var(--ink); }
+.lg.dash { border-top-style: dashed; }
+.lg.new { border-top-color: var(--blue); }
+.lg::after { content: ""; position: absolute; top: -5.3px; right: -1px; border: 4.5px solid transparent; border-left: 9px solid var(--ink); border-right: 0; }
+.lg.new::after { border-left-color: var(--blue); }
+.lg.open::after { top: -6.3px; border: 0; width: 10px; height: 10px; border-top: 1.6px solid var(--ink); border-right: 1.6px solid var(--ink); transform: rotate(45deg); }
+.legend .no { font: 700 11px/1 var(--mono); background: var(--solid); color: var(--onsolid); padding: 3px 5px; border-radius: 3px; }
+
+/* ---------- narrow screens ---------- */
+@media (max-width: 1040px) {
+  .shell { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .toc { display: none; }
+  main { padding-top: 28px; }
+}
+@media (max-width: 720px) {
+  body { font-size: 15px; }
+  /* Two rows: brand and print on top, every tab visible below without scrolling. */
+  :root { --bar-h: 85px; }
+  .docbar { flex-wrap: wrap; gap: 4px 12px; padding-top: 7px; padding-bottom: 7px; }
+  .docbar .brand { max-width: none; flex: 1; min-width: 0; }
+  .docbar .tabs { order: 3; flex: 1 0 100%; margin-left: 0; }
+  .cols2, .cols3 { grid-template-columns: minmax(0, 1fr); }
+  .kpis { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+  .track li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .track .name { flex: 1; }
+  .track .count { order: 3; }
+  .track .bar { order: 4; flex-basis: 100%; }
+  .scn-body { grid-template-columns: minmax(0, 1fr); padding-left: 16px; gap: 2px 0; }
+  .scn-body dd { margin-bottom: 6px; }
+  .step { grid-template-columns: 2em minmax(0, 1fr); gap: 10px; }
+  .step .no { font-size: 24px; }
+  .seq-body { padding: 14px 12px 18px; }
+  th, td { padding-right: 12px; }
+  /* Tables with three or more columns scroll sideways instead of squeezing cells to a few characters. */
+  .scroll table:has(th:nth-child(3)) { min-width: 30em; }
+  /* The verdict and location badges drop to a second line instead of squeezing the title. */
+  .ev summary { flex-wrap: wrap; row-gap: 4px; }
+  .ev .t { flex: 1 1 55%; }
+  .ev .v { margin-left: auto; }
+  .ev .loc { white-space: normal; overflow-wrap: anywhere; }
+  /* The always-visible copy button gets its own strip above the code, next to the language tag. */
+  .code .copy { opacity: 1; }
+  .code pre { padding-top: 48px; }
+  .code::before { top: 12px; right: 62px; border-bottom: 1px solid var(--line); border-radius: 4px; }
+}
+
+/* ---------- print: paper output without interactive parts ---------- */
+@page { margin: 14mm; }
+@media print {
+  html { scroll-behavior: auto; }
+  body { font-size: 10.5pt; line-height: 1.55; background: #fff; color: #000; }
+  .no-print, .docbar, .toc, .skip, .copy, .d-foot { display: none !important; }
+  .shell { display: block; padding: 0; max-width: none; }
+  main { padding: 0; }
+  .hero { background: #fff; border-bottom: 2px solid #000; padding: 0 0 10pt; }
+  .hero h1 { font-size: 24pt; }
+  .sec { margin-top: 18pt; padding-top: 12pt; }
+  .kpi, .card, .callout, .scn, .ev, .figure, .track, .step, tr, .decision, .cols { break-inside: avoid; }
+  .scroll, pre { overflow: visible; }
+  .seq-body { min-width: 0; padding: 8pt 0 4pt; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 8.5pt; color: #555; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body class="ds-overview">
+<a class="skip" href="#main">Skip to main content</a>
+<header class="docbar">
+  <a class="brand" href="2026-12-04-gateway-flow-overview.html">The gateway line end to end - sign in with TOTP, join with a link, open with a proof, every request re-checked</a>
+  <nav class="tabs" aria-label="Document set">
+    <a href="2026-12-04-gateway-flow-overview.html" aria-current="page">Overview</a>
+    <a href="2026-12-04-gateway-flow-sequence.html">Sequence</a>
+    <a href="2026-12-04-gateway-flow-findings.md" class="md">Findings<i>md</i></a>
+  </nav>
+  <button class="print no-print" type="button" data-print>Print / PDF</button>
+</header>
+<header class="hero" id="top">
+  <div class="in">
+    <p class="eyebrow">DRC GATEWAY · Overview</p>
+    <h1>The gateway line end to end - sign in with TOTP, join with a link, open with a proof, every request re-checked</h1>
+    <p class="lead">The whole flow of main at 4730da9 - who does what at each stage, which credential lives how long, where the flow degrades - and the review findings that wait for the owner. Read from the tree on 2026-12-04; nothing was run for this document.</p>
+    <div class="chips">
+      <span class="chip">Implemented · simulated locally with the Rust gate · real DSH, plugin over TLS and public address not run</span>
+      <span class="chip">2026-12-04</span>
+      <span class="chip">Hub</span>
+      <span class="chip">plugin</span>
+      <span class="chip">gate</span>
+      <span class="chip">web</span>
+      <span class="chip bad">R1 R2 block deployment</span>
+      <span class="chip warn">R4 R5 block the plugin release</span>
+      <span class="chip ok">25 simulation checks</span>
+    </div>
+  </div>
+</header>
+<div class="shell">
+  <aside class="toc">
+    <p class="t">Contents</p>
+    <a href="#summary"><span class="n">1</span>01 One-Page Conclusion</a>
+    <a href="#gaps"><span class="n">2</span>02 Requirements and Gaps</a>
+    <a href="#flow"><span class="n">3</span>03 Main Flow</a>
+    <a href="#decisions"><span class="n">4</span>04 For You to Decide</a>
+    <a href="#scenarios"><span class="n">5</span>05 Degradation and Boundaries</a>
+    <a href="#code-examples"><span class="n">6</span>06 Interface Summary</a>
+    <a href="#status"><span class="n">7</span>07 Status and To-Dos</a>
+    <p class="t">Document set</p>
+    <a href="2026-12-04-gateway-flow-sequence.html">Sequence</a>
+    <a href="2026-12-04-gateway-flow-findings.md">Findings</a>
+  </aside>
+  <main id="main">
+<div class="intro">
+<p>Document set: <a href="2026-12-04-gateway-flow-sequence.html#legend">Sequence</a> · <a href="2026-12-04-gateway-flow-findings.md">Findings R1-R12</a> · the owner's decisions in the final plan (<code>docs/designs/gateway-final-2026-12-03.md</code>) · the wire rules in <code>protocol/page-tunnel-v0.md</code>. Facts were read from <code>main</code> at <code>4730da9</code> on 2026-12-04. The simulation numbers are those of the simulation record (<code>docs/implement/gateway-local-sim-2026-12-03.md</code>), passed historically and not rerun for this document.</p>
+<aside class="callout note">
+<p class="ct">Note · Update of 2026-12-04, after the review</p>
+<p>The owner decided Q1-Q8 on 2026-12-04, each with option (a), and the decisions are implemented on the working tree, together with R5, R8, R11 and R12; each task, its tests and what was not run are in the hardening record (<code>docs/implement/gateway-hardening-2026-12-04.md</code>). The flow, the lifetimes and the scenarios below still describe <code>4730da9</code> as it was reviewed; section 04 and section 07 carry the decisions and the new status.</p>
+</aside>
+</div>
+<section class="sec" id="summary">
+  <div class="sechead"><span class="no">01</span><h2>01 One-Page Conclusion</h2></div>
+<div class="kpis">
+<div class="kpi"><b>7</b><span>Stages from an account to the end of an access: account, sign-in, join, confirm, open, use, end</span></div>
+<div class="kpi"><b>10</b><span>Credentials, each with its own lifetime and binding (section 03)</span></div>
+<div class="kpi"><b>25</b><span>Checks passed by the local simulation: Rust gate, fake DSH, nginx with TLS</span></div>
+<div class="kpi"><b>0</b><span>Runs against the real DSH, of the plugin over TLS, or on a public address</span></div>
+<div class="kpi"><b>12</b><span>Review findings: R1 and R2 block a public deployment, R4 and R5 block the plugin's release</span></div>
+</div>
+<div class="cols cols3">
+<div class="cell card">
+<h4>What the flow does well</h4>
+<ul>
+<li>The machine only dials out: no open port, no daemon, no command line for the user; its lifecycle is the DSH Host's.</li>
+<li>Every relayed request is checked again: machine cookie, second factor, the newest access row, address, machine online.</li>
+<li>Every ticket is one-time, hashed at rest and bound to what the next step needs; every refusal keeps its code.</li>
+<li>The official page passes unchanged; DSH's own rules decide what it may do.</li>
+</ul>
+</div>
+<div class="cell card">
+<h4>Where it breaks</h4>
+<ul>
+<li>R1: a Hub session alone turns TOTP off and enrolls a new secret, so a stolen cookie is the whole account.</li>
+<li>R2: the Hub and every machine page share one origin, so a script in one machine page reaches the Hub API and every other opened machine.</li>
+<li>R4: a transient database error during a reconnect stops the plugin's gate until DSH restarts on that machine.</li>
+<li>R5: the plugin does not handle revocation yet; a revoked machine just looks offline.</li>
+</ul>
+</div>
+<div class="cell card">
+<h4>Why the shape is still right</h4>
+<ul>
+<li>An outbound tunnel plus Hub-owned accounts is the right split for "no port, no command line, the official page".</li>
+<li>R1 is one route, R4 one close code, R5 already settled as required before release.</li>
+<li>R2 is the price of the IP-only decision; it has three exits, and the owner picks one in Q2.</li>
+</ul>
+</div>
+</div>
+</section>
+<section class="sec" id="gaps">
+  <div class="sechead"><span class="no">02</span><h2>02 Requirements and Gaps</h2></div>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Owner requirement</th>
+<th>Current state</th>
+<th>Conclusion</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The official page, unchanged</td>
+<td>Prefix stripped, DSH's <code>set-cookie</code> dropped, a <code>/</code> <code>Location</code> prefixed, body untouched (<code>crates/hub/src/tunnel/relay.rs:617</code>)</td>
+<td>Holds against the fake DSH</td>
+<td>The real client's relative URLs come from reading its sources; S8 runs it</td>
+</tr>
+<tr>
+<td>No open port, no separate daemon</td>
+<td>One outbound WSS per machine; the gate runs inside the DSH Host</td>
+<td>Holds</td>
+<td></td>
+</tr>
+<tr>
+<td>Access per account and machine, no levels</td>
+<td>One access row, read on every relayed request</td>
+<td>Holds</td>
+<td>Access means owner power on the machine (R8)</td>
+</tr>
+<tr>
+<td>A second factor before anything else</td>
+<td>The lock holds every route but the TOTP ones</td>
+<td>Breaks: R1</td>
+<td>A session can remove the factor it is locked behind</td>
+</tr>
+<tr>
+<td>A fresh proof before an open or a revoke</td>
+<td>Proof at <code>enter</code>, renew and revoke</td>
+<td>Partly: R2, R3</td>
+<td>The machine cookie outlives the proof by up to 30 days and is reachable from other machine pages</td>
+</tr>
+<tr>
+<td>A virus must not join a machine silently</td>
+<td>One-time link, confirmation on the Hub</td>
+<td>Partly: R6, R7</td>
+<td>The code is the ticket's, and the first join trusts the link's Hub</td>
+</tr>
+<tr>
+<td>Pin the Hub</td>
+<td>Pinned by tunnel URL (trust on first use)</td>
+<td>Partly: R7, R11</td>
+<td>A signed welcome is designed, not built</td>
+</tr>
+<tr>
+<td>Mutual revocation</td>
+<td>Hub routes and the Rust gate</td>
+<td>Partly: R5</td>
+<td>The plugin lacks the frames</td>
+</tr>
+<tr>
+<td>No silent downgrade of a security check</td>
+<td>Refusals carry their codes</td>
+<td>Partly: R4</td>
+<td>The opposite failure: a transient error becomes a permanent refusal</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="flow">
+  <div class="sechead"><span class="no">03</span><h2>03 Main Flow</h2></div>
+<h3 id="flowchart">The whole flow</h3>
+<p>Three lanes (who acts) by seven stages (when). Red markers name the <a href="2026-12-04-gateway-flow-findings.md">findings</a>; the sequence figure for each stage is linked in the steps below.</p>
+<figure class="figure"><div class="scroll"><svg viewBox="0 0 980 950" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Swimlane flowchart. Lanes: browser, Hub, machine. Stage 1 account: the operator runs account add on the Hub host. Stage 2 sign in: password gives a session cookie; without a factor it is locked until the first login enrolls TOTP; finding R1 on the session. Stage 3 join: the browser gets a one-time link with a code, the user carries it to the plugin page, the gate dials the tunnel with a signed hello and the ticket, the Hub takes the ticket and allowlists the key with no access; findings R6 and R7. Stage 4 confirm: the Hub shows the pending code, the browser compares it and picks a lifetime, the Hub creates the access and tells the plugin. Stage 5 open: the browser proves with a TOTP code, enter checks session, factor, proof, access and online and answers an enter ticket, the browser redeems it for a machine cookie; finding R3. Stage 6 use: the official DSH page under the machine path, every request re-checked by the Hub, the gate replays it on loopback with the owner header; findings R2, R8, R9. Stage 7 end: access expires, access revoked, machine revoked or left, Hub restarts, tunnel drops; findings R4, R5, R10.">
+<defs>
+<marker id="fig1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1a1f3d"/></marker>
+</defs>
+<rect x="0" y="0" width="100" height="900" fill="#f6f6f2"/>
+<rect x="108" y="0" width="280" height="900" fill="#f0e9fb"/>
+<rect x="396" y="0" width="280" height="900" fill="#e9effc"/>
+<rect x="684" y="0" width="288" height="900" fill="#fcf0dc"/>
+<text x="50" y="23" text-anchor="middle" font-size="12" font-weight="700" fill="#545a78">Stage</text>
+<rect x="108" y="0" width="280" height="36" fill="#7646c8"/>
+<text x="248" y="23" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">Browser (any device)</text>
+<rect x="396" y="0" width="280" height="36" fill="#2f5fd0"/>
+<text x="536" y="23" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">Hub (owner's server, IP:443)</text>
+<rect x="684" y="0" width="288" height="36" fill="#a86400"/>
+<text x="828" y="23" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">Machine (DSH Host + plugin)</text>
+<g stroke="#d5d8e6" stroke-width="1">
+<line x1="0" y1="124" x2="972" y2="124"/>
+<line x1="0" y1="264" x2="972" y2="264"/>
+<line x1="0" y1="424" x2="972" y2="424"/>
+<line x1="0" y1="554" x2="972" y2="554"/>
+<line x1="0" y1="684" x2="972" y2="684"/>
+<line x1="0" y1="804" x2="972" y2="804"/>
+<line x1="0" y1="900" x2="972" y2="900"/>
+</g>
+<g text-anchor="middle" fill="#1a1f3d">
+<text x="50" y="82" font-size="20" font-weight="700" fill="#c01030">1</text><text x="50" y="100" font-size="12">Account</text>
+<text x="50" y="192" font-size="20" font-weight="700" fill="#c01030">2</text><text x="50" y="210" font-size="12">Sign in</text>
+<text x="50" y="342" font-size="20" font-weight="700" fill="#c01030">3</text><text x="50" y="360" font-size="12">Join</text>
+<text x="50" y="487" font-size="20" font-weight="700" fill="#c01030">4</text><text x="50" y="505" font-size="12">Confirm</text>
+<text x="50" y="617" font-size="20" font-weight="700" fill="#c01030">5</text><text x="50" y="635" font-size="12">Open</text>
+<text x="50" y="742" font-size="20" font-weight="700" fill="#c01030">6</text><text x="50" y="760" font-size="12">Use</text>
+<text x="50" y="850" font-size="20" font-weight="700" fill="#c01030">7</text><text x="50" y="868" font-size="12">End</text>
+</g>
+<g fill="#ffffff" stroke="#9aa0bb" stroke-width="1">
+<rect x="416" y="60" width="240" height="46" rx="8"/>
+<rect x="128" y="138" width="240" height="46" rx="8"/>
+<rect x="416" y="138" width="240" height="46" rx="8"/>
+<rect x="416" y="204" width="240" height="46" rx="8"/>
+<rect x="128" y="204" width="240" height="46" rx="8"/>
+<rect x="128" y="280" width="240" height="46" rx="8"/>
+<rect x="708" y="280" width="240" height="46" rx="8"/>
+<rect x="708" y="358" width="240" height="46" rx="8"/>
+<rect x="416" y="358" width="240" height="46" rx="8"/>
+<rect x="416" y="438" width="240" height="40" rx="8"/>
+<rect x="128" y="438" width="240" height="40" rx="8"/>
+<rect x="416" y="498" width="240" height="40" rx="8"/>
+<rect x="708" y="498" width="240" height="40" rx="8"/>
+<rect x="128" y="568" width="240" height="46" rx="8"/>
+<rect x="416" y="568" width="240" height="46" rx="8"/>
+<rect x="416" y="630" width="240" height="40" rx="8"/>
+<rect x="128" y="630" width="240" height="40" rx="8"/>
+<rect x="128" y="698" width="240" height="50" rx="8"/>
+<rect x="416" y="698" width="240" height="50" rx="8"/>
+<rect x="708" y="698" width="240" height="50" rx="8"/>
+<rect x="108" y="818" width="165" height="66" rx="8"/>
+<rect x="281" y="818" width="165" height="66" rx="8"/>
+<rect x="454" y="818" width="165" height="66" rx="8"/>
+<rect x="627" y="818" width="165" height="66" rx="8"/>
+<rect x="800" y="818" width="165" height="66" rx="8"/>
+</g>
+<g text-anchor="middle" font-size="12.5" fill="#1a1f3d">
+<text x="536" y="79">Operator, on the Hub host</text>
+<text x="248" y="157">Sign in: account + password</text>
+<text x="536" y="157">Session cookie</text>
+<text x="536" y="223">No factor yet: session locked</text>
+<text x="248" y="223">First login enrolls TOTP</text>
+<text x="248" y="299">Add machine: one-time link</text>
+<text x="828" y="299">Plugin page: paste the link</text>
+<text x="828" y="377">Gate dials /tunnel</text>
+<text x="536" y="377">Take ticket once, allowlist key</text>
+<text x="536" y="463">Pending machine shows the code</text>
+<text x="248" y="463">Compare the code, pick a lifetime</text>
+<text x="536" y="523">Access created: 7-365 d or never</text>
+<text x="828" y="523">Plugin: Paired as &lt;name&gt;</text>
+<text x="248" y="587">Open: prove with a TOTP code</text>
+<text x="536" y="587">enter: session, factor, proof,</text>
+<text x="536" y="655">303 + enter ticket (60 s, once)</text>
+<text x="248" y="655">Redeem: machine cookie /m/&lt;id&gt;/</text>
+<text x="248" y="719">Official DSH page at /m/&lt;id&gt;/</text>
+<text x="536" y="719">Every request re-checked</text>
+<text x="828" y="719">Gate: DSH on loopback</text>
+</g>
+<g text-anchor="middle" font-size="11.5" fill="#545a78">
+<text x="536" y="96">account add &lt;name&gt; + password</text>
+<text x="248" y="174">+ TOTP code once enrolled</text>
+<text x="536" y="174">12 h, or 30 d kept; any address</text>
+<text x="536" y="240">only whoami, logout, TOTP routes</text>
+<text x="248" y="240">scan the secret, send one code</text>
+<text x="248" y="316">15 min, with a 6-digit code</text>
+<text x="828" y="316">at the machine itself</text>
+<text x="828" y="394">signed hello + join ticket</text>
+<text x="536" y="394">no access yet; plugin pins Hub</text>
+<text x="248" y="604">once within 60 s, or for 10 min</text>
+<text x="536" y="604">access and expiry, machine online</text>
+<text x="248" y="737">same origin as the Hub app</text>
+<text x="536" y="737">prefix stripped, set-cookie dropped</text>
+<text x="828" y="737">private header = owner Peer</text>
+</g>
+<g text-anchor="middle" fill="#1a1f3d">
+<text x="190" y="839" font-size="12" font-weight="700">Access expires</text>
+<text x="190" y="857" font-size="11">403 grant_expired</text>
+<text x="190" y="874" font-size="11">renew with a proof</text>
+<text x="363" y="839" font-size="12" font-weight="700">Access revoked</text>
+<text x="363" y="857" font-size="11">Hub side or machine side</text>
+<text x="363" y="874" font-size="11">403 access_revoked</text>
+<text x="536" y="839" font-size="12" font-weight="700">Machine removed</text>
+<text x="536" y="857" font-size="11">revoked or left: 1008</text>
+<text x="536" y="874" font-size="11">join again with a new link</text>
+<text x="709" y="839" font-size="12" font-weight="700">Hub restarts</text>
+<text x="709" y="857" font-size="11">proofs and cookies lost</text>
+<text x="709" y="874" font-size="11">prove and enter again</text>
+<text x="882" y="839" font-size="12" font-weight="700">Tunnel drops</text>
+<text x="882" y="857" font-size="11">reconnect 1 s to 30 s</text>
+<text x="882" y="874" font-size="11">its streams die with it</text>
+</g>
+<g stroke="#1a1f3d" stroke-width="1.4" fill="none">
+<line x1="368" y1="161" x2="414" y2="161" marker-end="url(#fig1-a)"/>
+<line x1="536" y1="184" x2="536" y2="202" marker-end="url(#fig1-a)"/>
+<line x1="368" y1="227" x2="414" y2="227" marker-end="url(#fig1-a)"/>
+<line x1="368" y1="303" x2="706" y2="303" stroke-dasharray="6 4" marker-end="url(#fig1-a)"/>
+<line x1="828" y1="326" x2="828" y2="356" marker-end="url(#fig1-a)"/>
+<line x1="708" y1="381" x2="658" y2="381" marker-end="url(#fig1-a)"/>
+<line x1="536" y1="404" x2="536" y2="436" marker-end="url(#fig1-a)"/>
+<line x1="416" y1="458" x2="370" y2="458" marker-end="url(#fig1-a)"/>
+<path d="M248,478 L248,518 L414,518" marker-end="url(#fig1-a)"/>
+<line x1="656" y1="518" x2="706" y2="518" marker-end="url(#fig1-a)"/>
+<line x1="368" y1="591" x2="414" y2="591" marker-end="url(#fig1-a)"/>
+<line x1="536" y1="614" x2="536" y2="628" marker-end="url(#fig1-a)"/>
+<line x1="416" y1="650" x2="370" y2="650" marker-end="url(#fig1-a)"/>
+<line x1="248" y1="670" x2="248" y2="696" marker-end="url(#fig1-a)"/>
+<line x1="368" y1="714" x2="414" y2="714" marker-end="url(#fig1-a)"/>
+<line x1="656" y1="714" x2="706" y2="714" marker-end="url(#fig1-a)"/>
+<line x1="708" y1="734" x2="658" y2="734" stroke-dasharray="6 4" marker-end="url(#fig1-a)"/>
+<line x1="416" y1="734" x2="370" y2="734" stroke-dasharray="6 4" marker-end="url(#fig1-a)"/>
+<line x1="536" y1="748" x2="536" y2="816" stroke-dasharray="6 4" marker-end="url(#fig1-a)"/>
+</g>
+<g font-size="10.5" fill="#545a78">
+<text x="544" y="197">first login</text>
+<text x="536" y="296" text-anchor="middle">the user carries the link to the machine</text>
+<text x="682" y="492" text-anchor="middle">machine-confirmed</text>
+<text x="828" y="772" text-anchor="middle">one outbound WSS per machine</text>
+<text x="544" y="790">at any time</text>
+</g>
+<g font-size="10" font-weight="700" text-anchor="middle">
+<circle cx="652" cy="140" r="11" fill="#c03a3a"/><text x="652" y="144" fill="#ffffff">R1</text>
+<circle cx="364" cy="282" r="11" fill="#c03a3a"/><text x="364" y="286" fill="#ffffff">R6</text>
+<circle cx="944" cy="282" r="11" fill="#c03a3a"/><text x="944" y="286" fill="#ffffff">R7</text>
+<circle cx="364" cy="632" r="11" fill="#c03a3a"/><text x="364" y="636" fill="#ffffff">R3</text>
+<circle cx="364" cy="700" r="11" fill="#c03a3a"/><text x="364" y="704" fill="#ffffff">R2</text>
+<circle cx="652" cy="700" r="11" fill="#c03a3a"/><text x="652" y="704" fill="#ffffff">R9</text>
+<circle cx="944" cy="700" r="11" fill="#c03a3a"/><text x="944" y="704" fill="#ffffff">R8</text>
+<circle cx="613" cy="820" r="11" fill="#c03a3a"/><text x="613" y="824" fill="#ffffff">R5</text>
+<circle cx="786" cy="820" r="11" fill="#c03a3a"/><text x="786" y="824" fill="#ffffff">R10</text>
+<circle cx="959" cy="820" r="11" fill="#c03a3a"/><text x="959" y="824" fill="#ffffff">R4</text>
+</g>
+<circle cx="120" cy="925" r="9" fill="#c03a3a"/>
+<text x="120" y="929" text-anchor="middle" font-size="9" font-weight="700" fill="#ffffff">R</text>
+<text x="136" y="929" font-size="11.5" fill="#545a78">A finding in the findings document (R1-R12)</text>
+<line x1="430" y1="925" x2="478" y2="925" stroke="#1a1f3d" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#fig1-a)"/>
+<text x="488" y="929" font-size="11.5" fill="#545a78">carried by hand, or an answer</text>
+<line x1="700" y1="925" x2="748" y2="925" stroke="#1a1f3d" stroke-width="1.4" marker-end="url(#fig1-a)"/>
+<text x="758" y="929" font-size="11.5" fill="#545a78">a request or the next step</text>
+</svg></div><figcaption>Figure 1 · The whole flow: browser, Hub and machine across seven stages</figcaption></figure>
+<h3 id="boundaries">Trust boundaries and the one origin</h3>
+<figure class="figure"><div class="scroll"><svg viewBox="0 0 980 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Trust boundaries. Left, the browser holds one origin for the Hub web app at the root and for the pages of machine A and machine B under their paths; red arrows show that a script in machine A's page reaches the Hub API and sends machine B's cookie, and that storage is shared; finding R2. Middle, nginx terminates TLS and passes the client address to the Hub, which holds accounts, the allowlist and access rows in PostgreSQL and proofs, enter tickets and machine cookies in memory, and relays each request as an open frame; finding R8: it can send any open frame. Right, machines A and B each run the plugin and the gate library inside the DSH Host and dial the Hub; the gate replays requests on the loopback DSH web server, whose provider maps the private header to the owner Peer.">
+<defs>
+<marker id="fig2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1a1f3d"/></marker>
+<marker id="fig2-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c03a3a"/></marker>
+</defs>
+<rect x="10" y="10" width="330" height="430" rx="12" fill="#f0e9fb" stroke="#7646c8"/>
+<text x="25" y="36" font-size="13" font-weight="700" fill="#7646c8">Browser: one origin https://&lt;IP&gt;</text>
+<g fill="#ffffff" stroke="#9aa0bb">
+<rect x="30" y="56" width="290" height="64" rx="8"/>
+<rect x="30" y="176" width="290" height="64" rx="8"/>
+<rect x="30" y="296" width="290" height="64" rx="8"/>
+<rect x="372" y="190" width="110" height="56" rx="8"/>
+</g>
+<g fill="#1a1f3d" font-size="12.5" font-weight="700">
+<text x="44" y="80">Hub web app at /</text>
+<text x="44" y="200">Machine A page at /m/A/</text>
+<text x="44" y="320">Machine B page at /m/B/</text>
+<text x="427" y="213" text-anchor="middle">nginx :443</text>
+</g>
+<g fill="#545a78" font-size="11">
+<text x="44" y="100">drc_session: Path=/, Strict, HttpOnly</text>
+<text x="44" y="220">machine cookie: Path=/m/A/, Lax</text>
+<text x="44" y="340">machine cookie: Path=/m/B/, Lax</text>
+<text x="427" y="231" text-anchor="middle">TLS, X-Real-IP</text>
+</g>
+<g stroke="#c03a3a" stroke-width="1.6" stroke-dasharray="6 4" fill="none">
+<line x1="120" y1="176" x2="120" y2="124" marker-end="url(#fig2-r)"/>
+<line x1="120" y1="240" x2="120" y2="292" marker-end="url(#fig2-r)"/>
+</g>
+<g fill="#c03a3a" font-size="11">
+<text x="130" y="154">its script: the Hub API answers</text>
+<text x="130" y="272">fetch('/m/B/...') sends B's cookie</text>
+<text x="30" y="392">One localStorage, IndexedDB and cache</text>
+<text x="30" y="410">for the Hub and every machine (to verify)</text>
+</g>
+<circle cx="318" cy="31" r="11" fill="#c03a3a"/>
+<text x="318" y="35" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">R2</text>
+<rect x="522" y="40" width="200" height="380" rx="12" fill="#e9effc" stroke="#2f5fd0"/>
+<rect x="542" y="330" width="160" height="56" rx="8" fill="#ffffff" stroke="#9aa0bb"/>
+<text x="622" y="354" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1a1f3d">PostgreSQL</text>
+<text x="622" y="372" text-anchor="middle" font-size="11" fill="#545a78">accounts, access rows</text>
+<text x="538" y="64" font-size="13" font-weight="700" fill="#2f5fd0">Hub</text>
+<g fill="#1a1f3d" font-size="11.5">
+<text x="538" y="92">Accounts, TOTP, sessions</text>
+<text x="538" y="110">Allowlist, access rows</text>
+<text x="538" y="140" font-weight="700">In memory:</text>
+<text x="538" y="158">proofs, enter tickets,</text>
+<text x="538" y="176">machine cookies</text>
+<text x="538" y="206">Relays /m/&lt;id&gt;/ as streams,</text>
+<text x="538" y="224">re-checking every request</text>
+</g>
+<g fill="#c03a3a" font-size="11.5">
+<text x="538" y="262">Can send any open frame:</text>
+<text x="538" y="280">owner on every machine</text>
+</g>
+<circle cx="708" cy="52" r="11" fill="#c03a3a"/>
+<text x="708" y="56" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">R8</text>
+<rect x="760" y="30" width="210" height="200" rx="12" fill="#fcf0dc" stroke="#a86400"/>
+<text x="775" y="54" font-size="13" font-weight="700" fill="#a86400">Machine A: DSH Host</text>
+<rect x="760" y="260" width="210" height="160" rx="12" fill="#fcf0dc" stroke="#a86400"/>
+<text x="775" y="284" font-size="13" font-weight="700" fill="#a86400">Machine B: DSH Host</text>
+<g fill="#ffffff" stroke="#9aa0bb">
+<rect x="775" y="70" width="180" height="56" rx="8"/>
+<rect x="775" y="154" width="180" height="56" rx="8"/>
+<rect x="775" y="298" width="180" height="44" rx="8"/>
+<rect x="775" y="362" width="180" height="44" rx="8"/>
+</g>
+<g fill="#1a1f3d" font-size="12" font-weight="700" text-anchor="middle">
+<text x="865" y="93">Plugin + gate library</text>
+<text x="865" y="177">DSH web server</text>
+<text x="865" y="325">Plugin + gate library</text>
+<text x="865" y="389">DSH web server</text>
+</g>
+<g fill="#545a78" font-size="11" text-anchor="middle">
+<text x="865" y="111">device key, pin, header</text>
+<text x="865" y="195">127.0.0.1; header = owner</text>
+</g>
+<g stroke="#1a1f3d" stroke-width="1.4" fill="none">
+<line x1="340" y1="218" x2="370" y2="218" marker-end="url(#fig2-a)"/>
+<line x1="482" y1="218" x2="520" y2="218" marker-end="url(#fig2-a)"/>
+<line x1="775" y1="98" x2="724" y2="98" marker-end="url(#fig2-a)"/>
+<line x1="775" y1="320" x2="724" y2="320" marker-end="url(#fig2-a)"/>
+<line x1="865" y1="126" x2="865" y2="152" marker-end="url(#fig2-a)"/>
+<line x1="865" y1="342" x2="865" y2="360" marker-end="url(#fig2-a)"/>
+<line x1="622" y1="300" x2="622" y2="328" marker-end="url(#fig2-a)"/>
+</g>
+<text x="10" y="466" font-size="11.5" fill="#545a78">Machines dial the Hub (one outbound WSS on /tunnel each); the Hub sends open frames back over it. Red: what the one origin allows.</text>
+</svg></div><figcaption>Figure 2 · Who trusts whom: one browser origin for the Hub and every machine, and a Hub that commands every machine</figcaption></figure>
+<h3 id="gate-states">The plugin's gate states</h3>
+<figure class="figure"><div class="scroll"><svg viewBox="0 0 980 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Gate states. idle goes to connecting when a link is pasted or the Host starts; connecting goes to joined on tunnel-ready; joined goes to offline when the tunnel ends; offline goes back to connecting with backoff from 1 to 30 seconds. From connecting, a 1008 bad_join_ticket ends in bad-ticket, a different pin ends in hub-changed, and any other 1008 during the handshake ends in offline with the gate stopped, findings R4 and R5. Unloading the plugin stops the gate from any state.">
+<defs>
+<marker id="fig3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1a1f3d"/></marker>
+</defs>
+<g fill="#ffffff" stroke="#4a5568" stroke-width="1.2">
+<rect x="20" y="70" width="130" height="44" rx="22"/>
+<rect x="230" y="70" width="130" height="44" rx="22"/>
+<rect x="470" y="70" width="130" height="44" rx="22"/>
+<rect x="710" y="70" width="150" height="44" rx="22"/>
+<rect x="800" y="210" width="160" height="44" rx="22"/>
+</g>
+<g fill="#fbe7e7" stroke="#c03a3a" stroke-width="1.6">
+<rect x="70" y="210" width="150" height="44" rx="22"/>
+<rect x="260" y="210" width="150" height="44" rx="22"/>
+<rect x="520" y="210" width="220" height="44" rx="22"/>
+</g>
+<g text-anchor="middle" font-size="12.5" font-weight="700" fill="#1a1f3d">
+<text x="85" y="97">idle</text>
+<text x="295" y="97">connecting</text>
+<text x="535" y="97">joined</text>
+<text x="785" y="97">offline (retrying)</text>
+<text x="880" y="237">stopped</text>
+</g>
+<g text-anchor="middle" font-size="12.5" font-weight="700" fill="#c03a3a">
+<text x="145" y="237">bad-ticket</text>
+<text x="335" y="237">hub-changed</text>
+<text x="630" y="237">offline, gate stopped</text>
+</g>
+<g stroke="#1a1f3d" stroke-width="1.4" fill="none">
+<line x1="150" y1="92" x2="228" y2="92" marker-end="url(#fig3-a)"/>
+<line x1="360" y1="92" x2="468" y2="92" marker-end="url(#fig3-a)"/>
+<line x1="600" y1="92" x2="708" y2="92" marker-end="url(#fig3-a)"/>
+<path d="M785,70 C785,22 295,22 295,68" marker-end="url(#fig3-a)"/>
+<line x1="260" y1="114" x2="168" y2="208" marker-end="url(#fig3-a)"/>
+<line x1="312" y1="114" x2="330" y2="208" marker-end="url(#fig3-a)"/>
+<path d="M350,114 L350,140 L630,140 L630,208" marker-end="url(#fig3-a)"/>
+<line x1="840" y1="114" x2="872" y2="208" stroke-dasharray="6 4" marker-end="url(#fig3-a)"/>
+</g>
+<g font-size="10.5" fill="#545a78">
+<text x="189" y="62" text-anchor="middle">link pasted, Host start</text>
+<text x="414" y="84" text-anchor="middle">tunnel-ready</text>
+<text x="654" y="84" text-anchor="middle">tunnel ended</text>
+<text x="540" y="50" text-anchor="middle">backoff 1 s to 30 s (also while the Hub is unreachable)</text>
+<text x="200" y="166" text-anchor="end">1008 bad_join_ticket</text>
+<text x="330" y="176">pin differs</text>
+<text x="490" y="133" text-anchor="middle">any other 1008 during the handshake</text>
+<text x="864" y="166">on unload</text>
+</g>
+<g font-size="10" font-weight="700" text-anchor="middle">
+<circle cx="700" cy="210" r="11" fill="#c03a3a"/><text x="700" y="214" fill="#ffffff">R4</text>
+<circle cx="726" cy="210" r="11" fill="#c03a3a"/><text x="726" y="214" fill="#ffffff">R5</text>
+</g>
+<text x="20" y="288" font-size="11.5" fill="#545a78">Red: the gate ends. bad-ticket wants a new link; hub-changed wants Leave and a new link; offline with the gate stopped waits for a DSH restart.</text>
+</svg></div><figcaption>Figure 3 · States of the plugin's gate (packages/drc-gate/src/gate.ts): which ones retry and which ones end it</figcaption></figure>
+<h3 id="stages">Stage by stage</h3>
+<ol class="steps">
+<li class="step is-done"><span class="no">1</span><div class="sb"><b>Account</b>
+<p>the operator runs <code>dsh-remote-hub account add &lt;name&gt;</code> on the Hub host and gives the password there; the passkey invitation it prints is dead on the IP origin (R12). <a href="2026-12-04-gateway-flow-sequence.html#signin">Sequence fig. 2</a> <code class="loc">crates/hub/src/main.rs:678</code></p>
+<span class="pill ok">Implemented</span></div></li>
+<li class="step is-done"><span class="no">2</span><div class="sb"><b>Sign in</b>
+<p>a password login gives a session locked to the TOTP routes; the first login enrolls TOTP (setup, then one code); every later login needs a code. <a href="2026-12-04-gateway-flow-sequence.html#signin">Sequence fig. 2</a> <code class="loc">crates/hub/src/router.rs:1185</code></p>
+<span class="pill ok">Implemented</span></div></li>
+<li class="step is-done"><span class="no">3</span><div class="sb"><b>Join</b>
+<p>the account asks for a one-time link (15 minutes); the user pastes it on the plugin page at the machine; the gate dials <code>/tunnel</code> with a signed hello that carries the ticket; the Hub takes the ticket once and allowlists the device key, with no access yet; the plugin pins the Hub. <a href="2026-12-04-gateway-flow-sequence.html#join">Sequence fig. 3</a> <code class="loc">crates/hub/src/machine_join.rs:185</code></p>
+<span class="pill ok">Implemented</span></div></li>
+<li class="step is-done"><span class="no">4</span><div class="sb"><b>Confirm</b>
+<p>both pages show the matching code; the account confirms and picks the lifetime (7, 30, 90, 365 days or never); the Hub creates the access and sends <code>machine-confirmed</code>. <a href="2026-12-04-gateway-flow-sequence.html#join">Sequence fig. 3</a> <code class="loc">crates/hub/src/router.rs:664</code></p>
+<span class="pill ok">Implemented</span></div></li>
+<li class="step is-done"><span class="no">5</span><div class="sb"><b>Open</b>
+<p>a fresh proof (single use within 60 s, or remembered for 10 minutes); <code>enter</code> checks the session, the factor, the proof, the access and the machine and answers 303 with an enter ticket (60 s, once, session and address); the Hub redeems it and sets the machine cookie on <code>/m/&lt;id&gt;/</code>. <a href="2026-12-04-gateway-flow-sequence.html#open">Sequence fig. 4</a> <code class="loc">crates/hub/src/tunnel/enter.rs:71</code></p>
+<span class="pill ok">Implemented</span></div></li>
+<li class="step is-done"><span class="no">6</span><div class="sb"><b>Use</b>
+<p>every request under <code>/m/&lt;id&gt;/</code> is checked again, relayed as an <code>open</code> frame, and replayed by the gate on DSH's loopback listener with the private header that the plugin's provider turns into the owner Peer; answers return without <code>set-cookie</code>. <a href="2026-12-04-gateway-flow-sequence.html#relay">Sequence fig. 5</a> <code class="loc">crates/hub/src/tunnel/relay.rs:98</code></p>
+<span class="pill ok">Implemented</span></div></li>
+<li class="step is-blocked"><span class="no">7</span><div class="sb"><b>End and recover</b>
+<p>expiry, revocation from either side, leave, a Hub restart (memory state lost: enter again) and a tunnel drop (reconnect with backoff); the plugin lacks the revocation frames (R5). <a href="2026-12-04-gateway-flow-sequence.html#revocation">Sequence figs. 7-9</a> <code class="loc">crates/hub/src/tunnel/registry.rs:38</code></p>
+<span class="pill bad">Blocked</span></div></li>
+</ol>
+<p>The main chain across all seven stages is <a href="2026-12-04-gateway-flow-sequence.html#flow">Sequence fig. 1</a>; the refusals a relayed request can meet are <a href="2026-12-04-gateway-flow-sequence.html#refusals">Sequence fig. 6</a>.</p>
+<h3 id="lifetimes">Credentials and lifetimes</h3>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Credential</th>
+<th>Made at</th>
+<th>Lives</th>
+<th>Bound to</th>
+<th>Kept in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hub session cookie (<code>__Host-drc_session</code>)</td>
+<td>Login</td>
+<td>12 h, or 30 d with "Keep me signed in"; no idle timeout</td>
+<td>The account; <strong>not</strong> the address</td>
+<td>SHA-256 in <code>account_sessions</code></td>
+</tr>
+<tr>
+<td>TOTP secret</td>
+<td><code>totp/setup</code>, on at <code>totp/verify</code></td>
+<td>Until turned off (R1)</td>
+<td>The account</td>
+<td><code>accounts</code></td>
+</tr>
+<tr>
+<td>Proof</td>
+<td><code>POST /api/v0/prove</code> with a code</td>
+<td>Single use within 60 s, or 10 min remembered</td>
+<td>Session and address</td>
+<td>Hub memory</td>
+</tr>
+<tr>
+<td>Join ticket</td>
+<td><code>POST /api/v0/machines/join</code></td>
+<td>15 min, one use</td>
+<td>Account and Room</td>
+<td>Hash in <code>machine_join_tickets</code></td>
+</tr>
+<tr>
+<td>Matching code</td>
+<td>Derived from the ticket</td>
+<td>Confirm within 15 min of the take</td>
+<td>The ticket only (R6)</td>
+<td>Not stored</td>
+</tr>
+<tr>
+<td>Device key</td>
+<td>The plugin, at the first join</td>
+<td>Until a revoke or a leave</td>
+<td>The device id <code>dsh-&lt;12 hex&gt;</code></td>
+<td><code>identity.json</code> on the machine; public key in <code>device_allowlist</code></td>
+</tr>
+<tr>
+<td>Hub pin</td>
+<td>The plugin, after the welcome</td>
+<td>Until a leave or a revoke</td>
+<td>The tunnel URL (R7, R11)</td>
+<td><code>hub-pin.json</code></td>
+</tr>
+<tr>
+<td>Access</td>
+<td>Confirmation</td>
+<td>7, 30, 90, 365 days or never</td>
+<td>Account and machine</td>
+<td><code>machine_grants</code>, newest row read per request</td>
+</tr>
+<tr>
+<td>Enter ticket</td>
+<td><code>GET /api/v0/machines/&lt;id&gt;/enter</code></td>
+<td>60 s, one use</td>
+<td>Machine, session and address</td>
+<td>Hub memory</td>
+</tr>
+<tr>
+<td>Machine cookie (<code>drc_machine_session</code>)</td>
+<td>Ticket redeem</td>
+<td>As long as the session (R3); ends at a Hub restart</td>
+<td>Session and address; <code>Path=/m/&lt;id&gt;/</code></td>
+<td>Hub memory</td>
+</tr>
+<tr>
+<td>Private header</td>
+<td>The plugin, per Host process</td>
+<td>The process</td>
+<td>Its exact value</td>
+<td>Plugin memory</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="decisions">
+  <div class="sechead"><span class="no">04</span><h2>04 For You to Decide</h2></div>
+<p>Each question comes from a finding; the full reasoning, locations and costs are in <a href="2026-12-04-gateway-flow-findings.md">the findings</a>.</p>
+<div class="decisions" data-decisions>
+  <div class="decision is-decided" id="q1">
+    <div class="d-head"><span class="qno">Q1</span><b>How may a session turn TOTP off (R1)?</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">Today a session alone can, then enroll a new secret: a stolen cookie is the whole account</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q1" value="a" disabled checked><span class="k">a</span><span class="tx">totp/disable and invitations need a fresh single-use proof</span></label>
+      <label class="opt"><input type="radio" name="q1" value="b" disabled><span class="k">b</span><span class="tx">Remove totp/disable from the web, reset on the Hub host only</span></label>
+      <label class="opt"><input type="radio" name="q1" value="c" disabled><span class="k">c</span><span class="tx">Keep as is</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q2">
+    <div class="d-head"><span class="qno">Q2</span><b>What to do about one origin for the Hub and every machine (R2)?</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">A script in any machine page reaches the Hub API and every opened machine</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q2" value="a" disabled checked><span class="k">a</span><span class="tx">Keep one origin for the first release, state the trust domain, harden with Q1, Q3, Q7</span></label>
+      <label class="opt"><input type="radio" name="q2" value="b" disabled><span class="k">b</span><span class="tx">One port per machine</span></label>
+      <label class="opt"><input type="radio" name="q2" value="c" disabled><span class="k">c</span><span class="tx">One subdomain per machine once a domain exists</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q3">
+    <div class="d-head"><span class="qno">Q3</span><b>How long may a machine cookie live (R3)?</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">It follows the session, up to 30 days, after one proof</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q3" value="a" disabled checked><span class="k">a</span><span class="tx">Cap at 12 hours, then enter again with a proof</span></label>
+      <label class="opt"><input type="radio" name="q3" value="b" disabled><span class="k">b</span><span class="tx">Keep: it follows the session</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q4">
+    <div class="d-head"><span class="qno">Q4</span><b>How does a gate tell a refusal from "try later" (R4)?</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">A database error at hello ends the plugin's gate until DSH restarts</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q4" value="a" disabled checked><span class="k">a</span><span class="tx">The Hub closes with 1013 store_unavailable and the gate ends only on definitive reasons</span></label>
+      <label class="opt"><input type="radio" name="q4" value="b" disabled><span class="k">b</span><span class="tx">The gate retries every refusal with a long backoff</span></label>
+      <label class="opt"><input type="radio" name="q4" value="c" disabled><span class="k">c</span><span class="tx">Keep</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q5">
+    <div class="d-head"><span class="qno">Q5</span><b>What should the matching code identify (R6)?</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">It is the ticket's and rides in the link, so it cannot tell which device joined</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q5" value="a" disabled checked><span class="k">a</span><span class="tx">Derive it from the ticket and the device key, drop it from the link</span></label>
+      <label class="opt"><input type="radio" name="q5" value="b" disabled><span class="k">b</span><span class="tx">Keep it, only drop it from the link</span></label>
+      <label class="opt"><input type="radio" name="q5" value="c" disabled><span class="k">c</span><span class="tx">Keep</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q6">
+    <div class="d-head"><span class="qno">Q6</span><b>How does a machine consent to a Hub at the first join (R7)?</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">Pasting a link gives that Hub owner control without saying so</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q6" value="a" disabled checked><span class="k">a</span><span class="tx">The plugin shows the Hub origin and asks first; a configured hubUrl must match</span></label>
+      <label class="opt"><input type="radio" name="q6" value="b" disabled><span class="k">b</span><span class="tx">Only the hubUrl match</span></label>
+      <label class="opt"><input type="radio" name="q6" value="c" disabled><span class="k">c</span><span class="tx">Keep</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q7">
+    <div class="d-head"><span class="qno">Q7</span><b>Should the relay check the Origin (R9)?</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">The gate rewrites Origin, so DSH's own fence always passes</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q7" value="a" disabled checked><span class="k">a</span><span class="tx">Refuse a non-GET or an upgrade with a foreign Origin</span></label>
+      <label class="opt"><input type="radio" name="q7" value="b" disabled><span class="k">b</span><span class="tx">Keep relying on SameSite=Lax</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q8">
+    <div class="d-head"><span class="qno">Q8</span><b>What does an open page see when the Hub refuses it (R10)?</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">DSH's page does not know the Hub's JSON 401 and 403</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q8" value="a" disabled checked><span class="k">a</span><span class="tx">For an HTML navigation the Hub answers its own page or a redirect to /machines</span></label>
+      <label class="opt"><input type="radio" name="q8" value="b" disabled><span class="k">b</span><span class="tx">Keep JSON everywhere</span></label>
+    </div>
+  </div>
+</div>
+</section>
+<section class="sec" id="scenarios">
+  <div class="sechead"><span class="no">05</span><h2>05 Degradation and Boundaries</h2></div>
+<p>Acceptance entry points for the findings, written for a run on the rig of the simulation record (<code>docs/implement/gateway-local-sim-2026-12-03.md</code>). None was executed; "today" is read from the code.</p>
+<div class="scns">
+  <details class="scn" id="scn-s1" open>
+    <summary><b>S1</b><span>A stolen session and the TOTP</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>An account with TOTP on; its session cookie copied to a second device</dd>
+      <dt>Steps</dt><dd>From the second device: totp/disable, totp/setup, totp/verify, prove, enter</dd>
+      <dt>Expected checks</dt><dd>After Q1: disable answers 403 <code>proof_required</code> and nothing changes. Today the chain succeeds. <a href="2026-12-04-gateway-flow-sequence.html#stolen">Sequence fig. 11</a></dd>
+    </dl>
+  </details>
+  <details class="scn" id="scn-s2">
+    <summary><b>S2</b><span>One machine page reaches another</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>Machines A and B opened once in the same browser</dd>
+      <dt>Steps</dt><dd>In A's page console: <code>fetch('/m/B/...')</code>, then <code>POST /api/v0/totp/disable</code> with <code>x-drc: 1</code></dd>
+      <dt>Expected checks</dt><dd>After Q2: as decided. Today both succeed. <a href="2026-12-04-gateway-flow-sequence.html#one-origin">Sequence fig. 10</a></dd>
+    </dl>
+  </details>
+  <details class="scn" id="scn-s3">
+    <summary><b>S3</b><span>Database gone during a reconnect</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>A joined plugin machine; Hub up</dd>
+      <dt>Steps</dt><dd>Stop PostgreSQL, drop the tunnel (restart nginx), start PostgreSQL after 60 s</dd>
+      <dt>Expected checks</dt><dd>After Q4: the plugin reconnects on its own. Today: <code>offline</code> until DSH restarts. <a href="2026-12-04-gateway-flow-sequence.html#stuck">Sequence fig. 9</a></dd>
+    </dl>
+  </details>
+  <details class="scn" id="scn-s4">
+    <summary><b>S4</b><span>Revoke a plugin machine</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>A joined plugin machine</dd>
+      <dt>Steps</dt><dd>Revoke it on the Hub with a proof</dd>
+      <dt>Expected checks</dt><dd>The page says revoked; key and pin deleted; no reconnect. Today: <code>offline</code>, key and pin kept. <a href="2026-12-04-gateway-flow-sequence.html#revocation">Sequence fig. 7</a></dd>
+    </dl>
+  </details>
+  <details class="scn" id="scn-s5">
+    <summary><b>S5</b><span>Hub restart under an open page</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>A machine page open, its event stream live</dd>
+      <dt>Steps</dt><dd>Restart the Hub</dd>
+      <dt>Expected checks</dt><dd>The stream ends; a page navigation leads back to the Hub (Q8); a new proof and enter restore the page. <a href="2026-12-04-gateway-flow-sequence.html#recovery">Sequence fig. 8</a></dd>
+    </dl>
+  </details>
+  <details class="scn" id="scn-s6">
+    <summary><b>S6</b><span>A network change under an open page</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>A phone with an open machine page</dd>
+      <dt>Steps</dt><dd>Move from Wi-Fi to mobile data</dd>
+      <dt>Expected checks</dt><dd>The next request answers 403 <code>ip_changed</code>; a proof from the new address and enter restore it. <a href="2026-12-04-gateway-flow-sequence.html#refusals">Sequence fig. 6</a></dd>
+    </dl>
+  </details>
+  <details class="scn" id="scn-s7">
+    <summary><b>S7</b><span>A stranger takes the ticket first</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>A leaked link</dd>
+      <dt>Steps</dt><dd>Another device key joins with it before the owner pastes</dd>
+      <dt>Expected checks</dt><dd>The owner's plugin shows <code>bad-ticket</code>; after Q5 the Hub's code differs from anything the plugin shows; reject removes the rows. <a href="2026-12-04-gateway-flow-sequence.html#join">Sequence fig. 3</a></dd>
+    </dl>
+  </details>
+  <details class="scn" id="scn-s8">
+    <summary><b>S8</b><span>The real DSH through the Hub</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>DSH on Windows with the plugin; the Hub behind nginx with TLS</dd>
+      <dt>Steps</dt><dd>Join over <code>wss://</code>, open, chat, upload a file, leave the event stream idle 3 min</dd>
+      <dt>Expected checks</dt><dd>The page works unchanged; no request leaves <code>/m/&lt;id&gt;/</code>; storage of two machines does not mix. <a href="2026-12-04-gateway-flow-sequence.html#relay">Sequence fig. 5</a></dd>
+    </dl>
+  </details>
+</div>
+</section>
+<section class="sec" id="code-examples">
+  <div class="sechead"><span class="no">06</span><h2>06 Interface Summary</h2></div>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Route</th>
+<th>Guard</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sign in</td>
+<td><code>POST /api/v0/login</code></td>
+<td>Body 4 KiB, 10 attempts a minute per address, lockout after 5 failures</td>
+</tr>
+<tr>
+<td>Sign in</td>
+<td><code>POST /api/v0/totp/setup</code>, <code>/verify</code>, <code>/disable</code></td>
+<td>Session, <code>x-drc: 1</code>, Origin; no proof (R1)</td>
+</tr>
+<tr>
+<td>Proof</td>
+<td><code>GET /api/v0/prove/options</code>, <code>POST /api/v0/prove</code></td>
+<td>Session with a factor</td>
+</tr>
+<tr>
+<td>Join</td>
+<td><code>POST /api/v0/machines/join</code>, <code>/join/confirm</code>, <code>/join/reject</code></td>
+<td>Session with a factor, <code>x-drc: 1</code>, Origin</td>
+</tr>
+<tr>
+<td>Open</td>
+<td><code>GET /api/v0/machines/&lt;id&gt;/enter</code></td>
+<td>Session, factor, proof, access, expiry, online</td>
+</tr>
+<tr>
+<td>Use</td>
+<td><code>/m/&lt;id&gt;/...</code></td>
+<td>Machine cookie, factor, access, address, online</td>
+</tr>
+<tr>
+<td>Revoke</td>
+<td><code>POST /api/v0/machines/&lt;id&gt;/grant/revoke</code>, <code>/revoke</code>, <code>/renew</code></td>
+<td>Proof</td>
+</tr>
+<tr>
+<td>Tunnel</td>
+<td><code>GET /tunnel</code> (WebSocket)</td>
+<td>Signed hello, admission, pin, replay cache</td>
+</tr>
+<tr>
+<td>Plugin</td>
+<td><code>/api/dsh-remote-computer/status</code>, <code>/join</code>, <code>/name</code>, <code>/leave</code></td>
+<td>Marker header <code>x-dsh-remote-computer: 1</code> and the server's own Origin</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The join link, the one URL that carries a ticket:</p>
+<div class="code" data-lang="text"><pre><code class="language-text">https://&lt;public IP&gt;/add#ticket=&lt;one-time ticket&gt;&amp;room=&lt;Room&gt;&amp;code=&lt;6 digits&gt;
+</code></pre><button class="copy no-print" type="button" data-copy>Copy</button></div>
+<p>The hello a gate sends at the first join (<code>crates/drc-protocol</code>; the <code>auth</code> members are signed with the device key):</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  "t": "hello",
+  "role": "host",
+  "deviceId": "dsh-&lt;12 hex&gt;",
+  "name": "&lt;machine name&gt;",
+  "room": "Home",
+  "auth": { "kid": "&lt;key id&gt;", "pub": "&lt;Ed25519 public key&gt;", "nonce": "&lt;32 bytes&gt;", "ts": 0, "sig": "&lt;signature&gt;" },
+  "caps": ["drc.pagetunnel.v0"],
+  "join": { "ticket": "&lt;one-time ticket&gt;" }
+}
+</code></pre><button class="copy no-print" type="button" data-copy>Copy</button></div>
+</section>
+<section class="sec" id="status">
+  <div class="sechead"><span class="no">07</span><h2>07 Status and To-Dos</h2></div>
+<ol class="track">
+<li class="done"><b class="id">1</b><span class="name">Hub, web app, Rust gate, plugin on main</span><span class="bar"><i style="width:100%"></i></span><span class="count">100%</span></li>
+<li class="done"><b class="id">2</b><span class="name">Local simulation with the Rust gate and a fake DSH</span><span class="bar"><i style="width:100%"></i></span><span class="count">25 / 25</span></li>
+<li class="later"><b class="id">3</b><span class="name">Owner decisions Q1-Q8</span><span class="bar"><i style="width:100%"></i></span><span class="count">8 / 8</span></li>
+<li class="done"><b class="id">4</b><span class="name">Fixes for R1, R4, R5 and Q1-Q8; documents for Q2, R8, R11, R12</span><span class="bar"><i style="width:100%"></i></span><span class="count">100%</span></li>
+<li class="later"><b class="id">5</b><span class="name">The plugin over TLS against the real DSH (S8)</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">6</b><span class="name">Public deployment</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+</ol>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Status</th>
+<th>Basis or next step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The DSH client asks for relative URLs only</td>
+<td>To verify</td>
+<td>Read from DSH's sources in the final plan (<code>docs/designs/gateway-final-2026-12-03.md</code>) section 2; S8 runs it</td>
+</tr>
+<tr>
+<td>DSH's browser storage with two machines on one origin</td>
+<td>To verify</td>
+<td>R2, item 3; S8</td>
+</tr>
+<tr>
+<td>Let's Encrypt's IP certificate profile and its renewal</td>
+<td>To verify</td>
+<td>R11, against the owner's running setup</td>
+</tr>
+<tr>
+<td>The 25 simulation checks</td>
+<td>Passed historically, not rerun</td>
+<td>The simulation record (<code>docs/implement/gateway-local-sim-2026-12-03.md</code>)</td>
+</tr>
+<tr>
+<td>The plugin's revocation frames</td>
+<td>Settled as required before release</td>
+<td>The final plan (<code>docs/designs/gateway-final-2026-12-03.md</code>) section 8</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+  </main>
+</div>
+<footer class="foot">
+  <span>The gateway line end to end - sign in with TOTP, join with a link, open with a proof, every request re-checked</span><span>Last checked 2026-12-04</span><span>Source file 2026-12-04-gateway-flow-overview.src.md</span>
+</footer>
+<script>
+/* drc-document shared behaviour v2 — build_docs.py inlines this file byte-identical, once per page.
+   Progressive enhancement only: without JS every page stays complete and readable.
+   1. contents: mark the section in view
+   2. print: the toolbar button, and open every <details> while printing
+   3. code: copy buttons
+   4. decisions: remember the reader's picks and build a reply to paste back into the chat
+   Pages are permanently light: nothing here reads or writes a theme preference. */
+(function () {
+  'use strict';
+  var doc = document;
+  function all(selector, root) { return Array.prototype.slice.call((root || doc).querySelectorAll(selector)); }
+  function remember(key, value) {
+    try {
+      if (value === undefined) { return window.localStorage.getItem(key); }
+      if (value === null) { window.localStorage.removeItem(key); } else { window.localStorage.setItem(key, value); }
+    } catch (e) { return null; }
+  }
+
+  /* 1. contents */
+  var links = all('.toc a[href^="#"]');
+  var byId = {};
+  links.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+  var sections = all('main section.sec[id]').filter(function (s) { return byId[s.id]; });
+  var current = null;
+  function mark(link) {
+    if (!link || link === current) { return; }
+    links.forEach(function (a) { a.classList.remove('on'); });
+    link.classList.add('on');
+    current = link;
+  }
+  /* A short last section cannot scroll up into the band, so the end of the page counts as in view. */
+  function atPageEnd() {
+    return window.pageYOffset > 0 && window.innerHeight + window.pageYOffset >= doc.documentElement.scrollHeight - 8;
+  }
+  function markInView(entries) {
+    var last = sections[sections.length - 1];
+    if (atPageEnd() && last) { mark(byId[last.id]); return; }
+    entries.forEach(function (entry) {
+      if (entry.isIntersecting && byId[entry.target.id]) { mark(byId[entry.target.id]); }
+    });
+  }
+  if ('IntersectionObserver' in window && links.length) {
+    var observer = new IntersectionObserver(markInView, { rootMargin: '-10% 0px -70% 0px' });
+    sections.forEach(function (s) { observer.observe(s); });
+    var timer = 0;
+    window.addEventListener('scroll', function () {
+      if (timer) { return; }
+      timer = window.setTimeout(function () { timer = 0; if (atPageEnd()) { markInView([]); } }, 80);
+    }, { passive: true });
+  }
+
+  /* 2. print */
+  var openedForPrint = [];
+  all('[data-print]').forEach(function (button) {
+    button.addEventListener('click', function () { window.print(); });
+  });
+  window.addEventListener('beforeprint', function () {
+    openedForPrint = all('details:not([open])');
+    openedForPrint.forEach(function (d) { d.open = true; });
+  });
+  window.addEventListener('afterprint', function () {
+    openedForPrint.forEach(function (d) { d.open = false; });
+    openedForPrint = [];
+  });
+
+  /* 3. code */
+  function flash(button, text) {
+    var previous = button.textContent;
+    button.textContent = text;
+    button.classList.add('is-done');
+    window.setTimeout(function () { button.textContent = previous; button.classList.remove('is-done'); }, 1400);
+  }
+  function copyText(text, done, fail) {
+    function fallback() {
+      var area = doc.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      doc.body.appendChild(area);
+      area.select();
+      var ok = false;
+      try { ok = doc.execCommand('copy'); } catch (e) { ok = false; }
+      doc.body.removeChild(area);
+      if (ok) { done(); } else { fail(); }
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else { fallback(); }
+  }
+  all('[data-copy]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var box = button.parentNode;
+      var code = box ? box.querySelector('pre > code') : null;
+      copyText(code ? code.textContent : '', function () { flash(button, 'Copied'); }, function () { flash(button, 'Copy failed'); });
+    });
+  });
+
+  /* 4. decisions */
+  all('[data-decisions]').forEach(function (group) {
+    var boxes = all('input[type=radio]', group).filter(function (b) { return !b.disabled; });
+    if (!boxes.length) { return; }
+    var owner = group.closest ? group.closest('[id]') : null;
+    var key = 'drcdoc-decisions:' + location.pathname + '#' + (owner ? owner.id : 'page');
+    var names = [];
+    boxes.forEach(function (b) { if (names.indexOf(b.name) < 0) { names.push(b.name); } });
+    var hint = group.querySelector('.d-hint');
+    function paint() {
+      all('label.opt', group).forEach(function (label) {
+        var input = label.querySelector('input');
+        label.classList.toggle('is-on', !!(input && input.checked));
+      });
+    }
+    function restore() {
+      var saved = {};
+      try { saved = JSON.parse(remember(key) || '{}') || {}; } catch (e) { saved = {}; }
+      boxes.forEach(function (b) { b.checked = String(saved[b.name] || '') === b.value; });
+      paint();
+    }
+    function save() {
+      var data = {};
+      boxes.forEach(function (b) { if (b.checked) { data[b.name] = b.value; } });
+      remember(key, JSON.stringify(data));
+    }
+    function isRecommended(b) {
+      var label = b.parentNode;
+      return !!(label && label.classList && label.classList.contains('is-rec'));
+    }
+    restore();
+    group.addEventListener('change', function () {
+      paint();
+      save();
+      if (hint) { hint.textContent = 'Your picks are saved; copy the reply and paste it back into the chat.'; }
+    });
+    var copy = group.querySelector('[data-copy-decisions]');
+    if (copy) {
+      copy.addEventListener('click', function () {
+        var lines = [];
+        var everyQuestionHasRecommendation = names.every(function (name) {
+          return boxes.some(function (b) { return b.name === name && isRecommended(b); });
+        });
+        names.forEach(function (name) {
+          boxes.forEach(function (b) {
+            if (b.name !== name || !b.checked) { return; }
+            var label = b.parentNode;
+            var text = label ? label.querySelector('.tx') : null;
+            lines.push(name.toUpperCase() + ' (' + b.value + ') ' + (text ? text.textContent : ''));
+          });
+        });
+        var reply = lines.length ? lines.join('; ') : (everyQuestionHasRecommendation ? 'All as recommended.' : '(nothing selected yet)');
+        copyText(reply, function () { flash(copy, 'Reply copied'); }, function () { flash(copy, 'Copy failed'); });
+      });
+    }
+    var reset = group.querySelector('[data-reset-decisions]');
+    if (reset) {
+      reset.addEventListener('click', function () {
+        boxes.forEach(function (b) { b.checked = false; });
+        remember(key, null);
+        paint();
+        if (hint) { hint.textContent = 'Selection cleared; questions without a pick follow the recommendation.'; }
+      });
+    }
+  });
+})();
+</script>
+<script>
+/* drc-document offline code highlighting: Prism 1.30.0, core + JSON + Bash.
+   Upstream: https://github.com/PrismJS/prism/tree/v1.30.0
+   Vendored components below are unmodified; no autoloader or network assets.
+
+MIT LICENSE
+
+Copyright (c) 2012 Lea Verou
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+*/
+var Prism = { manual: true, disableWorkerMessageHandler: true };
+var _self="undefined"!=typeof window?window:"undefined"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope?self:{},Prism=function(e){var n=/(?:^|\s)lang(?:uage)?-([\w-]+)(?=\s|$)/i,t=0,r={},a={manual:e.Prism&&e.Prism.manual,disableWorkerMessageHandler:e.Prism&&e.Prism.disableWorkerMessageHandler,util:{encode:function e(n){return n instanceof i?new i(n.type,e(n.content),n.alias):Array.isArray(n)?n.map(e):n.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\u00a0/g," ")},type:function(e){return Object.prototype.toString.call(e).slice(8,-1)},objId:function(e){return e.__id||Object.defineProperty(e,"__id",{value:++t}),e.__id},clone:function e(n,t){var r,i;switch(t=t||{},a.util.type(n)){case"Object":if(i=a.util.objId(n),t[i])return t[i];for(var l in r={},t[i]=r,n)n.hasOwnProperty(l)&&(r[l]=e(n[l],t));return r;case"Array":return i=a.util.objId(n),t[i]?t[i]:(r=[],t[i]=r,n.forEach((function(n,a){r[a]=e(n,t)})),r);default:return n}},getLanguage:function(e){for(;e;){var t=n.exec(e.className);if(t)return t[1].toLowerCase();e=e.parentElement}return"none"},setLanguage:function(e,t){e.className=e.className.replace(RegExp(n,"gi"),""),e.classList.add("language-"+t)},currentScript:function(){if("undefined"==typeof document)return null;if(document.currentScript&&"SCRIPT"===document.currentScript.tagName)return document.currentScript;try{throw new Error}catch(r){var e=(/at [^(\r\n]*\((.*):[^:]+:[^:]+\)$/i.exec(r.stack)||[])[1];if(e){var n=document.getElementsByTagName("script");for(var t in n)if(n[t].src==e)return n[t]}return null}},isActive:function(e,n,t){for(var r="no-"+n;e;){var a=e.classList;if(a.contains(n))return!0;if(a.contains(r))return!1;e=e.parentElement}return!!t}},languages:{plain:r,plaintext:r,text:r,txt:r,extend:function(e,n){var t=a.util.clone(a.languages[e]);for(var r in n)t[r]=n[r];return t},insertBefore:function(e,n,t,r){var i=(r=r||a.languages)[e],l={};for(var o in i)if(i.hasOwnProperty(o)){if(o==n)for(var s in t)t.hasOwnProperty(s)&&(l[s]=t[s]);t.hasOwnProperty(o)||(l[o]=i[o])}var u=r[e];return r[e]=l,a.languages.DFS(a.languages,(function(n,t){t===u&&n!=e&&(this[n]=l)})),l},DFS:function e(n,t,r,i){i=i||{};var l=a.util.objId;for(var o in n)if(n.hasOwnProperty(o)){t.call(n,o,n[o],r||o);var s=n[o],u=a.util.type(s);"Object"!==u||i[l(s)]?"Array"!==u||i[l(s)]||(i[l(s)]=!0,e(s,t,o,i)):(i[l(s)]=!0,e(s,t,null,i))}}},plugins:{},highlightAll:function(e,n){a.highlightAllUnder(document,e,n)},highlightAllUnder:function(e,n,t){var r={callback:t,container:e,selector:'code[class*="language-"], [class*="language-"] code, code[class*="lang-"], [class*="lang-"] code'};a.hooks.run("before-highlightall",r),r.elements=Array.prototype.slice.apply(r.container.querySelectorAll(r.selector)),a.hooks.run("before-all-elements-highlight",r);for(var i,l=0;i=r.elements[l++];)a.highlightElement(i,!0===n,r.callback)},highlightElement:function(n,t,r){var i=a.util.getLanguage(n),l=a.languages[i];a.util.setLanguage(n,i);var o=n.parentElement;o&&"pre"===o.nodeName.toLowerCase()&&a.util.setLanguage(o,i);var s={element:n,language:i,grammar:l,code:n.textContent};function u(e){s.highlightedCode=e,a.hooks.run("before-insert",s),s.element.innerHTML=s.highlightedCode,a.hooks.run("after-highlight",s),a.hooks.run("complete",s),r&&r.call(s.element)}if(a.hooks.run("before-sanity-check",s),(o=s.element.parentElement)&&"pre"===o.nodeName.toLowerCase()&&!o.hasAttribute("tabindex")&&o.setAttribute("tabindex","0"),!s.code)return a.hooks.run("complete",s),void(r&&r.call(s.element));if(a.hooks.run("before-highlight",s),s.grammar)if(t&&e.Worker){var c=new Worker(a.filename);c.onmessage=function(e){u(e.data)},c.postMessage(JSON.stringify({language:s.language,code:s.code,immediateClose:!0}))}else u(a.highlight(s.code,s.grammar,s.language));else u(a.util.encode(s.code))},highlight:function(e,n,t){var r={code:e,grammar:n,language:t};if(a.hooks.run("before-tokenize",r),!r.grammar)throw new Error('The language "'+r.language+'" has no grammar.');return r.tokens=a.tokenize(r.code,r.grammar),a.hooks.run("after-tokenize",r),i.stringify(a.util.encode(r.tokens),r.language)},tokenize:function(e,n){var t=n.rest;if(t){for(var r in t)n[r]=t[r];delete n.rest}var a=new s;return u(a,a.head,e),o(e,a,n,a.head,0),function(e){for(var n=[],t=e.head.next;t!==e.tail;)n.push(t.value),t=t.next;return n}(a)},hooks:{all:{},add:function(e,n){var t=a.hooks.all;t[e]=t[e]||[],t[e].push(n)},run:function(e,n){var t=a.hooks.all[e];if(t&&t.length)for(var r,i=0;r=t[i++];)r(n)}},Token:i};function i(e,n,t,r){this.type=e,this.content=n,this.alias=t,this.length=0|(r||"").length}function l(e,n,t,r){e.lastIndex=n;var a=e.exec(t);if(a&&r&&a[1]){var i=a[1].length;a.index+=i,a[0]=a[0].slice(i)}return a}function o(e,n,t,r,s,g){for(var f in t)if(t.hasOwnProperty(f)&&t[f]){var h=t[f];h=Array.isArray(h)?h:[h];for(var d=0;d<h.length;++d){if(g&&g.cause==f+","+d)return;var v=h[d],p=v.inside,m=!!v.lookbehind,y=!!v.greedy,k=v.alias;if(y&&!v.pattern.global){var x=v.pattern.toString().match(/[imsuy]*$/)[0];v.pattern=RegExp(v.pattern.source,x+"g")}for(var b=v.pattern||v,w=r.next,A=s;w!==n.tail&&!(g&&A>=g.reach);A+=w.value.length,w=w.next){var P=w.value;if(n.length>e.length)return;if(!(P instanceof i)){var E,S=1;if(y){if(!(E=l(b,A,e,m))||E.index>=e.length)break;var L=E.index,O=E.index+E[0].length,C=A;for(C+=w.value.length;L>=C;)C+=(w=w.next).value.length;if(A=C-=w.value.length,w.value instanceof i)continue;for(var j=w;j!==n.tail&&(C<O||"string"==typeof j.value);j=j.next)S++,C+=j.value.length;S--,P=e.slice(A,C),E.index-=A}else if(!(E=l(b,0,P,m)))continue;L=E.index;var N=E[0],_=P.slice(0,L),M=P.slice(L+N.length),W=A+P.length;g&&W>g.reach&&(g.reach=W);var I=w.prev;if(_&&(I=u(n,I,_),A+=_.length),c(n,I,S),w=u(n,I,new i(f,p?a.tokenize(N,p):N,k,N)),M&&u(n,w,M),S>1){var T={cause:f+","+d,reach:W};o(e,n,t,w.prev,A,T),g&&T.reach>g.reach&&(g.reach=T.reach)}}}}}}function s(){var e={value:null,prev:null,next:null},n={value:null,prev:e,next:null};e.next=n,this.head=e,this.tail=n,this.length=0}function u(e,n,t){var r=n.next,a={value:t,prev:n,next:r};return n.next=a,r.prev=a,e.length++,a}function c(e,n,t){for(var r=n.next,a=0;a<t&&r!==e.tail;a++)r=r.next;n.next=r,r.prev=n,e.length-=a}if(e.Prism=a,i.stringify=function e(n,t){if("string"==typeof n)return n;if(Array.isArray(n)){var r="";return n.forEach((function(n){r+=e(n,t)})),r}var i={type:n.type,content:e(n.content,t),tag:"span",classes:["token",n.type],attributes:{},language:t},l=n.alias;l&&(Array.isArray(l)?Array.prototype.push.apply(i.classes,l):i.classes.push(l)),a.hooks.run("wrap",i);var o="";for(var s in i.attributes)o+=" "+s+'="'+(i.attributes[s]||"").replace(/"/g,"&quot;")+'"';return"<"+i.tag+' class="'+i.classes.join(" ")+'"'+o+">"+i.content+"</"+i.tag+">"},!e.document)return e.addEventListener?(a.disableWorkerMessageHandler||e.addEventListener("message",(function(n){var t=JSON.parse(n.data),r=t.language,i=t.code,l=t.immediateClose;e.postMessage(a.highlight(i,a.languages[r],r)),l&&e.close()}),!1),a):a;var g=a.util.currentScript();function f(){a.manual||a.highlightAll()}if(g&&(a.filename=g.src,g.hasAttribute("data-manual")&&(a.manual=!0)),!a.manual){var h=document.readyState;"loading"===h||"interactive"===h&&g&&g.defer?document.addEventListener("DOMContentLoaded",f):window.requestAnimationFrame?window.requestAnimationFrame(f):window.setTimeout(f,16)}return a}(_self);"undefined"!=typeof module&&module.exports&&(module.exports=Prism),"undefined"!=typeof global&&(global.Prism=Prism);
+Prism.languages.json={property:{pattern:/(^|[^\\])"(?:\\.|[^\\"\r\n])*"(?=\s*:)/,lookbehind:!0,greedy:!0},string:{pattern:/(^|[^\\])"(?:\\.|[^\\"\r\n])*"(?!\s*:)/,lookbehind:!0,greedy:!0},comment:{pattern:/\/\/.*|\/\*[\s\S]*?(?:\*\/|$)/,greedy:!0},number:/-?\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/i,punctuation:/[{}[\],]/,operator:/:/,boolean:/\b(?:false|true)\b/,null:{pattern:/\bnull\b/,alias:"keyword"}},Prism.languages.webmanifest=Prism.languages.json;
+!function(e){var t="\\b(?:BASH|BASHOPTS|BASH_ALIASES|BASH_ARGC|BASH_ARGV|BASH_CMDS|BASH_COMPLETION_COMPAT_DIR|BASH_LINENO|BASH_REMATCH|BASH_SOURCE|BASH_VERSINFO|BASH_VERSION|COLORTERM|COLUMNS|COMP_WORDBREAKS|DBUS_SESSION_BUS_ADDRESS|DEFAULTS_PATH|DESKTOP_SESSION|DIRSTACK|DISPLAY|EUID|GDMSESSION|GDM_LANG|GNOME_KEYRING_CONTROL|GNOME_KEYRING_PID|GPG_AGENT_INFO|GROUPS|HISTCONTROL|HISTFILE|HISTFILESIZE|HISTSIZE|HOME|HOSTNAME|HOSTTYPE|IFS|INSTANCE|JOB|LANG|LANGUAGE|LC_ADDRESS|LC_ALL|LC_IDENTIFICATION|LC_MEASUREMENT|LC_MONETARY|LC_NAME|LC_NUMERIC|LC_PAPER|LC_TELEPHONE|LC_TIME|LESSCLOSE|LESSOPEN|LINES|LOGNAME|LS_COLORS|MACHTYPE|MAILCHECK|MANDATORY_PATH|NO_AT_BRIDGE|OLDPWD|OPTERR|OPTIND|ORBIT_SOCKETDIR|OSTYPE|PAPERSIZE|PATH|PIPESTATUS|PPID|PS1|PS2|PS3|PS4|PWD|RANDOM|REPLY|SECONDS|SELINUX_INIT|SESSION|SESSIONTYPE|SESSION_MANAGER|SHELL|SHELLOPTS|SHLVL|SSH_AUTH_SOCK|TERM|UID|UPSTART_EVENTS|UPSTART_INSTANCE|UPSTART_JOB|UPSTART_SESSION|USER|WINDOWID|XAUTHORITY|XDG_CONFIG_DIRS|XDG_CURRENT_DESKTOP|XDG_DATA_DIRS|XDG_GREETER_DATA_DIR|XDG_MENU_PREFIX|XDG_RUNTIME_DIR|XDG_SEAT|XDG_SEAT_PATH|XDG_SESSION_DESKTOP|XDG_SESSION_ID|XDG_SESSION_PATH|XDG_SESSION_TYPE|XDG_VTNR|XMODIFIERS)\\b",a={pattern:/(^(["']?)\w+\2)[ \t]+\S.*/,lookbehind:!0,alias:"punctuation",inside:null},n={bash:a,environment:{pattern:RegExp("\\$"+t),alias:"constant"},variable:[{pattern:/\$?\(\([\s\S]+?\)\)/,greedy:!0,inside:{variable:[{pattern:/(^\$\(\([\s\S]+)\)\)/,lookbehind:!0},/^\$\(\(/],number:/\b0x[\dA-Fa-f]+\b|(?:\b\d+(?:\.\d*)?|\B\.\d+)(?:[Ee]-?\d+)?/,operator:/--|\+\+|\*\*=?|<<=?|>>=?|&&|\|\||[=!+\-*/%<>^&|]=?|[?~:]/,punctuation:/\(\(?|\)\)?|,|;/}},{pattern:/\$\((?:\([^)]+\)|[^()])+\)|`[^`]+`/,greedy:!0,inside:{variable:/^\$\(|^`|\)$|`$/}},{pattern:/\$\{[^}]+\}/,greedy:!0,inside:{operator:/:[-=?+]?|[!\/]|##?|%%?|\^\^?|,,?/,punctuation:/[\[\]]/,environment:{pattern:RegExp("(\\{)"+t),lookbehind:!0,alias:"constant"}}},/\$(?:\w+|[#?*!@$])/],entity:/\\(?:[abceEfnrtv\\"]|O?[0-7]{1,3}|U[0-9a-fA-F]{8}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{1,2})/};e.languages.bash={shebang:{pattern:/^#!\s*\/.*/,alias:"important"},comment:{pattern:/(^|[^"{\\$])#.*/,lookbehind:!0},"function-name":[{pattern:/(\bfunction\s+)[\w-]+(?=(?:\s*\(?:\s*\))?\s*\{)/,lookbehind:!0,alias:"function"},{pattern:/\b[\w-]+(?=\s*\(\s*\)\s*\{)/,alias:"function"}],"for-or-select":{pattern:/(\b(?:for|select)\s+)\w+(?=\s+in\s)/,alias:"variable",lookbehind:!0},"assign-left":{pattern:/(^|[\s;|&]|[<>]\()\w+(?:\.\w+)*(?=\+?=)/,inside:{environment:{pattern:RegExp("(^|[\\s;|&]|[<>]\\()"+t),lookbehind:!0,alias:"constant"}},alias:"variable",lookbehind:!0},parameter:{pattern:/(^|\s)-{1,2}(?:\w+:[+-]?)?\w+(?:\.\w+)*(?=[=\s]|$)/,alias:"variable",lookbehind:!0},string:[{pattern:/((?:^|[^<])<<-?\s*)(\w+)\s[\s\S]*?(?:\r?\n|\r)\2/,lookbehind:!0,greedy:!0,inside:n},{pattern:/((?:^|[^<])<<-?\s*)(["'])(\w+)\2\s[\s\S]*?(?:\r?\n|\r)\3/,lookbehind:!0,greedy:!0,inside:{bash:a}},{pattern:/(^|[^\\](?:\\\\)*)"(?:\\[\s\S]|\$\([^)]+\)|\$(?!\()|`[^`]+`|[^"\\`$])*"/,lookbehind:!0,greedy:!0,inside:n},{pattern:/(^|[^$\\])'[^']*'/,lookbehind:!0,greedy:!0},{pattern:/\$'(?:[^'\\]|\\[\s\S])*'/,greedy:!0,inside:{entity:n.entity}}],environment:{pattern:RegExp("\\$?"+t),alias:"constant"},variable:n.variable,function:{pattern:/(^|[\s;|&]|[<>]\()(?:add|apropos|apt|apt-cache|apt-get|aptitude|aspell|automysqlbackup|awk|basename|bash|bc|bconsole|bg|bzip2|cal|cargo|cat|cfdisk|chgrp|chkconfig|chmod|chown|chroot|cksum|clear|cmp|column|comm|composer|cp|cron|crontab|csplit|curl|cut|date|dc|dd|ddrescue|debootstrap|df|diff|diff3|dig|dir|dircolors|dirname|dirs|dmesg|docker|docker-compose|du|egrep|eject|env|ethtool|expand|expect|expr|fdformat|fdisk|fg|fgrep|file|find|fmt|fold|format|free|fsck|ftp|fuser|gawk|git|gparted|grep|groupadd|groupdel|groupmod|groups|grub-mkconfig|gzip|halt|head|hg|history|host|hostname|htop|iconv|id|ifconfig|ifdown|ifup|import|install|ip|java|jobs|join|kill|killall|less|link|ln|locate|logname|logrotate|look|lpc|lpr|lprint|lprintd|lprintq|lprm|ls|lsof|lynx|make|man|mc|mdadm|mkconfig|mkdir|mke2fs|mkfifo|mkfs|mkisofs|mknod|mkswap|mmv|more|most|mount|mtools|mtr|mutt|mv|nano|nc|netstat|nice|nl|node|nohup|notify-send|npm|nslookup|op|open|parted|passwd|paste|pathchk|ping|pkill|pnpm|podman|podman-compose|popd|pr|printcap|printenv|ps|pushd|pv|quota|quotacheck|quotactl|ram|rar|rcp|reboot|remsync|rename|renice|rev|rm|rmdir|rpm|rsync|scp|screen|sdiff|sed|sendmail|seq|service|sftp|sh|shellcheck|shuf|shutdown|sleep|slocate|sort|split|ssh|stat|strace|su|sudo|sum|suspend|swapon|sync|sysctl|tac|tail|tar|tee|time|timeout|top|touch|tr|traceroute|tsort|tty|umount|uname|unexpand|uniq|units|unrar|unshar|unzip|update-grub|uptime|useradd|userdel|usermod|users|uudecode|uuencode|v|vcpkg|vdir|vi|vim|virsh|vmstat|wait|watch|wc|wget|whereis|which|who|whoami|write|xargs|xdg-open|yarn|yes|zenity|zip|zsh|zypper)(?=$|[)\s;|&])/,lookbehind:!0},keyword:{pattern:/(^|[\s;|&]|[<>]\()(?:case|do|done|elif|else|esac|fi|for|function|if|in|select|then|until|while)(?=$|[)\s;|&])/,lookbehind:!0},builtin:{pattern:/(^|[\s;|&]|[<>]\()(?:\.|:|alias|bind|break|builtin|caller|cd|command|continue|declare|echo|enable|eval|exec|exit|export|getopts|hash|help|let|local|logout|mapfile|printf|pwd|read|readarray|readonly|return|set|shift|shopt|source|test|times|trap|type|typeset|ulimit|umask|unalias|unset)(?=$|[)\s;|&])/,lookbehind:!0,alias:"class-name"},boolean:{pattern:/(^|[\s;|&]|[<>]\()(?:false|true)(?=$|[)\s;|&])/,lookbehind:!0},"file-descriptor":{pattern:/\B&\d\b/,alias:"important"},operator:{pattern:/\d?<>|>\||\+=|=[=~]?|!=?|<<[<-]?|[&\d]?>>|\d[<>]&?|[<>][&=]?|&[>&]?|\|[&|]?/,inside:{"file-descriptor":{pattern:/^\d/,alias:"important"}}},punctuation:/\$?\(\(?|\)\)?|\.\.|[{}[\];\\]/,number:{pattern:/(^|\s)(?:[1-9]\d*|0)(?:[.,]\d+)?\b/,lookbehind:!0}},a.inside=e.languages.bash;for(var s=["comment","function-name","for-or-select","assign-left","parameter","string","environment","function","keyword","builtin","boolean","file-descriptor","operator","punctuation","number"],o=n.variable[1].inside,i=0;i<s.length;i++)o[s[i]]=e.languages.bash[s[i]];e.languages.sh=e.languages.bash,e.languages.shell=e.languages.bash}(Prism);
+
+(function () {
+  // Run synchronously at the end of the document; only block code is highlighted.
+  Prism.languages.curl = Prism.languages.bash;
+  Prism.hooks.add("before-insert", function (env) {
+    if (env.language !== "json") return;
+    // Decorate leading whitespace without parsing or rewriting JSON values.
+    env.highlightedCode = env.highlightedCode.replace(/(^|\n)([ \t]+)/g, '$1<span class="json-indent">$2</span>');
+  });
+  Prism.hooks.add("after-highlight", function (env) {
+    if (env.language !== "json") return;
+    var depth = 0;
+    env.element.querySelectorAll(".token.punctuation").forEach(function (token) {
+      var text = token.textContent;
+      if (text.length !== 1 || "{}[]".indexOf(text) === -1) return;
+      var closing = text === "}" || text === "]";
+      if (closing) depth = Math.max(0, depth - 1);
+      token.classList.add("json-bracket", "json-depth-" + (depth % 3));
+      if (!closing) depth += 1;
+    });
+  });
+  if (typeof document === "undefined") return;
+  document.querySelectorAll("pre > code").forEach(function (code) {
+    var language = Prism.util.getLanguage(code);
+    if (["json", "bash", "sh", "shell", "curl"].indexOf(language) !== -1) {
+      Prism.highlightElement(code, false);
+    }
+  });
+})();
+</script>
+</body>
+</html>

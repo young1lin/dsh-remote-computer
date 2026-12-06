@@ -1,0 +1,36 @@
+# Recipe only: not executed. Caddy terminates TLS for the Hub on a LAN name and proxies to
+# the Hub, which is bound to 127.0.0.1:50590 (deploy/hub.service). Browsers open
+#   https://hub.lan.example/        (the Hub's web app; a machine's page under /m/<machine-id>/)
+# and the gate of each machine (the DSH plugin) dials, outbound only,
+#   wss://hub.lan.example/tunnel
+# The Hub's plain http:// port is never exposed on the LAN.
+#
+# The LAN name has no public certificate: `tls internal` makes Caddy issue one from its
+# local CA, and every browser has to trust that CA once (`caddy trust` on the client, or the
+# root certificate from Caddy's data directory imported by hand). The name is also what lets the
+# Hub offer passkeys: a browser refuses an IP literal as the relying party id. TLS protects the
+# transport only; the Hub itself terminates the page traffic and reads it in clear.
+
+hub.lan.example {
+    tls internal
+
+    # The WebSockets (a page's own stream, the gate's /tunnel) pass through Caddy by default. The
+    # zero timeouts keep an idle socket open: liveness is the Hub's own job (a tunnel ping every
+    # 15 s, closed after two missed pongs).
+    reverse_proxy 127.0.0.1:50590 {
+        transport http {
+            read_timeout 0
+            write_timeout 0
+        }
+    }
+
+    # Access log of request lines only (no body): the Hub's frames are WebSocket traffic and
+    # never logged here. The enter ticket (?ticket=) is single-use and spent by the request that
+    # carries it.
+    log {
+        output file /var/log/caddy/hub.access.log {
+            roll_size 16MiB
+            roll_keep 4
+        }
+    }
+}

@@ -1,0 +1,54 @@
+{
+  "name": "@dsh-remote-computer/plugin",
+  "version": "0.1.0",
+  "description": "DSH Remote Computer plugin: join this machine to the Hub with a one-time link and relay this DSH's own web page through the Hub",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "author": "young1lin",
+  "main": "./dist/bundle/index.js",
+  "exports": {
+    ".": "./dist/bundle/index.js",
+    "./client": "./dist/bundle/client.cjs",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "engines": {
+    "dsh": ">0.2.1"
+  },
+  "files": [
+    "dist/bundle",
+    "cordis.patch.yml",
+    "icon.svg"
+  ],
+  "icon": "./icon.svg",
+  "scripts": {
+    "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\"",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json",
+    "build": "pnpm clean && pnpm typecheck && node scripts/bundle-plugin.mjs",
+    "test": "node --test --test-timeout=30000 tests/*.test.mjs",
+    "check": "pnpm typecheck && pnpm test && node scripts/bundle-plugin.mjs",
+    "pack:tgz": "pnpm build && pnpm pack --pack-destination ../../.local/dist"
+  },
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "~3.19.0",
+    "@dsh-remote-computer/gate": "link:../drc-gate",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.0"
+  },
+  "packageManager": "pnpm@11.24.0",
+  "dependencies": {
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0"
+  }
+}

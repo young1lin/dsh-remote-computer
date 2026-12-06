@@ -1,0 +1,34 @@
+{
+  "protocol": "page-tunnel/0",
+  "note": "The matching code of a join (contract: 'Confirmation by matching code', Q5 of the 2026-12-04 flow review): the first 3 bytes of SHA-256('drc-match-code/1' || SHA-256(ticket UTF-8) || the device's 32-byte Ed25519 public key) as a big-endian integer, modulo 1000000, zero-padded to six digits. Computed with Node's crypto on 2026-12-04; the Hub and the Rust gate (page_tunnel::join) and the TypeScript gate (match-code.ts) are tested against it.",
+  "cases": [
+    {
+      "note": "a ticket of 43 A, key of 0x11 bytes",
+      "ticket": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "publicKeyHex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "ticketSha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a",
+      "code": "406480"
+    },
+    {
+      "note": "the same ticket, another device key: another code",
+      "ticket": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "publicKeyHex": "2222222222222222222222222222222222222222222222222222222222222222",
+      "ticketSha256": "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a",
+      "code": "868742"
+    },
+    {
+      "note": "another ticket, the first key",
+      "ticket": "0000000000000000000000000000000000000000000",
+      "publicKeyHex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "ticketSha256": "b918b22a1581fedd39058065f00e6aad35bd561f20257151131a1ddcd21803de",
+      "code": "119040"
+    },
+    {
+      "note": "a ticket of mixed base64url, key bytes 0..31",
+      "ticket": "kM7xQ2vN9pL4rT8wY3zA6bC1dE5fG0hJ2kL9mN3oP7u",
+      "publicKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "ticketSha256": "48230ae59ae7edd7b39b612725aa9b96a0f56617b67ba8588ad7985262dff8e0",
+      "code": "306225"
+    }
+  ]
+}

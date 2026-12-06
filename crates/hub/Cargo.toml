@@ -1,0 +1,63 @@
+[package]
+name = "dsh-remote-hub"
+description = "DSH Remote Computer Hub: the auth gateway of 2026-12-03 (accounts with a second factor, sessions, machine allowlist and grants, join and enter tickets) and the page tunnel to a machine's DSH"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+drc-protocol = { path = "../drc-protocol" }
+# page-tunnel/0 (protocol/page-tunnel-v0.md): the frames the /tunnel endpoint and a machine's gate
+# exchange to relay the official DSH page. The Hub keeps every use in src/tunnel/.
+page-tunnel = { path = "../page-tunnel" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
+bytes = "1"
+# page-tunnel/0: the stream and sink halves of a relayed WebSocket (axum's WebSocket is a Stream
+# and a Sink) and the request body pump.
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+axum = { version = "0.8", features = ["ws"] }
+serde = { version = "1", features = ["derive"] }
+# preserve_order: relayed frames keep their arrival key order (the Hub only appends its own
+# fields). Declared here, not inherited from a sibling crate's feature unification.
+serde_json = { version = "1", features = ["preserve_order"] }
+# The hello credential: Ed25519 (the device identity keys) and the base64url decoding of its
+# fields; the same crates and versions as the gate's client core.
+ed25519-dalek = "2"
+base64 = "0.22"
+# Optional PostgreSQL persistence (DRC_PG_URL): async driver, the sqlx connection pool
+# (sqlx 0.8 no longer uses deadpool), embedded migrations, jsonb support. No TLS on the
+# loopback connection.
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-none", "postgres", "migrate", "macros", "json"] }
+# SHA-256 of the session cookie values (sessions.rs) and the machine grant proofs.
+sha2 = "0.10"
+# TOTP (RFC 6238), the second factor of the password login: HMAC-SHA1 from the same RustCrypto
+# family as sha2. The base32 of the secret is encoded here (src/totp.rs), no dependency.
+hmac = "0.12"
+sha1 = "0.10"
+# Argon2id password hashes of Hub accounts, the OS CSPRNG for cookie values, and the echo-free
+# password prompt of `account add`.
+argon2 = "0.5"
+rand = "0.8"
+rpassword = "7"
+# Stage S-A (passkeys on the web, 2026-12-02): the maintained WebAuthn relying-party crate, the
+# facade over webauthn-rs-core 0.6.2 (RustCrypto since 0.6, no OpenSSL). The Hub requests no
+# attestation, so the attestation parser is left off; the algorithms are the crate's secure set
+# (ES256, ES384, RS256, EdDSA). webauthn-rs-core is pinned to the facade's exact version for the
+# Credential type the facade hides behind a "danger" feature.
+webauthn-rs = { version = "0.6.2", default-features = false, features = ["conditional-ui"] }
+webauthn-rs-core = "=0.6.2"
+
+[dev-dependencies]
+# F-15 S1 (tests/accounts.rs): oneshot drives the router in-process. The tower axum 0.8 builds
+# on; already locked, no second version.
+tower = "0.5"
+# tests/admission.rs and tests/tunnel.rs: a raw WebSocket client for the /tunnel admission cases
+# against the served router.
+tokio-tungstenite = "0.28"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# S-A (tests/passkeys.rs): the crate's soft authenticator (SoftPasskey, feature "softpasskey")
+# registers and asserts in-process. Test-only: it is a non-resident ES256 software passkey that
+# needs the Hub's resident-key request relaxed, so the live check covers that request instead.
+webauthn-authenticator-rs = { version = "=0.6.2", default-features = false, features = ["softpasskey"] }

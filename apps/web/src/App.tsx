@@ -1,0 +1,77 @@
+import { useEffect } from 'react';
+import { AdminActivityPage } from './pages/Activity';
+import { AddMachinePage, PluginLinkPage, takeJoinLink } from './pages/AddMachine';
+import { LoginPage } from './pages/Login';
+import { MachinesPage } from './pages/Machines';
+import { RegisterPage } from './pages/Register';
+import { SecurityPage } from './pages/Security';
+import { TwoStepNotice } from './pages/TwoStepNotice';
+import { UsersPage } from './pages/Users';
+import { useSession } from './session';
+import type { SignedIn } from './session';
+import { classifyTransport } from './transport';
+import { LoopbackBadge } from './Shell';
+
+const transport = classifyTransport(window.location);
+
+// A join link opened in a browser (/add#ticket=...) is read here, once, before anything else: the ticket is
+// taken out of the address bar, and the app answers with the page that says where the link goes, without a
+// session and without a call to the Hub.
+const joinLink = takeJoinLink(window.location, window.history);
+
+export function App() {
+  if (joinLink) return <PluginLinkPage />;
+  return <Routes />;
+}
+
+function Routes() {
+  const { session, refresh } = useSession();
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  const anonymous = session.state === 'anonymous';
+
+  // The app's own routes: /login and /register for an anonymous visitor, /machines (and /), /add and /security
+  // for a session, and /users and /activity for an administrator. A machine's own page is reached through the Hub's
+  // /m/<machine-id>/ prefix, not here; every other path is the plain "no page" answer.
+  useEffect(() => {
+    if (session.state === 'loading') return;
+    if (path === '/login' && session.state === 'signed-in') window.location.replace('/machines');
+    if (path !== '/login' && path !== '/register' && anonymous) window.location.replace('/login');
+  }, [path, session.state, anonymous]);
+
+  if (session.state === 'loading') {
+    return <main className="shell boot"><p className="muted">Loading…</p></main>;
+  }
+  if (path === '/register') {
+    return <RegisterPage transport={transport} />;
+  }
+  if (path === '/login' || anonymous) {
+    return <LoginPage transport={transport} onSignedIn={refresh} />;
+  }
+  if (path === '/security') {
+    return <SecurityPage transport={transport} session={session} onSignedOut={refresh} onChanged={refresh} />;
+  }
+  // No second factor yet: every other page is the notice that asks for one (owner rule of 2026-12-03 20:35).
+  // The Hub refuses those pages' data anyway, so the page is not mounted at all.
+  const admin = session.whoami.admin;
+  if (!session.whoami.secondFactorOn && (path === '/machines' || path === '/' || path === '/add' || ((path === '/users' || path === '/activity') && admin))) {
+    const props = { session: session as SignedIn, transport, onSignedOut: refresh };
+    if (path === '/users') return <TwoStepNotice {...props} page="users" title="Users" />;
+    if (path === '/activity') return <TwoStepNotice {...props} page="activity" title="Activity" />;
+    if (path === '/add') return <TwoStepNotice {...props} page="add" title="Add a machine" />;
+    return <TwoStepNotice {...props} page="machines" title="Machines" intro={<LoopbackBadge transport={transport} />} />;
+  }
+  const page = { transport, session, onSignedOut: refresh, onChanged: refresh };
+  if (path === '/users' && admin) {
+    return <UsersPage {...page} />;
+  }
+  if (path === '/activity' && admin) {
+    return <AdminActivityPage {...page} />;
+  }
+  if (path === '/add') {
+    return <AddMachinePage {...page} />;
+  }
+  if (path === '/machines' || path === '/') {
+    return <MachinesPage {...page} />;
+  }
+  return <main className="shell boot"><p className="muted">There is no page at {path}.</p></main>;
+}

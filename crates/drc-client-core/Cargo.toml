@@ -1,0 +1,25 @@
+# drc-client-core: the device identity store and the hello credential of a tunnel gate.
+[package]
+name = "drc-client-core"
+description = "The client core of a tunnel gate: the device identity store and the hello credential it signs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+drc-protocol = { path = "../drc-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.22"
+# The Ed25519 device key a hello is signed with (the same crate and version as the Hub).
+ed25519-dalek = "2"
+# The OS CSPRNG of a credential nonce and of a minted identity.
+rand = "0.8"
+sha2 = "0.10"
+# `Identity::dh_secret` reads the X25519 field of the stored file format.
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[dev-dependencies]
+tempfile = "3"

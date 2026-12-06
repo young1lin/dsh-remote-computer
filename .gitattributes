@@ -1,0 +1,3 @@
+# Text files are UTF-8 with LF on every platform (docs, skills, config).
+* text=auto eol=lf
+

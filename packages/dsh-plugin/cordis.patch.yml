@@ -1,0 +1,10 @@
+# Default row the plugin ships with; a profile's own cordis.patch.yml overrides these values.
+#
+# `name` must be the full package name: the Loader resolves the module by it. `id` is the
+# runtime row id and is deliberately separate from the package name. No `inject` gate is
+# written here on purpose: the plugin declares its required services on the module itself.
+- insert:
+    - id: dsh-remote-computer
+      name: '@dsh-remote-computer/plugin'
+      config:
+        enabled: true

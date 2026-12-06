@@ -1,0 +1,34 @@
+{
+  "name": "@dsh-remote-computer/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Hub's web app (the gateway line of 2026-12-03): sign in with a Hub account and a second factor, add a machine with a one-time link, and open a machine through the Hub; served by the Rust Hub from its own origin",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "author": "young1lin",
+  "packageManager": "pnpm@11.24.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "pnpm typecheck && vite build",
+    "preview": "vite preview",
+    "test": "node --test src/*.test.ts"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.3.0"
+  }
+}

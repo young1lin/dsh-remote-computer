@@ -1,0 +1,24 @@
+{
+  "name": "@dsh-remote-computer/client-ts",
+  "version": "0.1.0",
+  "description": "The TypeScript shared core of the gateway line (docs/designs/gateway-final-2026-12-03.md), kept for the page-tunnel gate library (packages/drc-gate): the device key, its codecs and the signed hello credential",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "young1lin",
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "packageManager": "pnpm@11.24.0",
+  "dependencies": {
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  }
+}

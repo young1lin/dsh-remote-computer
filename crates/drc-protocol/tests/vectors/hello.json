@@ -1,0 +1,134 @@
+{
+  "frameType": "hello",
+  "note": "The hello of a tunnel connection, checked by crates/drc-protocol/tests/vectors.rs through parse_frame and parse_hello. A case is \"ok\" or the exact {code, message} the Hub answers.",
+  "cases": [
+    {
+      "name": "a gate's hello with a credential and caps",
+      "frame": {
+        "t": "hello",
+        "role": "host",
+        "deviceId": "dev-1",
+        "name": "Studio PC",
+        "room": "home",
+        "caps": [
+          "drc.pagetunnel.v0"
+        ],
+        "auth": {
+          "keyId": "identity-1",
+          "pub": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+          "sig": "no63v-4eML7DqJqTgvDJYDh9ME60rOh1sUGIaPgddeIUmPyFCuJ0r3YO8ncKuvQatRKtR92f_L8q9jKyDrc_BQ",
+          "ts": 1700000000000,
+          "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        }
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "a plain hello",
+      "frame": {
+        "t": "hello",
+        "role": "ctrl",
+        "deviceId": "dev-2",
+        "room": "home"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "role unknown",
+      "frame": {
+        "t": "hello",
+        "role": "admin",
+        "deviceId": "dev-2",
+        "room": "home"
+      },
+      "expect": {
+        "code": "bad_message",
+        "message": "hello.role must be \"host\", \"ctrl\" or \"both\""
+      }
+    },
+    {
+      "name": "role missing",
+      "frame": {
+        "t": "hello",
+        "deviceId": "dev-2",
+        "room": "home"
+      },
+      "expect": {
+        "code": "bad_message",
+        "message": "hello.role must be \"host\", \"ctrl\" or \"both\""
+      }
+    },
+    {
+      "name": "device missing",
+      "frame": {
+        "t": "hello",
+        "role": "ctrl",
+        "room": "home"
+      },
+      "expect": {
+        "code": "bad_message",
+        "message": "hello.deviceId must be a non-empty string"
+      }
+    },
+    {
+      "name": "room missing",
+      "frame": {
+        "t": "hello",
+        "role": "ctrl",
+        "deviceId": "dev-2"
+      },
+      "expect": {
+        "code": "room_required",
+        "message": "hello.room must be a non-empty string"
+      }
+    },
+    {
+      "name": "a padded public key",
+      "frame": {
+        "t": "hello",
+        "role": "host",
+        "deviceId": "dev-1",
+        "room": "home",
+        "auth": {
+          "keyId": "identity-1",
+          "pub": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+          "sig": "no63v-4eML7DqJqTgvDJYDh9ME60rOh1sUGIaPgddeIUmPyFCuJ0r3YO8ncKuvQatRKtR92f_L8q9jKyDrc_BQ",
+          "ts": 1700000000000,
+          "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        }
+      },
+      "expect": {
+        "code": "bad_message",
+        "message": "hello.auth.pub must be unpadded base64url of a 32-byte Ed25519 public key"
+      }
+    },
+    {
+      "name": "a duplicate capability",
+      "frame": {
+        "t": "hello",
+        "role": "host",
+        "deviceId": "dev-1",
+        "room": "home",
+        "caps": [
+          "drc.pagetunnel.v0",
+          "drc.pagetunnel.v0"
+        ]
+      },
+      "expect": {
+        "code": "bad_message",
+        "message": "hello.caps items must be unique"
+      }
+    },
+    {
+      "name": "not an object",
+      "frame": [
+        1,
+        2
+      ],
+      "expect": {
+        "code": "bad_message",
+        "message": "frame must be a JSON object with a string \"t\""
+      }
+    }
+  ]
+}

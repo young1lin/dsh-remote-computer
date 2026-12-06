@@ -1,0 +1,47 @@
+[package]
+name = "dsh-gate"
+description = "The machine side of page-tunnel/0: launches DSH on loopback, holds its launch token and cookie, and serves the Hub's tunnel"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+# The binary: `dsh-gate start` (launch DSH and serve the Hub's tunnel) and `dsh-gate proxy`
+# (the loopback reverse proxy alone).
+name = "dsh-gate"
+path = "src/main.rs"
+
+[dependencies]
+page-tunnel = { path = "../page-tunnel" }
+drc-client-core = { path = "../drc-client-core" }
+# The hello the gate sends is the plugin Host's: `Role`, and in the tests the Hub's own
+# `parse_hello`, so the fake Hub admits the gate exactly as the real one does.
+drc-protocol = { path = "../drc-protocol" }
+# io-std: the binary's control channel is stdin.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "process", "io-util", "io-std"] }
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+# server: the loopback listener; client: the requests to DSH; http1 only (DSH speaks HTTP/1.1).
+hyper = { version = "1", features = ["http1", "client", "server"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+tokio-tungstenite = "0.28"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+clap = { version = "4", features = ["derive"] }
+# A fresh Sec-WebSocket-Key for the DSH handshake when the browser's key did not travel.
+base64 = "0.22"
+rand = "0.8"
+
+[dev-dependencies]
+# The fake DSH of the proxy tests: an HTML page, POST APIs with the Origin check, body echo,
+# a WebSocket echo, Set-Cookie on /?token= and 401 without the cookie.
+axum = { version = "0.8", features = ["ws"] }
+tower = "0.5"
+tempfile = "3"
+# The fake DSH derives its cookie name from the Host like the real one does.
+sha2 = "0.10"

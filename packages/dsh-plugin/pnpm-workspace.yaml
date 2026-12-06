@@ -1,0 +1,5 @@
+# pnpm 11 reads its settings here. esbuild's postinstall only validates its platform binary.
+allowBuilds:
+  esbuild: true
+onlyBuiltDependencies:
+  - esbuild

@@ -1,0 +1,82 @@
+# Design example - NOT EXECUTED (written 2026-11-29, reduced to the gateway line on 2026-12-04; no
+# runner has been pointed at this repository and nothing below has run on a GitHub runner). It shows
+# how the entry the developers use, `node scripts/verify-all.mjs`, runs on a Linux runner with a
+# PostgreSQL service.
+#
+# What runs here: every gate of the script, serially, in its run order (docs, client-ts, gate, web,
+# plugin, rust). The four TypeScript projects (packages/drc-client-ts, packages/drc-gate,
+# packages/dsh-plugin, apps/web) are separate pnpm projects, each installed from its lockfile. The
+# rust gate is `cargo test --workspace -j 4`; the Hub's PostgreSQL-backed tests connect to the
+# service below through DRC_PG_URL (without it they print `skipped`, which is not a pass of
+# persistence). No Hub is started here: no gate of this line talks to a running Hub, a DSH instance
+# or a browser.
+#
+# The script never retries and fails the job when any gate fails. The run folder
+# .local/verify/<timestamp>/ is uploaded as an artifact.
+
+name: verify
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: drc
+          POSTGRES_PASSWORD: drc
+          POSTGRES_DB: drc
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DRC_PG_URL: postgres://drc:drc@127.0.0.1:5432/drc
+      DRC_CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache cargo downloads and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Install the four TypeScript projects (pnpm is their package manager, one project each)
+        run: |
+          corepack enable
+          for project in packages/drc-client-ts packages/drc-gate apps/web packages/dsh-plugin; do
+            (cd "$project" && pnpm install --frozen-lockfile)
+          done
+
+      - name: verify-all (every gate, serial, no retry)
+        run: node scripts/verify-all.mjs --verbose
+
+      - name: Upload the run folder (logs, summary.md, summary.json)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-logs
+          path: .local/verify/

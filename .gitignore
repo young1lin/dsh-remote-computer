@@ -1,0 +1,35 @@
+# Local Python and skill verification output.
+__pycache__/
+*.py[cod]
+.local/
+.env
+.env.*
+!.env.example
+
+# Dependencies and build outputs (never commit install trees or compiled bundles).
+node_modules/
+dist/
+build/
+*.tgz
+*.tsbuildinfo
+*.bundle
+
+# Generated vector bundles and copied fixtures (packages/dsh-plugin/scripts/bundle-*.mjs).
+.local-vectors/
+
+# Rust / Cargo build caches (keep Cargo.lock tracked; ignore target trees anywhere).
+target/
+**/target/
+
+# Python environments and tool caches.
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Runtime logs and OS noise.
+*.log
+Thumbs.db
+.DS_Store

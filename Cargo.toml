@@ -1,0 +1,13 @@
+[workspace]
+# The gateway line of 2026-12-03 (docs/designs/gateway-final-2026-12-03.md): the Hub (the auth gateway
+# and the page tunnel), the page-tunnel codec and the Rust gate. drc-protocol carries the hello a tunnel
+# gate signs; drc-client-core is the gate's identity store and hello signer.
+resolver = "3"
+members = ["crates/hub", "crates/drc-protocol", "crates/drc-client-core", "crates/page-tunnel", "crates/gate"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+authors = ["young1lin"]

@@ -1,0 +1,30 @@
+{
+  "name": "@dsh-remote-computer/gate",
+  "version": "0.1.0",
+  "description": "DSH Remote Computer page-tunnel gate in TypeScript: the page-tunnel/0 codec, the Hub tunnel client and the loopback proxy of the official DSH page, for the DSH plugin's Host half",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "young1lin",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.ts"
+  },
+  "packageManager": "pnpm@11.24.0",
+  "dependencies": {
+    "@dsh-remote-computer/client-ts": "link:../drc-client-ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.0"
+  }
+}

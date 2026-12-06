@@ -1,0 +1,10 @@
+{
+  "name": "dsh-remote-computer",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "young1lin",
+  "description": "DSH Remote Computer repository root, the gateway line of 2026-12-03: the Hub and the Rust gate in crates/, the DSH plugin and its gate library in packages/, the Hub's web app in apps/web.",
+  "scripts": {
+    "verify:all": "node scripts/verify-all.mjs"
+  }
+}

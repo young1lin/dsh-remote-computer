@@ -1,0 +1,19 @@
+# Development Hub as a WSL user service (owner decision of 2026-11-29).
+# Install: mkdir -p ~/.config/systemd/user && cp <this file> ~/.config/systemd/user/dsh-remote-hub.service
+#          systemctl --user daemon-reload && systemctl --user enable --now dsh-remote-hub
+# Linger (so the unit starts at WSL boot without a login): wsl -u root loginctl enable-linger <user>
+# After a cargo build: systemctl --user restart dsh-remote-hub
+[Unit]
+Description=DSH Remote Computer Hub (development build, WSL user service)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/mnt/c/Users/<windows-user>/dev/dsh-remote-computer
+ExecStart=%h/target-drc/debug/dsh-remote-hub
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target
