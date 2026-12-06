@@ -123,12 +123,20 @@ On the Hub's **Add a machine** page, create a one-time link. On the machine, ins
 link on its **Remote Computer** page; confirm the Hub it names, compare the matching code with the Hub's page,
 and the machine is listed for the account that issued the link.
 
+Install the plugin from npm into your profile with DSH's own `plugin add` (the profile of `dsh web` is `web`),
+then switch it on on DSH's Plugins page:
+
+```sh
+dsh plugin --profile web add @young1lin/dsh-remote-computer
+```
+
+Or build the tarball from the sources (under `.local/dist`) and install that tarball with the same `plugin add`:
+
 ```sh
 cd packages/dsh-plugin && pnpm install --frozen-lockfile && pnpm pack:tgz   # the tarball, under .local/dist
 ```
 
-Install the tarball into your DSH with its own `plugin add`. The plugin declares DSH 0.2.1 or later and was
-exercised on 0.2.2-rc.5; its settings, its states and its own security model are in
+The plugin declares DSH 0.2.1 or later and was exercised on 0.2.2-rc.5; its settings, its states and its own security model are in
 [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md). The Rust gate `dsh-gate` does the same from a
 command line, for tests and as the reference: `cargo run -p dsh-gate -- join <link>`.
 

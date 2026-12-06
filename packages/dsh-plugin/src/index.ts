@@ -30,7 +30,7 @@ import { PluginFiles } from './host/state-files.js'
 import { GATE_HEADER } from './shared/status.js'
 
 /** Must equal package.json name: the Loader row and the browser bundle id both use it. */
-export const name = '@dsh-remote-computer/plugin'
+export const name = '@young1lin/dsh-remote-computer'
 
 /** Required Host services; the Loader keeps the row waiting until `connection` exists. The web server is probed (Desktop has none). */
 export const inject = ['connection']

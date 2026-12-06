@@ -81,11 +81,19 @@ DRC_SECRETS_KEY_FILE=/var/lib/dsh-remote-hub/secrets.key \
 
 在 Hub 的**添加机器**页面创建一次性链接。在那台机器上安装插件，把链接粘贴到插件的 **Remote Computer** 页面；确认链接指向的 Hub，把插件显示的验证码和 Hub 的添加机器页面上的验证码比对一致，这台机器就会列在签发链接的账号名下。
 
+安装插件：用 DSH 自己的 `plugin add` 从 npm 把它装进你的 profile（`dsh web` 的 profile 叫 `web`），再在 DSH 的 Plugins 页面打开它：
+
+```sh
+dsh plugin --profile web add @young1lin/dsh-remote-computer
+```
+
+也可以从源码构建 tarball（在 `.local/dist` 下），用同一个 `plugin add` 安装这个 tarball：
+
 ```sh
 cd packages/dsh-plugin && pnpm install --frozen-lockfile && pnpm pack:tgz   # the tarball, under .local/dist
 ```
 
-用 DSH 自己的 `plugin add` 把这个 tarball 安装到你的 DSH 里。插件声明支持 DSH 0.2.1 及以上，实际验证过的是 0.2.2-rc.5；它的设置、状态和它自己的安全模型见 [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)。Rust gate `dsh-gate` 可以用命令行做同样的事，供测试和参考：`cargo run -p dsh-gate -- join <link>`。
+插件声明支持 DSH 0.2.1 及以上，实际验证过的是 0.2.2-rc.5；它的设置、状态和它自己的安全模型见 [packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)。Rust gate `dsh-gate` 可以用命令行做同样的事，供测试和参考：`cargo run -p dsh-gate -- join <link>`。
 
 ## 验证
 

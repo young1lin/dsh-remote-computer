@@ -5,6 +5,6 @@
 # written here on purpose: the plugin declares its required services on the module itself.
 - insert:
     - id: dsh-remote-computer
-      name: '@dsh-remote-computer/plugin'
+      name: '@young1lin/dsh-remote-computer'
       config:
         enabled: true

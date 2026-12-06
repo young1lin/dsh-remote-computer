@@ -1,4 +1,4 @@
-# @dsh-remote-computer/plugin
+# @young1lin/dsh-remote-computer
 
 The DSH plugin of DSH Remote Computer. It joins this machine to a Hub with a one-time link
 and relays this DSH's own official web page through the Hub, so another device opens it from
@@ -51,7 +51,7 @@ same form the Plugins page uses; where DSH has no such service, the card says th
 be changed there. The same card is the row's Configure page on DSH's Plugins page (the plugin's
 card, then its row under *Components*): DSH 0.2.2-rc.5 draws no form for a third-party row and
 its settings write only volatile fields, so the plugin registers that page itself (the
-`plugins.row.config` entry `@dsh-remote-computer/plugin#dsh-remote-computer`,
+`plugins.row.config` entry `@young1lin/dsh-remote-computer#dsh-remote-computer`,
 [client/row-settings.ts](src/client/row-settings.ts)). `hubUrl` and `machineName` are edited in
 `cordis.patch.yml`, and the Remote Computer page joins from a link and renames the machine
 without them.

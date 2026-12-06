@@ -14,7 +14,7 @@ import type { Key } from './locales/en'
 import { englishWords, type Translate } from './locale'
 
 /** `<package name>#<row id>` (config-ledger.ts:30-38): package.json name and the row id of cordis.patch.yml. */
-export const ROW_CONFIG_KEY = '@dsh-remote-computer/plugin#dsh-remote-computer'
+export const ROW_CONFIG_KEY = '@young1lin/dsh-remote-computer#dsh-remote-computer'
 
 /** The row's id in cordis.patch.yml: the settings namespace DSH's forms and settings/mutate take. */
 export const SETTINGS_NAMESPACE = 'dsh-remote-computer'

@@ -23,7 +23,7 @@ import { seedStatus } from './status-cache'
 import { acquireStyle } from './styles'
 
 /** Must equal package.json name: the module system looks the row up by Loader entry name. */
-export const name = '@dsh-remote-computer/plugin'
+export const name = '@young1lin/dsh-remote-computer'
 
 /** slots is a hard dependency (the Inject object form); the page needs nothing else from the shell (configForms and locale are looked up). */
 export const inject = { slots: true }

@@ -1,5 +1,5 @@
 {
-  "name": "@dsh-remote-computer/plugin",
+  "name": "@young1lin/dsh-remote-computer",
   "version": "0.1.0",
   "description": "DSH Remote Computer plugin: join this machine to the Hub with a one-time link and relay this DSH's own web page through the Hub",
   "type": "module",
