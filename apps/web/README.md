@@ -15,8 +15,35 @@ the pages offer the authenticator app alone and say that a domain name turns pas
 - `crates/hub/build.rs` embeds `dist/` into the Hub binary at compile time; build the app before
   the Hub. Without `dist/` the Hub embeds a placeholder page.
 - `pnpm dev`: Vite's dev server with `/api` relayed to the Hub on `http://127.0.0.1:50590`.
-- `pnpm test`: the pure helpers (`src/*.test.ts`) under `node --test`.
+- `pnpm test`: the pure helpers (`src/*.test.ts`) under `node --test`: the dictionaries' key and
+  placeholder parity, the locale store, the theme store and the pre-paint script among them.
+- `pnpm typecheck`: `tsc` over the sources.
+
+## Language and theme
+
+The app speaks English and Simplified Chinese and comes in a light and a dark theme. The control
+(`src/Preferences.tsx`: a segmented control for the language, an icon button for the theme) stands on
+the sign-in and registration panels and in the sidebar's foot, so a reader who reads no English can
+switch before signing in. A new browser gets its own language and the system theme; a choice is kept
+in `localStorage` (`drc.locale`, `drc.theme`) and reaches the Hub's other open tabs at once through
+the `storage` event.
+
+- Texts live in `src/locales/en` (one file per area, flattened into `en` by `src/locales/en/index.ts`;
+  its keys are the type `MessageKey`) and `src/locales/zh` (every English key, the same `{placeholders}`).
+  A page reads them through `useT()` from `src/i18n`; a helper that runs outside React takes the store's
+  `translate(locale, key, params)`. A missing Chinese text falls back to English, a missing key is shown
+  as the key. Dates and times go through `Intl` with the locale's tag (`intlTag`); the Hub's own English
+  error message is shown for a code without a text (`src/api-message.ts`).
+- The theme is DSH's token set (`src/dsh-tokens.css`: light on `body`, dark under
+  `body[data-ds-dark-theme]`); `src/theme.ts` is the store. Because the Hub's CSP admits no inline
+  script, `public/assets/theme-init.js`, a classic script loaded first in `<body>`, applies the stored
+  theme before the first paint; keep its storage key and attribute the same as the store's
+  (`src/theme.test.ts` reads them there). The Hub serves it `no-cache`, so a changed script is
+  revalidated; only a hashed asset name is cached as immutable.
+
+To add a language: copy the `en` folder, translate, add the locale to `LOCALES` in `src/i18n/index.ts`,
+and extend the parity test; nothing else changes.
 
 The Hub sends a CSP of `'self'` only: `index.html` and the pages carry no inline script and no
-inline style attribute (set styles through `styles.css`). The login page refuses to run over
+inline style attribute (set styles through `styles.css`; SVG drawing attributes are fine). The login page refuses to run over
 plain http from a non-local address and labels the plain loopback as unencrypted.

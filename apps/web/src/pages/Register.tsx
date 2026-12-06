@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from 'react';
-import { api, ApiError } from '../api';
+import { api, ApiError, messageOf } from '../api';
 import { credentialJson, creationOptions, passkeySupport, webauthnProblem } from '../webauthn';
+import { useT, type Translate } from '../i18n';
 import type { Transport } from '../transport';
 import { Brand, LoopbackBadge } from '../Shell';
+import { Preferences } from '../Preferences';
 
 // The registration page: an invitation (the administrator's Users page, the account's own
 // Sign-in security page, or `account add` on the Hub's command line) is a one-time link
@@ -11,39 +13,41 @@ import { Brand, LoopbackBadge } from '../Shell';
 // become navigator.credentials.create; the new credential goes back under a name the Sign-in
 // security page shows. The invitation is single-use and lives 15 minutes. The page is the shell's dialog
 // card (DSH ui-primitives Modal.module.css .dialog) centred on the base surface, the wordmark above.
+// Every text is a key of the `signin` texts (src/locales).
 
-function refusal(caught: unknown): string {
+function refusal(caught: unknown, t: Translate): string {
   if (caught instanceof ApiError) {
     switch (caught.code) {
       case 'invitation_invalid':
-        return 'This invitation is not valid for that account: unknown, already used, or older than 15 minutes. Ask the Hub\'s administrator for a new one.';
+        return t('signin.invitation_invalid');
       case 'passkey_exists':
-        return 'A passkey with this name already exists on the account. Choose another name.';
-      case 'passkeys_unavailable':
-        return caught.message;
+        return t('signin.passkey_exists');
       default:
-        return caught.message;
+        // Any other code as messageOf puts it: the app's text for the ones it knows (passkeys_unavailable among them).
+        return messageOf(caught, t);
     }
   }
-  return webauthnProblem(caught);
+  return webauthnProblem(caught, t);
 }
 
 /** A first name for the passkey: the browser and platform (the account can rename it later). */
-function defaultPasskeyName(): string {
-  const platform = navigator.platform || 'this device';
-  const browser = /Edg\//.test(navigator.userAgent) ? 'Edge' : /Chrome\//.test(navigator.userAgent) ? 'Chrome' : /Firefox\//.test(navigator.userAgent) ? 'Firefox' : /Safari\//.test(navigator.userAgent) ? 'Safari' : 'browser';
-  return `${browser} on ${platform}`;
+function defaultPasskeyName(t: Translate): string {
+  const platform = navigator.platform || t('signin.this_device');
+  const browser = /Edg\//.test(navigator.userAgent) ? 'Edge' : /Chrome\//.test(navigator.userAgent) ? 'Chrome' : /Firefox\//.test(navigator.userAgent) ? 'Firefox' : /Safari\//.test(navigator.userAgent) ? 'Safari' : t('signin.generic_browser');
+  return t('signin.default_passkey_name', { browser, platform });
 }
 
 export function RegisterPage({ transport }: { transport: Transport }) {
+  const t = useT();
   const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
   const [account, setAccount] = useState(fragment.get('account') ?? '');
   const [invitation, setInvitation] = useState(fragment.get('invitation') ?? '');
-  const [name, setName] = useState(defaultPasskeyName());
+  // The name is the field's first value, in the language of the moment the page opened.
+  const [name, setName] = useState(defaultPasskeyName(t));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
-  const support = passkeySupport(window.location, typeof window.PublicKeyCredential !== 'undefined', window.isSecureContext);
+  const support = passkeySupport(window.location, typeof window.PublicKeyCredential !== 'undefined', window.isSecureContext, t);
 
   if (transport.kind === 'refused') {
     return (
@@ -51,12 +55,14 @@ export function RegisterPage({ transport }: { transport: Transport }) {
         <div className="authinner">
           <Brand />
           <section className="panel">
+            {/* The language and theme, so a reader who reads no English can switch before going on (src/Preferences.tsx). */}
+            <Preferences />
             <header className="panelhead">
-              <h1>Register a passkey</h1>
+              <h1>{t('signin.register_passkey')}</h1>
             </header>
             <div className="panelbody">
-              <p className="error tint" role="alert">{transport.reason}</p>
-              <p className="muted">Ask the Hub's administrator for its https address.</p>
+              <p className="error tint" role="alert">{t(transport.reason, { protocol: transport.protocol })}</p>
+              <p className="muted">{t('signin.ask_https')}</p>
             </div>
           </section>
         </div>
@@ -71,13 +77,13 @@ export function RegisterPage({ transport }: { transport: Transport }) {
     try {
       const options = await api.registerOptions(account, invitation);
       const credential = await navigator.credentials.create({ publicKey: creationOptions(options) });
-      if (!(credential instanceof PublicKeyCredential)) throw new Error('The browser returned no passkey.');
+      if (!(credential instanceof PublicKeyCredential)) throw new Error(t('signin.no_passkey_returned'));
       await api.register(account, invitation, name, credentialJson(credential));
       // The token is used up: drop it from the address bar and the history.
       window.history.replaceState(null, '', '/register');
       setDone(true);
     } catch (caught) {
-      setError(refusal(caught));
+      setError(refusal(caught, t));
       setBusy(false);
     }
   }
@@ -87,36 +93,37 @@ export function RegisterPage({ transport }: { transport: Transport }) {
       <div className="authinner">
         <Brand />
         <section className="panel">
+          <Preferences />
           <header className="panelhead">
-            <h1>Register a passkey</h1>
+            <h1>{t('signin.register_passkey')}</h1>
             <LoopbackBadge transport={transport} />
           </header>
           {done ? (
             <section className="empty">
-              <h2>Passkey created</h2>
-              <p className="muted">The invitation is used up. Sign in on this device with the passkey you just made.</p>
+              <h2>{t('signin.passkey_created')}</h2>
+              <p className="muted">{t('signin.invitation_used_up')}</p>
               <footer>
                 {/* The one action of the done state, as the primary control (a link in the button's geometry). */}
-                <a className="button" href="/login">Sign in</a>
+                <a className="button" href="/login">{t('signin.sign_in')}</a>
               </footer>
             </section>
           ) : support.ok ? (
             <form className="panelbody" onSubmit={submit} autoComplete="off">
-              <p className="muted">The invitation came from the Hub&apos;s administrator (a link valid once for 15 minutes). Give this passkey a name you will recognise on the Sign-in security page.</p>
+              <p className="muted">{t('signin.invitation_intro')}</p>
               <label>
-                Account
+                {t('signin.account')}
                 <input name="account" value={account} onChange={(e) => setAccount(e.target.value)} required autoFocus />
               </label>
               <label>
-                Invitation
+                {t('signin.invitation')}
                 <input name="invitation" value={invitation} onChange={(e) => setInvitation(e.target.value)} required />
               </label>
               <label>
-                Passkey name
+                {t('signin.passkey_name')}
                 <input name="passkey-name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={64} />
               </label>
               <footer>
-                <button type="submit" disabled={busy || account.length === 0 || invitation.length === 0 || name.length === 0}>{busy ? 'Waiting for the authenticator…' : 'Create passkey'}</button>
+                <button type="submit" disabled={busy || account.length === 0 || invitation.length === 0 || name.length === 0}>{busy ? t('signin.waiting_authenticator') : t('signin.create_passkey')}</button>
               </footer>
               {error && <p className="error tint" role="alert">{error}</p>}
             </form>
@@ -125,7 +132,7 @@ export function RegisterPage({ transport }: { transport: Transport }) {
               <p className="error tint" role="alert">{support.reason}</p>
             </div>
           )}
-          {!done && <p className="panelnote">Already registered? <a href="/login">Sign in</a></p>}
+          {!done && <p className="panelnote">{t('signin.already_registered')} <a href="/login">{t('signin.sign_in')}</a></p>}
         </section>
       </div>
     </main>

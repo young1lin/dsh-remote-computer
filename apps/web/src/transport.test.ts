@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { translate } from './i18n/index.ts';
 import { classifyTransport, formatRetry, isLocalhost } from './transport.ts';
 
 test('https is tls, http on localhost is the dev loopback, http elsewhere is refused', () => {
@@ -7,10 +8,19 @@ test('https is tls, http on localhost is the dev loopback, http elsewhere is ref
   for (const hostname of ['localhost', '127.0.0.1', '[::1]', 'dev.localhost']) {
     assert.deepEqual(classifyTransport({ protocol: 'http:', hostname }), { kind: 'dev-loopback' }, hostname);
   }
+  // A refusal is a key of the English table with the protocol as its param, put into words by the page.
   const refused = classifyTransport({ protocol: 'http:', hostname: '192.168.1.20' });
   assert.equal(refused.kind, 'refused');
-  assert.match((refused as { reason: string }).reason, /plain http/);
-  assert.equal(classifyTransport({ protocol: 'file:', hostname: '' }).kind, 'refused');
+  if (refused.kind === 'refused') {
+    assert.equal(refused.reason, 'signin.transport_plain_http');
+    assert.equal(
+      translate('en', refused.reason, { protocol: refused.protocol }),
+      "This page was opened over plain http from a non-local address. Sign in only on the Hub's https origin (or on localhost); nothing was sent.",
+    );
+  }
+  const other = classifyTransport({ protocol: 'file:', hostname: '' });
+  assert.equal(other.kind, 'refused');
+  if (other.kind === 'refused') assert.equal(translate('en', other.reason, { protocol: other.protocol }), 'Unsupported protocol file:.');
   assert.ok(isLocalhost('localhost') && !isLocalhost('localhost.evil.example'));
 });
 

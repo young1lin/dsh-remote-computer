@@ -33,6 +33,26 @@ export interface ClientLogger {
   error(...args: unknown[]): void
 }
 
+/**
+ * DSH's locale service (dsh-client-locale 0.2.2-rc.5, lib/client/index.d.ts: LocaleRuntime): the
+ * dictionaries of every namespace by language, the language in effect and the chain each key is
+ * resolved through (English last). `bind` hands a translator of stable identity, `subscribe` and
+ * `getSnapshot` render a page again on a change of language, `register` adds the dictionaries of a
+ * namespace (its baseline languages are `en` and `zh`) and returns their disposer.
+ */
+export interface LocaleSnapshot {
+  /** The language id in effect (`en`, `zh`, ...). */
+  active: string
+  revision: number
+}
+
+export interface LocaleRuntime {
+  register(namespace: string, dictionaries: Record<string, Record<string, string>>): () => void
+  bind(namespace: string): (key: string, params?: Record<string, unknown>) => string
+  subscribe(listener: () => void): () => void
+  getSnapshot(): LocaleSnapshot
+}
+
 export interface ClientContext {
   effect(execute: () => () => void, label?: string): unknown
   get(name: string, optional?: true): unknown

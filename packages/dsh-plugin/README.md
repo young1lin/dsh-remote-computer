@@ -83,7 +83,20 @@ opening paints the machine's state in its first frame and reads the Host again a
 ([client/status-cache.ts](src/client/status-cache.ts)); its stylesheet stays in the document
 while the plugin is loaded. It is laid out like DSH's own Plugins page and draws every control
 with the shell's atoms (Button, Input, Switch, Tag, StateDot, Modal, Toast), so it follows DSH's
-light or dark theme ([the record](../../docs/implement/plugin-ui-dsh-look-2026-12-05.md)). It shows:
+light or dark theme ([the record](../../docs/implement/plugin-ui-dsh-look-2026-12-05.md)).
+
+The page also speaks DSH's language and has no language or theme control of its own
+([the record](../../docs/implement/ui-language-theme-2026-12-06.md)). Every text is looked up through
+DSH's `locale` service (`@deepseek-ai/dsh-client-locale`) in the namespace `dsh-remote-computer`,
+whose tables `client/locales/en.ts` (the keys) and `client/locales/zh.ts` the plugin registers:
+Chinese when DSH's Language is Chinese, English for every other language, and a change in DSH's
+Settings reaches the page at once, dates included, and a service DSH replaces is picked up on the
+page's next text. `client/locale.ts` (`installWords`) reads the
+service lazily, when the page first asks for a text, because cordis has no optional `inject` and the
+service need not be active when a later plugin's client starts; where DSH has no such service the
+page speaks English. A component takes the words as a prop (`words`, default the English ones) and
+reads them through `useWords`: the plugin's slot entry passes its own, and a page mounted without
+them, as in the tests, speaks English. It shows:
 
 - the title with a tag naming the state, and **Open the Hub** once the Hub's address is known;
 - the state in plain words, the matching code (polled every 3 s while the Hub has not confirmed
@@ -185,7 +198,7 @@ In the plugin's own directory in the DSH home: `<DSH home>/drc/` (the profile's 
 | Command | What it does |
 | --- | --- |
 | `pnpm typecheck` | `tsc` over the Host and the client. |
-| `pnpm test` | `node --test`: 85 cases over the Config (with the TLS-only rule for a Hub on another machine), the plain-words states, the Hub pin, the pending join, the header provider, the real library's link parsing and match code, the gate service (join, confirmation, Leave through the Hub, revocation and its notices), the routes (the Hub named before a join), the page's API calls, the folder picker swap against a double of DSH's Loader, the row's Configure page and the status kept for the next opening; each case times out after 30 s. |
+| `pnpm test` | `node --test`: 94 cases over the Config (with the TLS-only rule for a Hub on another machine), the plain-words states, the Hub pin, the pending join, the header provider, the real library's link parsing and match code, the gate service (join, confirmation, Leave through the Hub, revocation and its notices), the routes (the Hub named before a join), the page's API calls, the folder picker swap against a double of DSH's Loader, the row's Configure page and the status kept for the next opening, and the page's words (the two tables' parity, English without the locale service, one registration, a language change at once, a service that appears after the plugin started or replaces the old one, disposal with the plugin); each case times out after 30 s. |
 | `pnpm build` | Clean, typecheck, bundle to `dist/bundle/`: `index.js` (Host, ESM, the gate inlined; only Node builtins and the declared crypto dependencies stay external) and `client.cjs` (web client, React external). |
 | `pnpm check` | Typecheck, tests and the bundle in one go. |
 

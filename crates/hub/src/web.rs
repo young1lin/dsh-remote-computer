@@ -98,9 +98,24 @@ pub fn has_file(path: &str) -> bool {
     }
 }
 
-/// Cache policy: hashed assets a year and immutable, everything else revalidated.
+/// Whether a name carries the content hash Vite gives a built file: `-<8 characters>.<ext>` at its end
+/// (`index-COTCxZ-z.js`). A file under `apps/web/public/` keeps the name it was given (`assets/theme-init.js`)
+/// and may change under it, so it must not end that way.
+fn is_hashed(name: &str) -> bool {
+    let Some((stem, _)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let bytes = stem.as_bytes();
+    if bytes.len() < 9 || bytes[bytes.len() - 9] != b'-' {
+        return false;
+    }
+    bytes[bytes.len() - 8..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+}
+
+/// Cache policy: hashed assets a year and immutable, everything else (the index, a file Vite copied under
+/// its own name) revalidated.
 pub fn cache_control(asset: &Asset) -> &'static str {
-    if asset.path.starts_with("assets/") {
+    if asset.path.starts_with("assets/") && is_hashed(asset.path) {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"
@@ -165,6 +180,30 @@ mod tests {
     }
 
     #[test]
+    fn only_a_hashed_name_is_cached_as_immutable() {
+        let policy = |path: &'static str| cache_control(&Asset { path, body: &[] });
+        assert_eq!(policy("assets/index-COTCxZ-z.js"), "public, max-age=31536000, immutable");
+        assert_eq!(policy("assets/index-D4a_b-9x.css"), "public, max-age=31536000, immutable");
+        assert_eq!(policy("assets/theme-init.js"), "no-cache");
+        assert_eq!(policy("assets/icon-16x16.png"), "no-cache");
+        assert_eq!(policy("assets/short-abc.js"), "no-cache");
+        assert_eq!(policy("index.html"), "no-cache");
+    }
+
+    #[test]
+    fn the_pre_paint_theme_script_is_served_to_be_revalidated() {
+        let Some(script) = table::ASSETS.iter().find(|a| a.path == "assets/theme-init.js") else {
+            assert!(!BUILT, "a built app carries apps/web/public/assets/theme-init.js");
+            return;
+        };
+        assert!(script.body.starts_with(b"// Applies the reader's theme"), "the embedded file is apps/web/public/assets/theme-init.js");
+        let response = response("/assets/theme-init.js");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers().get(header::CONTENT_TYPE).unwrap(), "text/javascript; charset=utf-8");
+        assert_eq!(response.headers().get(header::CACHE_CONTROL).unwrap(), "no-cache");
+    }
+
+    #[test]
     fn mime_types_follow_the_extension() {
         assert_eq!(mime_of("index.html"), "text/html; charset=utf-8");
         assert_eq!(mime_of("assets/index-abc.js"), "text/javascript; charset=utf-8");
@@ -212,7 +251,7 @@ mod tests {
 
     #[test]
     fn hashed_assets_are_immutable_and_carry_no_csp() {
-        let Some(js) = table::ASSETS.iter().find(|a| a.path.starts_with("assets/") && a.mime().starts_with("text/javascript")) else {
+        let Some(js) = table::ASSETS.iter().find(|a| is_hashed(a.path) && a.mime().starts_with("text/javascript")) else {
             assert!(!BUILT, "a built app has a script asset");
             return;
         };

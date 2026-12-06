@@ -1,13 +1,14 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { initI18n } from './i18n';
+import { initTheme } from './theme';
 import './dsh-tokens.css';
 import './styles.css';
 
-// The shell's ThemePresenter sets color-scheme on the root and data-ds-dark-theme on the body (DSH
-// packages/client/ui-layout/src/client/theme-presenter.ts). The PWA follows the system preference the same way.
-const dark = window.matchMedia('(prefers-color-scheme: dark)');
-const apply = () => document.body.toggleAttribute('data-ds-dark-theme', dark.matches);
-apply();
-dark.addEventListener('change', apply);
+// public/assets/theme-init.js applied the theme before this module ran (the same attribute DSH's own
+// ThemePresenter sets: packages/client/ui-layout theme-presenter.ts); from here the app follows the system
+// preference while the reader chose nothing, the choice made in another tab, and the reader's language.
+initI18n();
+initTheme();
 
 createRoot(document.getElementById('root')!).render(<App />);

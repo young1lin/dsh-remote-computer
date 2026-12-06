@@ -10,6 +10,8 @@
  */
 import { isFolderPickerState, type FolderPickerState } from '../shared/status'
 import type { ConfigFormsService, ConfigPageForm, LiveConfigForm, SettingsPathOp } from './dsh-types'
+import type { Key } from './locales/en'
+import { englishWords, type Translate } from './locale'
 
 /** `<package name>#<row id>` (config-ledger.ts:30-38): package.json name and the row id of cordis.patch.yml. */
 export const ROW_CONFIG_KEY = '@dsh-remote-computer/plugin#dsh-remote-computer'
@@ -19,9 +21,6 @@ export const SETTINGS_NAMESPACE = 'dsh-remote-computer'
 
 /** The volatile field the page edits (host/config.ts). */
 export const FOLDER_PICKER_FIELD = 'browseDirectoryPicker'
-
-/** The one-liner the Plugins page shows for the row when its package gives none. */
-export const ROW_SUMMARY = 'Relays this DSH through your Hub; workspace folders can be picked in the page.'
 
 /** The form DSH handed the entry, when it has the members the page uses; anything else reads as no form. */
 export function readRowForm(value: unknown): ConfigPageForm | undefined {
@@ -50,11 +49,11 @@ export function readLiveForm(service: unknown): LiveConfigForm | undefined {
 }
 
 /** Why the switch cannot be changed right now, in plain words; undefined when it can (or a write runs). */
-export function switchLockedWords(form: ConfigPageForm | undefined): string | undefined {
-  if (form === undefined) return 'This DSH gives the page no settings form, so the switch cannot be changed here. Set browseDirectoryPicker in the plugin row of this profile\'s cordis.patch.yml instead.'
-  if (form.state.status === 'loading') return 'Reading the setting from DSH...'
-  if (form.state.status === 'unavailable') return 'DSH does not offer this setting to this page.'
-  if (form.state.writable !== true) return 'DSH keeps this setting read only here.'
+export function switchLockedWords(form: ConfigPageForm | undefined, t: Translate = englishWords.t): string | undefined {
+  if (form === undefined) return t('picker.locked.no_form')
+  if (form.state.status === 'loading') return t('picker.locked.loading')
+  if (form.state.status === 'unavailable') return t('picker.locked.unavailable')
+  if (form.state.writable !== true) return t('picker.locked.read_only')
   return undefined
 }
 
@@ -81,13 +80,9 @@ export function folderPickerStateOf(doc: unknown): FolderPickerState | undefined
   return isFolderPickerState(value) ? value : undefined
 }
 
-/** What serves a folder pick right now, in plain words. */
-export function folderPickerWords(state: FolderPickerState): string {
-  switch (state) {
-    case 'in-page': return 'Now: the in-page folder browser.'
-    case 'dsh': return 'Now: DSH\'s own picker. On this computer that is the system dialog, which opens on this screen.'
-    case 'pending': return 'Waiting for DSH\'s picker to load...'
-    case 'not-found': return 'This DSH has no picker the plugin can replace, so DSH keeps its own.'
-    case 'failed': return 'The in-page browser could not be mounted; DSH\'s own picker is back. Turn the switch off and on to try again.'
-  }
+/** The key that says what serves a folder pick, by the status's picker state. */
+const PICKER_WORDS: Record<FolderPickerState, Key> = { 'in-page': 'picker.state.in-page', dsh: 'picker.state.dsh', pending: 'picker.state.pending', 'not-found': 'picker.state.not-found', failed: 'picker.state.failed' }
+
+export function folderPickerWords(state: FolderPickerState, t: Translate = englishWords.t): string {
+  return t(PICKER_WORDS[state])
 }

@@ -1,12 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, messageOf, type AccountView, type AdminAccounts } from '../api';
+import { intlTag, useLocale, useT, type Locale, type Translate } from '../i18n';
 import type { Session } from '../session';
 import type { Transport } from '../transport';
 import { LoopbackBadge, Shell } from '../Shell';
 import { ProveDialog } from './ProveDialog';
 
-function when(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+/** A moment in the reader's language (month, day, time). */
+function when(ms: number, locale: Locale): string {
+  return new Date(ms).toLocaleString(intlTag(locale), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 /** The Hub's minimum, checked here too so a short password does not cost a proof. */
@@ -24,36 +26,37 @@ type Action =
   | { kind: 'disabled'; name: string; disabled: boolean }
   | { kind: 'delete'; name: string };
 
-function subject(action: Action): string {
+/** What the proof dialog says the action is (a verb phrase the dialog completes). */
+function subject(action: Action, t: Translate): string {
   switch (action.kind) {
     case 'create':
-      return `Creating the account ${action.account}`;
+      return t('users.subject_create', { account: action.account });
     case 'password':
-      return `Setting the password of ${action.name}`;
+      return t('users.subject_password', { name: action.name });
     case 'reset':
-      return `Resetting the second factor of ${action.name}`;
+      return t('users.subject_reset', { name: action.name });
     case 'invite':
-      return `Creating an invitation link for ${action.name}`;
+      return t('users.subject_invite', { name: action.name });
     case 'admin':
-      return action.admin ? `Making ${action.name} an administrator` : `Making ${action.name} a member`;
+      return action.admin ? t('users.subject_make_admin', { name: action.name }) : t('users.subject_make_member', { name: action.name });
     case 'disabled':
-      return action.disabled ? `Disabling the account ${action.name}` : `Enabling the account ${action.name}`;
+      return action.disabled ? t('users.subject_disable', { name: action.name }) : t('users.subject_enable', { name: action.name });
     case 'delete':
-      return `Deleting the account ${action.name}`;
+      return t('users.subject_delete', { name: action.name });
   }
 }
 
 /** The second factor of an account in words. */
-function factorOf(account: AccountView): string {
-  const passkeys = account.passkeys > 0 ? `${account.passkeys} passkey${account.passkeys === 1 ? '' : 's'}` : null;
-  if (account.totpEnabled && passkeys) return 'authenticator app · ' + passkeys;
-  if (account.totpEnabled) return 'authenticator app';
-  return passkeys ?? 'no second factor yet';
+function factorOf(account: AccountView, t: Translate): string {
+  const passkeys = account.passkeys > 0 ? t(account.passkeys === 1 ? 'users.factor_passkeys_one' : 'users.factor_passkeys_other', { count: account.passkeys }) : null;
+  if (account.totpEnabled && passkeys) return t('users.factor_both', { passkeys });
+  if (account.totpEnabled) return t('users.factor_app');
+  return passkeys ?? t('users.factor_none');
 }
 
 /** The machines only an account reaches, by the name they joined with. */
-function machineNames(account: AccountView): string {
-  return account.machines.map((machine) => machine.label || machine.machineId).join(', ');
+function machineNames(account: AccountView, t: Translate): string {
+  return account.machines.map((machine) => machine.label || machine.machineId).join(t('users.list_separator'));
 }
 
 /**
@@ -69,6 +72,8 @@ function machineNames(account: AccountView): string {
  * for a single-use proof (a remembered one does not cover account management), and the change is sent once more.
  */
 export function UsersPage({ transport, session, onSignedOut, onChanged }: { transport: Transport; session: Extract<Session, { state: 'signed-in' }>; onSignedOut: () => void; onChanged: () => void }) {
+  const t = useT();
+  const locale = useLocale();
   const whoami = session.whoami;
   const [list, setList] = useState<AdminAccounts | null>(null);
   const [creating, setCreating] = useState(false);
@@ -86,7 +91,7 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
     try {
       setList(await api.adminAccounts());
     } catch (caught) {
-      setError(messageOf(caught));
+      setError(messageOf(caught, t));
     }
   }
 
@@ -96,6 +101,7 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
 
   const passkeysAvailable = list?.passkeysAvailable ?? whoami.passkeysAvailable;
 
+  /** Sends the change and returns what the page then says (the `users` texts, filled with the Hub's answer). */
   async function send(action: Action): Promise<string> {
     switch (action.kind) {
       case 'create': {
@@ -105,36 +111,36 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
         setNewPassword('');
         if (passkeysAvailable) {
           setInvitation({ account: made.account.name, url: made.invitation.url, expiresAt: made.invitation.expiresAt });
-          return `The account ${made.account.name} is created. Pass it the invitation link below to register a passkey${made.account.hasPassword ? ', or the password you set' : ''}.`;
+          return t(made.account.hasPassword ? 'users.notice_created_invite_or_password' : 'users.notice_created_invite', { account: made.account.name });
         }
-        return `The account ${made.account.name} is created: it signs in with the password you set, then sets up an authenticator app.`;
+        return t('users.notice_created_password', { account: made.account.name });
       }
       case 'password':
         await api.adminPassword(action.name, action.password);
         setEditing(null);
         setDraft('');
-        return `The password of ${action.name} is set; its sign-ins ended.`;
+        return t('users.notice_password_set', { name: action.name });
       case 'reset':
         await api.adminResetSecondFactor(action.name);
-        return `The second factor of ${action.name} is reset: its authenticator app is off, its passkeys are deleted and its sign-ins ended. It sets up a new one at its next sign-in.`;
+        return t('users.notice_reset', { name: action.name });
       case 'invite': {
         const issued = await api.adminInvitation(action.name);
         setInvitation(issued);
-        return `An invitation link for ${action.name} is below.`;
+        return t('users.notice_invite', { name: action.name });
       }
       case 'admin':
         await api.adminSetAdmin(action.name, action.admin);
-        return action.admin ? `${action.name} is an administrator.` : `${action.name} is a member.`;
+        return t(action.admin ? 'users.notice_admin' : 'users.notice_member', { name: action.name });
       case 'disabled':
         await api.adminSetDisabled(action.name, action.disabled);
-        return action.disabled
-          ? `${action.name} is disabled: its sign-ins and open invitation links ended, and it cannot sign in until it is enabled again.`
-          : `${action.name} is enabled: it can sign in again.`;
+        return t(action.disabled ? 'users.notice_disabled' : 'users.notice_enabled', { name: action.name });
       case 'delete': {
         const gone = await api.adminDelete(action.name);
         setEditing(null);
         const machines = gone.machinesRemoved.length;
-        return `The account ${gone.deleted} is deleted` + (machines > 0 ? ` with ${machines} machine${machines === 1 ? '' : 's'} only it reached.` : '.');
+        return machines > 0
+          ? t(machines === 1 ? 'users.notice_deleted_machines_one' : 'users.notice_deleted_machines_other', { account: gone.deleted, count: machines })
+          : t('users.notice_deleted', { account: gone.deleted });
       }
     }
   }
@@ -149,7 +155,7 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
       await load();
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'proof_required') setPending(action);
-      else setError(messageOf(caught));
+      else setError(messageOf(caught, t));
     }
     setBusy(false);
   }
@@ -163,9 +169,9 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
 
   const createProblem =
     newName.length > 0 && !ACCOUNT_NAME.test(newName)
-      ? 'A name is 1-64 letters, digits, ".", "_" or "-", starting with a letter or digit.'
+      ? t('users.name_rule')
       : newPassword.length > 0 && [...newPassword].length < MIN_PASSWORD_CHARS
-        ? `A password has at least ${MIN_PASSWORD_CHARS} characters.`
+        ? t('users.password_min', { count: MIN_PASSWORD_CHARS })
         : null;
   // Without passkeys a new account can sign in with a password only, so one is required.
   const createReady = ACCOUNT_NAME.test(newName) && createProblem === null && (passkeysAvailable || newPassword.length > 0);
@@ -193,11 +199,11 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
       session={whoami}
       transport={transport}
       onSignedOut={onSignedOut}
-      title="Users"
-      intro={<>The accounts of this Hub. Change your own on Sign-in security. <LoopbackBadge transport={transport} /></>}
+      title={t('shell.nav_users')}
+      intro={<>{t('users.intro')} <LoopbackBadge transport={transport} /></>}
       actions={
         <button type="button" className="secondary" disabled={busy} onClick={() => setCreating((open) => !open)}>
-          {creating ? 'Cancel' : 'Create an account'}
+          {creating ? t('users.cancel') : t('users.create_account')}
         </button>
       }
     >
@@ -206,25 +212,21 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
 
       {creating && (
         <section className="group" aria-labelledby="users-create">
-          <h2 id="users-create" className="grouptitle">New account</h2>
+          <h2 id="users-create" className="grouptitle">{t('users.new_account')}</h2>
           <div className="card">
             <form className="cardbody" onSubmit={create}>
               <label>
-                Account name
+                {t('users.account_name')}
                 <input name="account" value={newName} onChange={(e) => setNewName(e.target.value.trim())} autoComplete="off" autoFocus disabled={busy} />
               </label>
               <label>
-                {passkeysAvailable ? 'Password (optional)' : 'Password'}
+                {passkeysAvailable ? t('users.password_optional') : t('users.password')}
                 <input name="password" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" disabled={busy} />
               </label>
-              <p className="muted">
-                {passkeysAvailable
-                  ? 'The account gets a passkey invitation link (one use, 15 minutes). A password lets it sign in without one; at least 12 characters.'
-                  : 'This Hub has no passkeys (it is reached at an IP address), so the account signs in with this password and then sets up an authenticator app. At least 12 characters.'}
-              </p>
+              <p className="muted">{passkeysAvailable ? t('users.create_hint_passkeys') : t('users.create_hint_no_passkeys')}</p>
               {createProblem && <p className="error" role="alert">{createProblem}</p>}
               <footer>
-                <button type="submit" disabled={busy || !createReady}>{busy ? 'Creating…' : 'Create the account'}</button>
+                <button type="submit" disabled={busy || !createReady}>{busy ? t('users.creating') : t('users.create_the_account')}</button>
               </footer>
             </form>
           </div>
@@ -233,10 +235,10 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
 
       {invitation && (
         <section className="group" aria-labelledby="users-invitation">
-          <h2 id="users-invitation" className="grouptitle">Invitation link for {invitation.account}</h2>
+          <h2 id="users-invitation" className="grouptitle">{t('users.invitation_title', { account: invitation.account })}</h2>
           <div className="card">
             <div className="cardbody">
-              <p>Shown here only once: pass it by hand. It registers a passkey for {invitation.account} and expires {when(invitation.expiresAt)}.</p>
+              <p>{t('users.invitation_text', { account: invitation.account, when: when(invitation.expiresAt, locale) })}</p>
               <p><code>{invitation.url}</code></p>
             </div>
           </div>
@@ -244,30 +246,30 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
       )}
 
       <section className="group" aria-labelledby="users-list">
-        <h2 id="users-list" className="grouptitle">Accounts</h2>
+        <h2 id="users-list" className="grouptitle">{t('users.accounts_title')}</h2>
         {list === null ? (
-          !error && <p className="muted">Loading…</p>
+          !error && <p className="muted">{t('shell.loading')}</p>
         ) : (
           <ul className="card list users">
             {list.accounts.map((account) => {
               const own = account.name === whoami.account;
               const locked = account.lockedUntilMs !== null && account.lockedUntilMs > Date.now();
               const meta = [
-                account.admin ? 'administrator' : 'member',
-                factorOf(account),
-                account.hasPassword ? null : 'no password',
-                locked ? `locked until ${when(account.lockedUntilMs!)}` : null,
-                account.disabledAtMs !== null ? 'disabled' : null,
-                account.machines.length > 0 ? `${account.machines.length} machine${account.machines.length === 1 ? '' : 's'} only it reaches` : null,
+                account.admin ? t('users.role_administrator') : t('users.role_member'),
+                factorOf(account, t),
+                account.hasPassword ? null : t('users.no_password'),
+                locked ? t('users.locked_until', { when: when(account.lockedUntilMs!, locale) }) : null,
+                account.disabledAtMs !== null ? t('users.state_disabled') : null,
+                account.machines.length > 0 ? t(account.machines.length === 1 ? 'users.machines_only_one' : 'users.machines_only_other', { count: account.machines.length }) : null,
               ].filter((part): part is string => part !== null);
               if (editing?.name === account.name && editing.mode === 'password') {
                 return (
                   <li key={account.id}>
                     <form className="renameform" onSubmit={(event) => setPassword(event, account.name)}>
-                      <label className="sronly" htmlFor={'password-' + account.id}>New password of {account.name}</label>
-                      <input id={'password-' + account.id} name="new-password" type="password" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`New password of ${account.name} (at least ${MIN_PASSWORD_CHARS} characters)`} autoComplete="new-password" autoFocus disabled={busy} />
-                      <button type="submit" className="small" disabled={busy || [...draft].length < MIN_PASSWORD_CHARS}>{busy ? 'Saving…' : 'Set password'}</button>
-                      <button type="button" className="small secondary" onClick={() => setEditing(null)} disabled={busy}>Cancel</button>
+                      <label className="sronly" htmlFor={'password-' + account.id}>{t('users.new_password_of', { name: account.name })}</label>
+                      <input id={'password-' + account.id} name="new-password" type="password" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t('users.new_password_of_hint', { name: account.name, count: MIN_PASSWORD_CHARS })} autoComplete="new-password" autoFocus disabled={busy} />
+                      <button type="submit" className="small" disabled={busy || [...draft].length < MIN_PASSWORD_CHARS}>{busy ? t('users.saving') : t('users.set_password')}</button>
+                      <button type="button" className="small secondary" onClick={() => setEditing(null)} disabled={busy}>{t('users.cancel')}</button>
                     </form>
                   </li>
                 );
@@ -275,32 +277,32 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
               if (editing?.name === account.name && editing.mode === 'delete') {
                 return (
                   <li key={account.id}>
-                    <span className="rowtitle">Delete {account.name}?</span>
+                    <span className="rowtitle">{t('users.delete_confirm', { name: account.name })}</span>
                     <span className="rowmeta whole">
-                      Its sign-ins end{account.machines.length > 0 ? `; these machines go with it: ${machineNames(account)}` : ''}. Machines other accounts can open stay.
+                      {account.machines.length > 0 ? t('users.delete_text_machines', { machines: machineNames(account, t) }) : t('users.delete_text')}
                     </span>
                     <span className="rowactions">
-                      <button type="button" className="small danger" disabled={busy} onClick={() => void run({ kind: 'delete', name: account.name })}>{busy ? 'Deleting…' : 'Delete'}</button>
-                      <button type="button" className="small secondary" disabled={busy} onClick={() => setEditing(null)}>Cancel</button>
+                      <button type="button" className="small danger" disabled={busy} onClick={() => void run({ kind: 'delete', name: account.name })}>{busy ? t('users.deleting') : t('users.delete')}</button>
+                      <button type="button" className="small secondary" disabled={busy} onClick={() => setEditing(null)}>{t('users.cancel')}</button>
                     </span>
                   </li>
                 );
               }
               return (
                 <li key={account.id}>
-                  <span className="rowtitle">{account.name}{own ? ' (you)' : ''}</span>
+                  <span className="rowtitle">{account.name}{own ? t('users.you_suffix') : ''}</span>
                   <span className="rowmeta">{meta.join(' · ')}</span>
                   <span className="rowactions">
                     {own ? (
-                      <a className="button secondary small" href="/security">Sign-in security</a>
+                      <a className="button secondary small" href="/security">{t('shell.nav_security')}</a>
                     ) : (
                       <>
-                        <button type="button" className="small secondary" disabled={busy} onClick={() => edit(account.name, 'password')}>Set password</button>
-                        <button type="button" className="small secondary" disabled={busy || (!account.totpEnabled && account.passkeys === 0)} onClick={() => void run({ kind: 'reset', name: account.name })}>Reset second factor</button>
-                        {passkeysAvailable && account.disabledAtMs === null && <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'invite', name: account.name })}>Invitation link</button>}
-                        <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'admin', name: account.name, admin: !account.admin })}>{account.admin ? 'Make member' : 'Make administrator'}</button>
-                        <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'disabled', name: account.name, disabled: account.disabledAtMs === null })}>{account.disabledAtMs === null ? 'Disable' : 'Enable'}</button>
-                        <button type="button" className="small secondary quiet" disabled={busy} onClick={() => edit(account.name, 'delete')}>Delete</button>
+                        <button type="button" className="small secondary" disabled={busy} onClick={() => edit(account.name, 'password')}>{t('users.set_password')}</button>
+                        <button type="button" className="small secondary" disabled={busy || (!account.totpEnabled && account.passkeys === 0)} onClick={() => void run({ kind: 'reset', name: account.name })}>{t('users.reset_second_factor')}</button>
+                        {passkeysAvailable && account.disabledAtMs === null && <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'invite', name: account.name })}>{t('users.invitation_link')}</button>}
+                        <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'admin', name: account.name, admin: !account.admin })}>{account.admin ? t('users.make_member') : t('users.make_administrator')}</button>
+                        <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'disabled', name: account.name, disabled: account.disabledAtMs === null })}>{account.disabledAtMs === null ? t('users.disable') : t('users.enable')}</button>
+                        <button type="button" className="small secondary quiet" disabled={busy} onClick={() => edit(account.name, 'delete')}>{t('users.delete')}</button>
                       </>
                     )}
                   </span>
@@ -311,7 +313,7 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
         )}
       </section>
 
-      {pending && <ProveDialog subject={subject(pending)} whoami={whoami} singleUse onProved={proved} onClose={() => setPending(null)} />}
+      {pending && <ProveDialog subject={subject(pending, t)} whoami={whoami} singleUse onProved={proved} onClose={() => setPending(null)} />}
     </Shell>
   );
 }

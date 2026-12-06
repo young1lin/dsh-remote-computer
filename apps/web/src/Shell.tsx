@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { api, ApiError } from './api';
+import { api, messageOf } from './api';
+import { useT, type MessageKey } from './i18n';
+import { Preferences } from './Preferences';
 import type { Transport } from './transport';
 
 // The shell of every signed-in page, on the geometry of the DSH web GUI (DeepSeek Harness 0.2.3-alpha.3 at
@@ -93,12 +95,13 @@ function IconSignOut() {
   );
 }
 
-const NAV: { page: Page; href: string; label: string; icon: ReactNode; admin?: true }[] = [
-  { page: 'machines', href: '/machines', label: 'Machines', icon: <IconMachines /> },
-  { page: 'add', href: '/add', label: 'Add a machine', icon: <IconAddMachine /> },
-  { page: 'security', href: '/security', label: 'Sign-in security', icon: <IconSecurity /> },
-  { page: 'users', href: '/users', label: 'Users', icon: <IconUsers />, admin: true },
-  { page: 'activity', href: '/activity', label: 'Activity', icon: <IconActivity />, admin: true },
+// A row's label is a key of the `shell` texts (src/locales), put into words at render time.
+const NAV: { page: Page; href: string; label: MessageKey; icon: ReactNode; admin?: true }[] = [
+  { page: 'machines', href: '/machines', label: 'shell.nav_machines', icon: <IconMachines /> },
+  { page: 'add', href: '/add', label: 'shell.nav_add', icon: <IconAddMachine /> },
+  { page: 'security', href: '/security', label: 'shell.nav_security', icon: <IconSecurity /> },
+  { page: 'users', href: '/users', label: 'shell.nav_users', icon: <IconUsers />, admin: true },
+  { page: 'activity', href: '/activity', label: 'shell.nav_activity', icon: <IconActivity />, admin: true },
 ];
 
 /** The wordmark above the panel of the sign-in and registration pages and at the top of the sidebar. */
@@ -113,9 +116,10 @@ export function Brand() {
 
 /** The tag of a page opened over plain http on localhost: the connection to the Hub is not encrypted. */
 export function LoopbackBadge({ transport }: { transport: Transport }) {
+  const t = useT();
   if (transport.kind !== 'dev-loopback') return null;
   return (
-    <span className="badge" title="The connection to the Hub is not encrypted">dev loopback · unencrypted</span>
+    <span className="badge" title={t('shell.loopback_title')}>{t('shell.loopback_badge')}</span>
   );
 }
 
@@ -125,6 +129,7 @@ export function StatusDot({ state }: { state: 'ok' | 'off' }) {
 }
 
 export function Shell({ page, session, transport, onSignedOut, title, intro, actions, fill, locked = false, children }: ShellProps) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -135,7 +140,7 @@ export function Shell({ page, session, transport, onSignedOut, title, intro, act
       await api.logout();
       onSignedOut();
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'The Hub did not answer.');
+      setError(messageOf(caught, t));
       setBusy(false);
     }
   }
@@ -144,7 +149,7 @@ export function Shell({ page, session, transport, onSignedOut, title, intro, act
     <div className={'shell app' + (fill ? ' fill' : '')}>
       <aside className="sidebar">
         <Brand />
-        <nav className="sidenav" aria-label="Remote Computer">
+        <nav className="sidenav" aria-label={t('shell.product')}>
           {NAV.filter((item) => !item.admin || session.admin).map((item) => {
             // A locked row stays a link to its page (that page then explains the lock) but is marked disabled and
             // leaves the tab order; the row of the open page keeps its active fill, as a disabled selected item does.
@@ -157,10 +162,10 @@ export function Shell({ page, session, transport, onSignedOut, title, intro, act
                 aria-current={page === item.page ? 'page' : undefined}
                 aria-disabled={disabled || undefined}
                 tabIndex={disabled ? -1 : undefined}
-                title={disabled ? 'Set up a second factor first' : undefined}
+                title={disabled ? t('shell.locked_hint') : undefined}
               >
                 <span className="navicon" aria-hidden="true">{item.icon}</span>
-                <span className="navlabel">{item.label}</span>
+                <span className="navlabel">{t(item.label)}</span>
               </a>
             );
           })}
@@ -170,13 +175,14 @@ export function Shell({ page, session, transport, onSignedOut, title, intro, act
             <span className="avatar" aria-hidden="true">{session.account.slice(0, 1).toUpperCase()}</span>
             <span className="accountcopy">
               <span className="accountname">{session.account}</span>
-              <span className="accountrole">{session.admin ? 'Administrator' : 'Member'}</span>
+              <span className="accountrole">{session.admin ? t('shell.role_admin') : t('shell.role_member')}</span>
             </span>
           </div>
           <button type="button" className="secondary signout" onClick={signOut} disabled={busy}>
             <IconSignOut />
-            Sign out
+            {t('shell.sign_out')}
           </button>
+          <Preferences />
           {error && <p className="error" role="alert">{error}</p>}
         </div>
       </aside>

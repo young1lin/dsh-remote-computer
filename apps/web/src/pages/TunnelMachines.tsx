@@ -1,17 +1,27 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { api, joinRefusal, messageOf, type MachineSummary } from '../api';
+import { intlTag, translate, useLocale, useT, type Locale } from '../i18n';
 import { StatusDot } from '../Shell';
 
 /** A date and time short enough for a row: "Dec 18, 9:07 PM". */
-export function when(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+export function when(ms: number, locale: Locale): string {
+  return new Date(ms).toLocaleString(intlTag(locale), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-function rowState(machine: MachineSummary, remembered: boolean): { label: string; tone: string } {
-  if (machine.pending) return { label: 'Waiting for your confirmation', tone: ' warn' };
-  if (machine.expired) return { label: 'Expired', tone: ' danger' };
-  if (!machine.online) return { label: 'Offline', tone: '' };
-  return remembered ? { label: 'Ready', tone: ' ok' } : { label: 'Needs a code', tone: ' warn' };
+/** A row's state: the key of its label and the tone of that label. */
+const STATES = {
+  pending: { key: 'machines.state_pending', tone: ' warn' },
+  expired: { key: 'machines.state_expired', tone: ' danger' },
+  offline: { key: 'machines.state_offline', tone: '' },
+  ready: { key: 'machines.state_ready', tone: ' ok' },
+  needs_code: { key: 'machines.state_needs_code', tone: ' warn' },
+} as const;
+
+function rowState(machine: MachineSummary, remembered: boolean): keyof typeof STATES {
+  if (machine.pending) return 'pending';
+  if (machine.expired) return 'expired';
+  if (!machine.online) return 'offline';
+  return remembered ? 'ready' : 'needs_code';
 }
 
 /**
@@ -25,6 +35,8 @@ function rowState(machine: MachineSummary, remembered: boolean): { label: string
  * whenever version changes (after one of those actions).
  */
 export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, onRevoke }: { remembered: boolean; opening: string | null; version: number; onOpen: (machine: MachineSummary) => void; onRenew: (machine: MachineSummary) => void; onRevoke: (machine: MachineSummary) => void }) {
+  const t = useT();
+  const locale = useLocale();
   const [machines, setMachines] = useState<MachineSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
@@ -37,7 +49,7 @@ export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, 
         if (!cancelled) setMachines(found.machines);
       })
       .catch((caught) => {
-        if (!cancelled) setError(messageOf(caught));
+        if (!cancelled) setError(messageOf(caught, t));
       });
     return () => {
       cancelled = true;
@@ -55,7 +67,7 @@ export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, 
       if (decision === 'confirm' && code) await api.joinConfirm({ machineId: machine.id, matchCode: code });
       else await api.joinReject({ machineId: machine.id });
     } catch (caught) {
-      setError(joinRefusal(caught));
+      setError(joinRefusal(caught, t));
     }
     setRowBusy(null);
     // The list again: a confirmed machine is a row to open, a rejected one is gone.
@@ -63,7 +75,7 @@ export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, 
   }
 
   const heading = (
-    <h2 id="tunnel-machines" className="grouptitle">Open a machine&rsquo;s DSH through the Hub</h2>
+    <h2 id="tunnel-machines" className="grouptitle">{t('machines.heading')}</h2>
   );
   if (error && machines === null) {
     return (
@@ -77,7 +89,7 @@ export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, 
     return (
       <section className="group" aria-labelledby="tunnel-machines">
         {heading}
-        <p className="muted">Loading…</p>
+        <p className="muted">{t('shell.loading')}</p>
       </section>
     );
   }
@@ -87,8 +99,8 @@ export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, 
         {heading}
         <div className="card">
           <div className="empty">
-            <p>This account has no machine yet.</p>
-            <p className="muted">Add a machine to create a one-time link, then paste it into the Remote Computer plugin on that machine.</p>
+            <p>{t('machines.empty')}</p>
+            <p className="muted">{t('machines.empty_hint')}</p>
           </div>
         </div>
       </section>
@@ -100,7 +112,7 @@ export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, 
       {error && <p className="error tint" role="alert">{error}</p>}
       <ul className="card list">
         {machines.map((machine) => {
-          const { label: state, tone } = rowState(machine, remembered);
+          const state = STATES[rowState(machine, remembered)];
           const pending = machine.pending === true;
           const enterable = machine.online && !!machine.enter && !pending && !machine.expired;
           // The name stays a link (a plain navigation works without the page's script); a plain click goes through
@@ -113,35 +125,36 @@ export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, 
           };
           const busy = rowBusy !== null || opening !== null;
           return (
-            <li key={machine.id} data-state={state}>
+            // data-state keeps the state's English name: it is there for a test or a style, not for the reader.
+            <li key={machine.id} data-state={translate('en', state.key)}>
               <StatusDot state={machine.online && !pending ? 'ok' : 'off'} />
               {enterable ? <a className="rowtitle" href={machine.enter} onClick={follow}>{machine.name}</a> : <span className="rowtitle">{machine.name}</span>}
               <span className="rowmeta">
                 {[
-                  machine.expiresAtMs !== undefined && machine.expiresAtMs !== null ? `expires ${when(machine.expiresAtMs)}` : machine.expiresAtMs === null ? 'never expires' : null,
-                  pending ? (machine.matchCode ? `code ${machine.matchCode}` : 'no code: its device key is no longer allowed') : null,
+                  machine.expiresAtMs !== undefined && machine.expiresAtMs !== null ? t('machines.expires_on', { when: when(machine.expiresAtMs, locale) }) : machine.expiresAtMs === null ? t('machines.never_expires') : null,
+                  pending ? (machine.matchCode ? t('machines.code', { code: machine.matchCode }) : t('machines.no_code')) : null,
                 ]
                   .filter((part): part is string => part !== null)
                   .join(' · ')}
               </span>
               <span className="rowactions">
-                <span className={'state' + tone}>{state}</span>
+                <span className={'state' + state.tone}>{t(state.key)}</span>
                 {pending && (
                   <>
-                    <button type="button" className="small" disabled={busy || !machine.matchCode} onClick={() => void answer(machine, 'confirm')}>Confirm</button>
-                    <button type="button" className="small danger" disabled={busy} onClick={() => void answer(machine, 'reject')}>Reject</button>
+                    <button type="button" className="small" disabled={busy || !machine.matchCode} onClick={() => void answer(machine, 'confirm')}>{t('machines.confirm')}</button>
+                    <button type="button" className="small danger" disabled={busy} onClick={() => void answer(machine, 'reject')}>{t('machines.reject')}</button>
                   </>
                 )}
                 {enterable && (
                   <button type="button" className="small secondary" disabled={busy} onClick={() => onOpen(machine)}>
-                    {opening === machine.id ? 'Opening…' : 'Open'}
+                    {opening === machine.id ? t('machines.opening') : t('machines.open')}
                   </button>
                 )}
                 {machine.expired && (
-                  <button type="button" className="small secondary" disabled={busy} onClick={() => onRenew(machine)}>Renew</button>
+                  <button type="button" className="small secondary" disabled={busy} onClick={() => onRenew(machine)}>{t('machines.renew')}</button>
                 )}
                 {!pending && (
-                  <button type="button" className="small secondary quiet" disabled={busy} onClick={() => onRevoke(machine)}>Revoke</button>
+                  <button type="button" className="small secondary quiet" disabled={busy} onClick={() => onRevoke(machine)}>{t('machines.revoke')}</button>
                 )}
               </span>
             </li>

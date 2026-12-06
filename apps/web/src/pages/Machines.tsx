@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError, type MachineDays, type MachineSummary } from '../api';
+import { api, ApiError, messageOf, type MachineDays, type MachineSummary } from '../api';
+import { useT } from '../i18n';
 import { rememberedProofLive, type Session } from '../session';
 import type { Transport } from '../transport';
 import { LoopbackBadge, Shell } from '../Shell';
@@ -18,6 +19,7 @@ type Asking = { kind: 'open' | 'revoke'; machine: MachineSummary } | { kind: 're
 // asks the same way; the enter is then followed. While no second factor is set up the app shows the notice
 // instead of this page (App.tsx).
 export function MachinesPage({ transport, session, onSignedOut, onChanged }: { transport: Transport; session: Extract<Session, { state: 'signed-in' }>; onSignedOut: () => void; onChanged: () => void }) {
+  const t = useT();
   const whoami = session.whoami;
   const [asking, setAsking] = useState<Asking | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
@@ -60,7 +62,7 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
       window.location.assign(machine.enter);
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'proof_required') setAsking({ kind: 'open', machine });
-      else setError(caught instanceof ApiError ? caught.message : 'The Hub did not answer.');
+      else setError(messageOf(caught, t));
       setOpening(null);
     }
   }
@@ -84,7 +86,7 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
       setVersion((count) => count + 1);
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'proof_required') setAsking({ kind: 'revoke', machine });
-      else setError(caught instanceof ApiError ? caught.message : 'The Hub did not answer.');
+      else setError(messageOf(caught, t));
     }
     setOpening(null);
   }
@@ -114,7 +116,7 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
         await api.machineRenew(ask.machine.id, ask.days);
         setVersion((count) => count + 1);
       } catch (caught) {
-        setError(caught instanceof ApiError ? caught.message : 'The Hub did not answer.');
+        setError(messageOf(caught, t));
       }
       setOpening(null);
       return;
@@ -128,18 +130,18 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
       session={whoami}
       transport={transport}
       onSignedOut={onSignedOut}
-      title="Machines"
-      intro={<>The machines {whoami.account} can open through the Hub. <LoopbackBadge transport={transport} /></>}
-      actions={<a className="button secondary" href="/add">Add a machine</a>}
+      title={t('machines.title')}
+      intro={<>{t('machines.intro', { account: whoami.account })} <LoopbackBadge transport={transport} /></>}
+      actions={<a className="button secondary" href="/add">{t('shell.nav_add')}</a>}
     >
-      {refusal && !error && <p className="error tint" role="alert" data-testid="machine-refusal">{refusal.text}</p>}
+      {refusal && !error && <p className="error tint" role="alert" data-testid="machine-refusal">{t(refusal.key, refusal.params)}</p>}
       {error && <p className="error tint" role="alert">{error}</p>}
       <TunnelMachines remembered={rememberedProofLive(whoami)} opening={opening} version={version} onOpen={open} onRenew={(machine) => setAsking({ kind: 'renew', machine, days: 90 })} onRevoke={revokeAsk} />
-      {asking?.kind === 'open' && <ProveDialog subject={`Opening ${asking.machine.name}`} whoami={whoami} onProved={() => void proved()} onClose={() => setAsking(null)} />}
-      {asking?.kind === 'revoke' && <ProveDialog subject={`Revoking ${asking.machine.name}’s grant`} whoami={whoami} onProved={() => void proved()} onClose={() => setAsking(null)} />}
+      {asking?.kind === 'open' && <ProveDialog subject={t('machines.subject_open', { name: asking.machine.name })} whoami={whoami} onProved={() => void proved()} onClose={() => setAsking(null)} />}
+      {asking?.kind === 'revoke' && <ProveDialog subject={t('machines.subject_revoke', { name: asking.machine.name })} whoami={whoami} onProved={() => void proved()} onClose={() => setAsking(null)} />}
       {asking?.kind === 'renew' && (
         <ProveDialog
-          subject={`Renewing ${asking.machine.name}’s grant`}
+          subject={t('machines.subject_renew', { name: asking.machine.name })}
           whoami={whoami}
           lifetime={{ value: asking.days, onChange: (days) => setAsking({ ...asking, days }) }}
           onProved={() => void proved()}

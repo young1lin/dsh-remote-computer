@@ -7,30 +7,11 @@
 
 import { activityQuery, type ActivityGroup, type ActivityPage } from './activity';
 
-export class ApiError extends Error {
-  readonly status: number;
-  readonly code: string;
-  readonly retryAfterMs: number | null;
-  constructor(status: number, code: string, message: string, retryAfterMs: number | null) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    this.retryAfterMs = retryAfterMs;
-  }
-}
+// A refusal keeps the Hub's code and retry hint; its words are the reader's language (src/api-message.ts).
+import { ApiError } from './api-error.ts';
 
-/** The Hub's answer to a caught request in words: its message, or the fallback when nothing answered. */
-export function messageOf(caught: unknown): string {
-  return caught instanceof ApiError ? caught.message : 'The Hub did not answer.';
-}
-
-/** The join refusals in words (owner rule of 2026-12-03 21:10); other codes keep the Hub's message. */
-export function joinRefusal(caught: unknown): string {
-  if (caught instanceof ApiError && caught.code === 'match_code_wrong') return 'The code does not match the one the plugin shows.';
-  if (caught instanceof ApiError && caught.code === 'join_expired') return 'The 15 minutes are over; create a new link.';
-  return messageOf(caught);
-}
-
+export { ApiError };
+export { apiMessage as messageOf, joinMessage as joinRefusal } from './api-message.ts';
 export interface Whoami {
   account: string;
   sessionExpiresAt: number;
@@ -56,13 +37,7 @@ export interface Whoami {
 export type MachineDays = 7 | 30 | 90 | 365 | null;
 
 /** The choices of the lifetime selector, in its order; 90 days is the default. */
-export const LIFETIMES: { value: MachineDays; label: string }[] = [
-  { value: 7, label: '7 days' },
-  { value: 30, label: '30 days' },
-  { value: 90, label: '90 days' },
-  { value: 365, label: '365 days' },
-  { value: null, label: 'Never' },
-];
+export const LIFETIMES: MachineDays[] = [7, 30, 90, 365, null];
 
 /** A machine this account may open through the Hub (GET /api/v0/machines, page-tunnel/0): its grant, its tunnel
  *  state, and the enter link while it is online. A grant has no level (owner decision of 2026-12-03): a grant

@@ -2,7 +2,10 @@
 // also satisfies the second factor). The Hub issues and verifies the challenges; this file converts
 // between the Hub's JSON and WebAuthn's ArrayBuffers (the credential's arrays travel as unpadded
 // base64url, the options' byte arrays as JSON numbers) and names, in words for the page, the
-// reasons a browser cannot use passkeys on the origin it was opened from.
+// reasons a browser cannot use passkeys on the origin it was opened from. Those words are keys of the
+// `security` texts (src/locales): the functions take the page's translator and stay free of React.
+
+import type { Translate } from './i18n';
 
 export interface PublicKeyCredentialJson {
   id: string;
@@ -32,19 +35,19 @@ export function isIpLiteral(hostname: string): boolean {
  * developer machine that is http://localhost:<port>. Secure contexts are https and, for
  * development, localhost (and the loopback literals, which fail the name rule above).
  */
-export function passkeySupport(location: { protocol: string; hostname: string }, hasWebAuthn: boolean, isSecureContext: boolean): Support {
+export function passkeySupport(location: { protocol: string; hostname: string }, hasWebAuthn: boolean, isSecureContext: boolean, t: Translate): Support {
   const { protocol, hostname } = location;
   if (isIpLiteral(hostname)) {
-    return { ok: false, reason: `Passkeys need the Hub opened by name, not by IP address: this page is at ${hostname}, and browsers refuse an IP address as a WebAuthn relying party id. Open the Hub at http://localhost:<port> (or its https name) instead.` };
+    return { ok: false, reason: t('security.support_ip_literal', { host: hostname }) };
   }
   if (protocol !== 'https:' && !(hostname === 'localhost' || hostname.endsWith('.localhost'))) {
-    return { ok: false, reason: 'Passkeys need a secure context. Open the Hub over https (http://localhost also counts on a developer machine).' };
+    return { ok: false, reason: t('security.support_insecure') };
   }
   if (!isSecureContext) {
-    return { ok: false, reason: 'This page is not a secure context for the browser, so it cannot use passkeys. Open the Hub over https or on http://localhost.' };
+    return { ok: false, reason: t('security.support_not_secure_context') };
   }
   if (!hasWebAuthn) {
-    return { ok: false, reason: 'This browser does not support WebAuthn passkeys (no PublicKeyCredential). Use a current Chrome, Edge, Firefox or Safari.' };
+    return { ok: false, reason: t('security.support_no_webauthn') };
   }
   return { ok: true };
 }
@@ -124,21 +127,22 @@ export function credentialJson(credential: PublicKeyCredential): PublicKeyCreden
   return json;
 }
 
-/** A WebAuthn DOMException in words for the page (the user cancelled, the authenticator refused). */
-export function webauthnProblem(caught: unknown): string {
+/** A WebAuthn DOMException in words for the page (the user cancelled, the authenticator refused); an
+ * error the page threw itself keeps its message after the sentence. */
+export function webauthnProblem(caught: unknown, t: Translate): string {
   const name = caught instanceof DOMException ? caught.name : '';
   switch (name) {
     case 'NotAllowedError':
-      return 'The passkey was not used: cancelled, timed out, or refused by the authenticator. Try again and confirm the prompt.';
+      return t('security.problem_not_allowed');
     case 'SecurityError':
-      return `The browser refused the request for this origin (${caught instanceof DOMException ? caught.message : name}). The Hub must be opened by name (http://localhost:<port> or https), not by IP address.`;
+      return t('security.problem_security', { message: caught instanceof DOMException ? caught.message : name });
     case 'InvalidStateError':
-      return 'This passkey already exists here (the Hub excludes registered passkeys). Sign in with it instead.';
+      return t('security.problem_invalid_state');
     case 'NotSupportedError':
-      return 'This authenticator cannot make the kind of passkey the Hub asks for (a resident passkey with user verification). Use a built-in authenticator (Touch ID, Windows Hello, a phone) or a security key that supports them.';
+      return t('security.problem_not_supported');
     case 'AbortError':
-      return 'The request was superseded by another one. Try again.';
+      return t('security.problem_aborted');
     default:
-      return caught instanceof Error ? `The browser could not use a passkey: ${caught.message}` : 'The browser could not use a passkey.';
+      return caught instanceof Error ? t('security.problem_unexpected', { message: caught.message }) : t('security.problem_unknown');
   }
 }

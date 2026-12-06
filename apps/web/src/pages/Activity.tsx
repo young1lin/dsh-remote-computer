@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, messageOf, type AccountView } from '../api';
-import { ACTIVITY_GROUPS, byDay, describe, isWarning, localTime, type ActivityGroup, type ActivityPage, type ActivityRecord } from '../activity';
+import { ACTIVITY_GROUPS, byDay, describe, isWarning, localDate, localEnd, localTime, type ActivityGroup, type ActivityPage, type ActivityRecord } from '../activity';
+import { useLocale, useT } from '../i18n';
 import type { Session } from '../session';
 import type { Transport } from '../transport';
 import { LoopbackBadge, Shell } from '../Shell';
@@ -12,17 +13,21 @@ const OWN_PAGE = 20;
 
 /** The records grouped by day, each a sentence over its time and, where the reader may see it, the address. */
 function ActivityList({ records, empty }: { records: ActivityRecord[]; empty: string }) {
+  const t = useT();
+  const locale = useLocale();
   if (records.length === 0) return <p className="muted">{empty}</p>;
+  const time = localTime(locale);
+  const end = localEnd(locale);
   return (
     <>
-      {byDay(records).map((day) => (
+      {byDay(records, localDate(locale)).map((day) => (
         <div key={day.day + day.records[0].id} className="group">
           <h3 className="grouptitle">{day.day}</h3>
           <ul className="card list activity">
             {day.records.map((record) => (
               <li key={record.id} className={isWarning(record) ? 'warn' : undefined} title={record.machineId ?? undefined}>
-                <span className="rowtitle">{describe(record)}</span>
-                <span className="rowmeta">{[localTime(record.atMs), record.ip].filter(Boolean).join(' · ')}</span>
+                <span className="rowtitle">{describe(record, t, end)}</span>
+                <span className="rowmeta">{[time(record.atMs), record.ip].filter(Boolean).join(' · ')}</span>
               </li>
             ))}
           </ul>
@@ -42,6 +47,7 @@ function usePagedActivity(load: (before: number | null) => Promise<ActivityPage>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const generation = useRef(0);
+  const t = useT();
 
   useEffect(() => {
     const mine = ++generation.current;
@@ -55,7 +61,7 @@ function usePagedActivity(load: (before: number | null) => Promise<ActivityPage>
         setNext(page.next);
       })
       .catch((caught) => {
-        if (mine === generation.current) setError(messageOf(caught));
+        if (mine === generation.current) setError(messageOf(caught, t));
       });
     // `key` names the list; `load` is a new closure on every render, so it is not a dependency.
   }, [key]);
@@ -71,7 +77,7 @@ function usePagedActivity(load: (before: number | null) => Promise<ActivityPage>
         setNext(page.next);
       }
     } catch (caught) {
-      if (mine === generation.current) setError(messageOf(caught));
+      if (mine === generation.current) setError(messageOf(caught, t));
     }
     setBusy(false);
   }
@@ -80,11 +86,12 @@ function usePagedActivity(load: (before: number | null) => Promise<ActivityPage>
 }
 
 function MoreButton({ paged }: { paged: ReturnType<typeof usePagedActivity> }) {
+  const t = useT();
   if (paged.next === null) return null;
   return (
     <div>
       <button type="button" className="secondary small" disabled={paged.busy} onClick={() => void paged.more()}>
-        {paged.busy ? 'Loading…' : 'Load more'}
+        {paged.busy ? t('shell.loading') : t('activity.load_more')}
       </button>
     </div>
   );
@@ -103,6 +110,7 @@ export function AdminActivityPage({ transport, session, onSignedOut }: { transpo
   const [accounts, setAccounts] = useState<AccountView[]>([]);
   const [machines, setMachines] = useState<Map<string, string>>(new Map());
   const [reload, setReload] = useState(0);
+  const t = useT();
 
   useEffect(() => {
     api
@@ -134,39 +142,39 @@ export function AdminActivityPage({ transport, session, onSignedOut }: { transpo
       session={whoami}
       transport={transport}
       onSignedOut={onSignedOut}
-      title="Activity"
-      intro={<>What happened on this Hub: invitations, account changes, machines added, sign-ins and connections. <LoopbackBadge transport={transport} /></>}
+      title={t('activity.title')}
+      intro={<>{t('activity.intro')} <LoopbackBadge transport={transport} /></>}
       actions={
         <button type="button" className="secondary" disabled={paged.records === null && paged.error === null} onClick={() => setReload((count) => count + 1)}>
-          Refresh
+          {t('activity.refresh')}
         </button>
       }
     >
       <div className="filters">
         <label>
-          Show
+          {t('activity.show')}
           <select value={group} onChange={(event) => setGroup(event.target.value as ActivityGroup | '')}>
-            <option value="">Everything</option>
+            <option value="">{t('activity.everything')}</option>
             {ACTIVITY_GROUPS.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
+              <option key={option.value} value={option.value}>{t(option.label)}</option>
             ))}
           </select>
         </label>
         <label>
-          Account
+          {t('activity.account')}
           <select value={account ?? ''} onChange={(event) => setAccount(event.target.value === '' ? null : Number(event.target.value))}>
-            <option value="">Every account</option>
+            <option value="">{t('activity.every_account')}</option>
             {accounts.map((one) => (
               <option key={one.id} value={one.id}>{one.name}</option>
             ))}
           </select>
         </label>
         <label>
-          Machine
+          {t('activity.machine')}
           <select value={machine ?? ''} onChange={(event) => setMachine(event.target.value === '' ? null : event.target.value)}>
-            <option value="">Every machine</option>
+            <option value="">{t('activity.every_machine')}</option>
             {[...machines].map(([id, label]) => (
-              <option key={id} value={id}>{label === id ? id : `${label} (${id})`}</option>
+              <option key={id} value={id}>{label === id ? id : t('activity.machine_option', { label, id })}</option>
             ))}
           </select>
         </label>
@@ -174,9 +182,9 @@ export function AdminActivityPage({ transport, session, onSignedOut }: { transpo
 
       {paged.error && <p className="error tint" role="alert">{paged.error}</p>}
       {paged.records === null ? (
-        !paged.error && <p className="muted">Loading…</p>
+        !paged.error && <p className="muted">{t('shell.loading')}</p>
       ) : (
-        <ActivityList records={paged.records} empty="Nothing recorded matches." />
+        <ActivityList records={paged.records} empty={t('activity.empty_filter')} />
       )}
       <MoreButton paged={paged} />
     </Shell>
@@ -189,13 +197,14 @@ export function AdminActivityPage({ transport, session, onSignedOut }: { transpo
  * the account's own actions and of refused sign-ins; the Hub leaves out the others'.
  */
 export function RecentActivity() {
+  const t = useT();
   const paged = usePagedActivity((before) => api.ownActivity({ before, limit: OWN_PAGE }), 'own');
   return (
     <section className="group" aria-labelledby="security-activity">
-      <h2 id="security-activity" className="grouptitle">Recent activity</h2>
-      <p className="muted">Your sign-ins, the changes to your account and the connections of the machines you can open. The Hub keeps them for a year unless its operator set otherwise.</p>
+      <h2 id="security-activity" className="grouptitle">{t('activity.recent_title')}</h2>
+      <p className="muted">{t('activity.recent_intro')}</p>
       {paged.error && <p className="error tint" role="alert">{paged.error}</p>}
-      {paged.records === null ? !paged.error && <p className="muted">Loading…</p> : <ActivityList records={paged.records} empty="Nothing recorded yet." />}
+      {paged.records === null ? !paged.error && <p className="muted">{t('shell.loading')}</p> : <ActivityList records={paged.records} empty={t('activity.empty_own')} />}
       <MoreButton paged={paged} />
     </section>
   );

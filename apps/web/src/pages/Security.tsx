@@ -1,14 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import QRCode from 'qrcode';
 import { api, ApiError, messageOf, type Invitation, type PasskeySummary } from '../api';
+import { intlTag, useLocale, useT, type Locale, type MessageKey } from '../i18n';
 import type { Session } from '../session';
 import type { Transport } from '../transport';
 import { LoopbackBadge, Shell } from '../Shell';
 import { RecentActivity } from './Activity';
 import { ProveDialog } from './ProveDialog';
 
-function when(ms: number | null): string {
-  return ms === null ? 'never' : new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+/** A moment in the reader's language (month, day, time). */
+function when(ms: number, locale: Locale): string {
+  return new Date(ms).toLocaleString(intlTag(locale), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 /** The Hub's minimum, checked here too so a short password does not cost a proof. */
@@ -16,11 +18,12 @@ const MIN_PASSWORD_CHARS = 12;
 
 type Asking = 'totp-setup' | 'totp-off' | 'invite' | 'password';
 
-const SUBJECTS: Record<Asking, string> = {
-  'totp-setup': 'Adding an authenticator app',
-  'totp-off': 'Turning two-step sign-in off',
-  invite: 'Creating an invitation link',
-  password: 'Changing your password',
+/** What the proof dialog says each action is: a key of the `security` texts, put into words at render time. */
+const SUBJECTS: Record<Asking, MessageKey> = {
+  'totp-setup': 'security.subject_totp_setup',
+  'totp-off': 'security.subject_totp_off',
+  invite: 'security.subject_invite',
+  password: 'security.subject_password',
 };
 
 /**
@@ -42,6 +45,8 @@ const SUBJECTS: Record<Asking, string> = {
  * and the password are locked by the Hub, and the page shows only the way to the first factor.
  */
 export function SecurityPage({ transport, session, onSignedOut, onChanged }: { transport: Transport; session: Extract<Session, { state: 'signed-in' }>; onSignedOut: () => void; onChanged: () => void }) {
+  const t = useT();
+  const locale = useLocale();
   const whoami = session.whoami;
   const factorOn = whoami.secondFactorOn;
   const [totp, setTotp] = useState<{ enabled: boolean; pending: boolean } | null>(null);
@@ -61,7 +66,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
     try {
       setTotp(await api.totp());
     } catch (caught) {
-      setError(messageOf(caught));
+      setError(messageOf(caught, t));
     }
   }
 
@@ -75,7 +80,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
     api
       .passkeys()
       .then((found) => setPasskeys(found.passkeys))
-      .catch((caught) => setError(messageOf(caught)));
+      .catch((caught) => setError(messageOf(caught, t)));
   }, [factorOn, whoami.passkeysAvailable]);
 
   function begin() {
@@ -87,7 +92,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
   /** A refusal that asks for a proof opens the dialog for the same action; any other is shown. */
   function refused(caught: unknown, action: Asking) {
     if (caught instanceof ApiError && caught.code === 'proof_required') setAsking(action);
-    else setError(messageOf(caught));
+    else setError(messageOf(caught, t));
   }
 
   async function startTotp() {
@@ -110,11 +115,11 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
       setCode('');
       setSetup(null);
       setQr(null);
-      setNotice('Two-step sign-in is on: the next password sign-in asks for a code.');
+      setNotice(t('security.notice_totp_on'));
       onChanged();
       await loadTotp();
     } catch (caught) {
-      setError(messageOf(caught));
+      setError(messageOf(caught, t));
     }
     setBusy(false);
   }
@@ -123,7 +128,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
     begin();
     try {
       await api.totpDisable();
-      setNotice('Two-step sign-in is off: the password alone signs in again.');
+      setNotice(t('security.notice_totp_off'));
       onChanged();
       await loadTotp();
     } catch (caught) {
@@ -150,7 +155,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
       setPassword('');
       setRepeat('');
       const others = answer.otherSessionsEnded;
-      setNotice('Your password is changed.' + (others > 0 ? ` ${others} other sign-in${others === 1 ? '' : 's'} ended; this one stays.` : ''));
+      setNotice(others > 0 ? t(others === 1 ? 'security.notice_password_changed_others_one' : 'security.notice_password_changed_others_other', { count: others }) : t('security.notice_password_changed'));
     } catch (caught) {
       refused(caught, 'password');
     }
@@ -158,7 +163,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
   }
 
   const passwordProblem =
-    password.length === 0 ? null : [...password].length < MIN_PASSWORD_CHARS ? `At least ${MIN_PASSWORD_CHARS} characters.` : repeat.length > 0 && repeat !== password ? 'The two passwords differ.' : null;
+    password.length === 0 ? null : [...password].length < MIN_PASSWORD_CHARS ? t('security.password_min', { count: MIN_PASSWORD_CHARS }) : repeat.length > 0 && repeat !== password ? t('security.passwords_differ') : null;
   const passwordReady = password.length > 0 && passwordProblem === null && repeat === password;
 
   // Every action but the account's first factor asks for a single-use proof first.
@@ -188,32 +193,32 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
       session={whoami}
       transport={transport}
       onSignedOut={onSignedOut}
-      title="Sign-in security"
-      intro={<>How {whoami.account} signs in: the second factor and the password. <LoopbackBadge transport={transport} /></>}
+      title={t('shell.nav_security')}
+      intro={<>{t('security.intro', { account: whoami.account })} <LoopbackBadge transport={transport} /></>}
       locked={!factorOn}
     >
       {notice && <p className="notice" role="status">{notice}</p>}
       {error && <p className="error tint" role="alert">{error}</p>}
 
       <section className="group" aria-labelledby="security-totp">
-        <h2 id="security-totp" className="grouptitle">Authenticator app</h2>
-        {totp === null && !error && <p className="muted">Loading…</p>}
+        <h2 id="security-totp" className="grouptitle">{t('security.totp_title')}</h2>
+        {totp === null && !error && <p className="muted">{t('shell.loading')}</p>}
         {/* The status is one row (DSH AccountSection .card: the card is the row): the state and its sentence at the
             start, the one action at the far end. */}
         {totp?.enabled && (
           <div className="card rowline">
-            <p className="rowtext"><span className="badge ok">on</span>Every password sign-in asks for a code from the authenticator app.</p>
-            <button type="button" className="danger" disabled={busy} onClick={() => ask('totp-off')}>Turn two-step sign-in off</button>
+            <p className="rowtext"><span className="badge ok">{t('security.state_on')}</span>{t('security.totp_on_text')}</p>
+            <button type="button" className="danger" disabled={busy} onClick={() => ask('totp-off')}>{t('security.totp_turn_off')}</button>
           </div>
         )}
         {totp && !totp.enabled && !setup && (
           <div className="card rowline">
             {/* A passkey is the other second factor (owner rule of 20:35): with one, the account is not locked. */}
             <p className="rowtext">
-              <span className="badge">off</span>
-              {whoami.passkeys > 0 ? 'The password alone signs in; this account’s passkey is its second factor.' : 'The Hub opens no machine until this account has a second factor. An authenticator app (Google Authenticator, Microsoft Authenticator, 1Password and the like) adds a 6-digit code to every password sign-in.'}
+              <span className="badge">{t('security.state_off')}</span>
+              {whoami.passkeys > 0 ? t('security.totp_off_passkey_text') : t('security.totp_off_locked_text')}
             </p>
-            <button type="button" disabled={busy} onClick={() => ask('totp-setup')}>Set up an authenticator app</button>
+            <button type="button" disabled={busy} onClick={() => ask('totp-setup')}>{t('security.totp_set_up')}</button>
           </div>
         )}
         {setup && (
@@ -222,21 +227,21 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
               <div className="setup">
                 {qr && (
                   <span className="qr">
-                    <img src={qr} alt="QR code of the authenticator key" width={220} height={220} />
+                    <img src={qr} alt={t('security.qr_alt')} width={220} height={220} />
                   </span>
                 )}
                 <div className="setupsteps">
                   <ol className="steps">
-                    <li>In the app, add an account by scanning this code (or enter the key by hand with “time based”).</li>
+                    <li>{t('security.setup_step_scan')}</li>
                   </ol>
-                  <p>Key: <code>{setup.secret}</code></p>
+                  <p>{t('security.key_label')} <code>{setup.secret}</code></p>
                   {/* The proof beside the key: a field as wide as a 6-digit code, the one action at its end. */}
                   <form className="codeform" onSubmit={(event) => void confirmTotp(event)}>
                     <label>
-                      The 6-digit code the app shows
-                      <input name="totp" inputMode="numeric" pattern="[0-9]*" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} required autoComplete="one-time-code" autoFocus placeholder="6 digits" />
+                      {t('security.code_label')}
+                      <input name="totp" inputMode="numeric" pattern="[0-9]*" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} required autoComplete="one-time-code" autoFocus placeholder={t('security.six_digits')} />
                     </label>
-                    <button type="submit" disabled={busy || code.replace(/\s+/g, '').length !== 6}>{busy ? 'Checking…' : 'Confirm the code'}</button>
+                    <button type="submit" disabled={busy || code.replace(/\s+/g, '').length !== 6}>{busy ? t('security.checking') : t('security.confirm_code')}</button>
                   </form>
                 </div>
               </div>
@@ -246,28 +251,28 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
       </section>
 
       <section className="group" aria-labelledby="security-passkeys">
-        <h2 id="security-passkeys" className="grouptitle">Passkeys</h2>
+        <h2 id="security-passkeys" className="grouptitle">{t('security.passkeys_title')}</h2>
         {!whoami.passkeysAvailable ? (
           <div className="card">
             <div className="cardbody">
-              <p>Passkeys are off on this Hub: it is reached at an IP address ({window.location.host}), and browsers create a passkey for a domain name only.</p>
-              <p className="muted">Serve the Hub at a domain name over https (a subdomain such as hub.example.com is enough) and set it as the Hub&rsquo;s public origin: passkeys then turn on here. Until then the authenticator app above is the second factor.</p>
+              <p>{t('security.passkeys_off_ip', { host: window.location.host })}</p>
+              <p className="muted">{t('security.passkeys_off_hint')}</p>
             </div>
           </div>
         ) : !factorOn ? (
           <div className="card">
             <div className="cardbody">
-              <p className="muted">Have an invitation link from your administrator? Open it on this device to register a passkey; it is a second factor too.</p>
+              <p className="muted">{t('security.passkeys_locked_hint')}</p>
             </div>
           </div>
         ) : passkeys === null ? (
-          <p className="muted">Loading…</p>
+          <p className="muted">{t('shell.loading')}</p>
         ) : (
           <>
             {passkeys.length === 0 ? (
               <div className="card">
                 <div className="cardbody">
-                  <p className="muted">No passkey can sign in here yet.</p>
+                  <p className="muted">{t('security.no_passkeys')}</p>
                 </div>
               </div>
             ) : (
@@ -275,19 +280,19 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
                 {passkeys.map((passkey) => (
                   <li key={passkey.id}>
                     <span className="rowtitle">{passkey.name}</span>
-                    <span className="rowmeta">{passkey.algorithm} · added {when(passkey.createdAtMs)} · last used {when(passkey.lastUsedAtMs)}</span>
+                    <span className="rowmeta">{t('security.passkey_meta', { algorithm: passkey.algorithm, added: when(passkey.createdAtMs, locale), used: passkey.lastUsedAtMs === null ? t('security.never') : when(passkey.lastUsedAtMs, locale) })}</span>
                   </li>
                 ))}
               </ul>
             )}
             <div className="card rowline">
-              <p className="rowtext">An invitation link registers a passkey on another device: one use, within 15 minutes.</p>
-              <button type="button" className="secondary" disabled={busy} onClick={() => ask('invite')}>Create invitation link</button>
+              <p className="rowtext">{t('security.invitation_row_text')}</p>
+              <button type="button" className="secondary" disabled={busy} onClick={() => ask('invite')}>{t('security.create_invitation')}</button>
             </div>
             {invitation && (
               <div className="card">
                 <div className="cardbody">
-                  <p>Shown here only once: pass it by hand. It expires {when(invitation.expiresAt)}.</p>
+                  <p>{t('security.invitation_shown_once', { when: when(invitation.expiresAt, locale) })}</p>
                   <p><code>{invitation.url}</code></p>
                 </div>
               </div>
@@ -298,7 +303,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
 
       {factorOn && (
         <section className="group" aria-labelledby="security-password">
-          <h2 id="security-password" className="grouptitle">Password</h2>
+          <h2 id="security-password" className="grouptitle">{t('security.password_title')}</h2>
           <div className="card">
             <form
               className="cardbody"
@@ -307,20 +312,20 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
                 if (passwordReady && !busy) ask('password');
               }}
             >
-              <p className="muted">At least {MIN_PASSWORD_CHARS} characters. Your other sign-ins end when it changes; this one stays.</p>
+              <p className="muted">{t('security.password_hint', { count: MIN_PASSWORD_CHARS })}</p>
               {/* The account name is for the browser's password manager, which files the new password under it. */}
               <input type="text" name="username" value={whoami.account} autoComplete="username" readOnly hidden />
               <label>
-                New password
+                {t('security.new_password')}
                 <input name="new-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" disabled={busy} />
               </label>
               <label>
-                The same password again
+                {t('security.repeat_password')}
                 <input name="repeat-password" type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" disabled={busy} />
               </label>
               {passwordProblem && <p className="error" role="alert">{passwordProblem}</p>}
               <footer>
-                <button type="submit" disabled={busy || !passwordReady}>{busy && asking === null ? 'Saving…' : 'Change password'}</button>
+                <button type="submit" disabled={busy || !passwordReady}>{busy && asking === null ? t('security.saving') : t('security.change_password')}</button>
               </footer>
             </form>
           </div>
@@ -330,7 +335,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
       {/* The Hub refuses the account's records until a second factor is on, as it does its other data. */}
       {factorOn && <RecentActivity />}
 
-      {asking && <ProveDialog subject={SUBJECTS[asking]} whoami={whoami} singleUse onProved={proved} onClose={() => setAsking(null)} />}
+      {asking && <ProveDialog subject={t(SUBJECTS[asking])} whoami={whoami} singleUse onProved={proved} onClose={() => setAsking(null)} />}
     </Shell>
   );
 }

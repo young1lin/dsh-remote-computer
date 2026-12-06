@@ -9,6 +9,7 @@ import { TwoStepNotice } from './pages/TwoStepNotice';
 import { UsersPage } from './pages/Users';
 import { useSession } from './session';
 import type { SignedIn } from './session';
+import { useT } from './i18n';
 import { classifyTransport } from './transport';
 import { LoopbackBadge } from './Shell';
 
@@ -26,6 +27,7 @@ export function App() {
 
 function Routes() {
   const { session, refresh } = useSession();
+  const t = useT();
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
   const anonymous = session.state === 'anonymous';
 
@@ -39,7 +41,7 @@ function Routes() {
   }, [path, session.state, anonymous]);
 
   if (session.state === 'loading') {
-    return <main className="shell boot"><p className="muted">Loading…</p></main>;
+    return <main className="shell boot"><p className="muted">{t('shell.loading')}</p></main>;
   }
   if (path === '/register') {
     return <RegisterPage transport={transport} />;
@@ -55,10 +57,11 @@ function Routes() {
   const admin = session.whoami.admin;
   if (!session.whoami.secondFactorOn && (path === '/machines' || path === '/' || path === '/add' || ((path === '/users' || path === '/activity') && admin))) {
     const props = { session: session as SignedIn, transport, onSignedOut: refresh };
-    if (path === '/users') return <TwoStepNotice {...props} page="users" title="Users" />;
-    if (path === '/activity') return <TwoStepNotice {...props} page="activity" title="Activity" />;
-    if (path === '/add') return <TwoStepNotice {...props} page="add" title="Add a machine" />;
-    return <TwoStepNotice {...props} page="machines" title="Machines" intro={<LoopbackBadge transport={transport} />} />;
+    // A locked page is titled like its sidebar row (the shell's own names).
+    if (path === '/users') return <TwoStepNotice {...props} page="users" title={t('shell.nav_users')} />;
+    if (path === '/activity') return <TwoStepNotice {...props} page="activity" title={t('shell.nav_activity')} />;
+    if (path === '/add') return <TwoStepNotice {...props} page="add" title={t('shell.nav_add')} />;
+    return <TwoStepNotice {...props} page="machines" title={t('shell.nav_machines')} intro={<LoopbackBadge transport={transport} />} />;
   }
   const page = { transport, session, onSignedOut: refresh, onChanged: refresh };
   if (path === '/users' && admin) {
@@ -73,5 +76,5 @@ function Routes() {
   if (path === '/machines' || path === '/') {
     return <MachinesPage {...page} />;
   }
-  return <main className="shell boot"><p className="muted">There is no page at {path}.</p></main>;
+  return <main className="shell boot"><p className="muted">{t('signin.no_page', { path })}</p></main>;
 }

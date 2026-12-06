@@ -56,6 +56,15 @@ to the client address. The Hub and every machine page share one origin. Nothing 
   can drive every other machine the same browser opened. Whether DSH pages of two machines collide in the shared
   `localStorage` or IndexedDB was not checked against the real DSH client. A separate origin per machine
   (`<machine-id>.<domain>`) returns when there is a domain name; passkeys turn on with it (section 3).
+- **The web app's language and theme are the browser's own choice** (2026-12-06, [the record](implement/ui-language-theme-2026-12-06.md)).
+  The Hub serves one build. Every text of the app is looked up in an English and a Simplified Chinese dictionary
+  (`apps/web/src/locales`), the choice kept in the browser under `drc.locale`; the light or dark palette is DSH's token
+  set, hung on `body[data-ds-dark-theme]` and kept under `drc.theme`. Both default to the browser's language and the
+  system theme, change at once on their control (the sign-in and registration panels, the sidebar's foot) and are
+  shared between the Hub's open tabs through the `storage` event; the Hub reads neither. A classic script,
+  `assets/theme-init.js`, applies the stored theme before the first paint, because the CSP admits no inline script.
+  The Hub serves it, like the index, `no-cache`; a hashed asset name (Vite's `index-<hash>.js`) alone is a year
+  `immutable` (`crates/hub/src/web.rs`).
 - **The Hub is an authority, not only a reader** (R8 of the flow review). Every request a gate makes on the
   Hub's behalf carries the owner's private header, and a gate executes every `open` the Hub sends. A compromised
   Hub, or a Hub bug that sends an `open` for a machine the browser may not use, is owner access to every joined
@@ -292,6 +301,14 @@ Two gates implement the machine side: the Rust binary `dsh-gate` (`crates/gate`)
   `offline`, `stopped`, `no-web-server`), the matching code until the Hub confirms, the accounts whose access the
   Hub removed (`access-revoked`), the name field and **Leave this Hub**. The plugin's lifecycle is the DSH Host's:
   when the Host exits the machine is offline.
+- The page's words are DSH's to choose (2026-12-06, [the record](implement/ui-language-theme-2026-12-06.md)).
+  Every text of the Remote Computer page, its two dialogs and the row's **Configure** page is looked up through
+  DSH's `locale` service (`@deepseek-ai/dsh-client-locale`) in the namespace `dsh-remote-computer`, whose English
+  and Chinese tables the plugin registers. Chinese when DSH is set to Chinese, English for every other language,
+  dates in that language, and a change made in DSH's Settings reaches the page at once; the theme is whatever DSH's
+  shell applies, since the page draws with the same atoms. The plugin reads the service lazily, when its page first
+  asks for a text: cordis has no optional `inject`, and a service need not be active when a later plugin's client
+  starts. Where DSH has no such service the page speaks English and logs that once.
 - The workspace folder picker (owner decision of 2026-12-05, [the record](implement/plugin-folder-picker-2026-12-05.md)).
   DSH's auto picker chooses once at boot, and on Windows or macOS with a loopback bind it mounts the native
   picker, whose system dialog opens on the machine's screen; through the Hub the gate reaches DSH on loopback, so
@@ -364,7 +381,9 @@ These are budgets written in code, not measured results: no load test has been r
 **Covered by tests** (`node scripts/verify-all.mjs`): the Hub's unit tests and, with `DRC_PG_URL`, its PostgreSQL-backed
 integration tests (`crates/hub/tests/`); the codecs against their golden vectors (`crates/page-tunnel/vectors/v0.json`,
 `crates/drc-protocol/tests/vectors/hello.json`); the Rust gate; the TypeScript gate library against an in-process fake
-Hub and a fake DSH; the plugin's 83 cases; the web app's pure helpers. The administrator, the own password, the
+Hub and a fake DSH; the plugin's 93 cases, among them its page's words (English without the locale service, one
+registration, a language change at once, a service that appears after the plugin started, disposal with the plugin);
+the web app's pure helpers, with the key and placeholder parity of its two dictionaries and the theme store. The administrator, the own password, the
 removal of account devices and token sessions and the join link without a Room (2026-12-05) are covered by the
 Hub's integration tests on a scratch database, the Rust gate's tests and the TypeScript suites
 ([the record](implement/hub-admin-2026-12-05.md)); so are the removal of Rooms and the five findings of the
@@ -377,6 +396,12 @@ two gates and a fake DSH. Covered: the TLS path; page bytes identical to a direc
 prefix in a real browser; the cookie paths of two machines; the 308; path tricks; the Origin check; the client address
 behind the proxy; a 5 MiB upload; streamed answers; an idle WebSocket of three minutes; the first TOTP enrollment; the
 enter ticket; the proof windows; access expiry; revocation in both directions.
+
+**Walked in a browser on 2026-12-06** ([the record](implement/ui-language-theme-2026-12-06.md)), headless Chromium:
+the web app's sign-in, locked, Sign-in security, Machines, Add a machine, Users and Activity pages in Chinese and in
+English, light and dark, on a temporary Hub built from the tree (a scratch database, an IP origin, a password and an
+authenticator code); and the Remote Computer page, the Hub confirmation dialog and the row's Configure page on a DSH
+0.2.2-rc.5 test instance in both languages and both themes, the language changed while the page was open.
 
 **Not exercised or not built:**
 
@@ -391,5 +416,7 @@ enter ticket; the proof windows; access expiry; revocation in both directions.
 - The plugin's folder picker through the Hub: on a DSH 0.2.2-rc.5 test instance opened directly, headless
   Chromium turned the panel's switch off and on, opened *Add workspace* in the in-page browser and opened the
   row's Configure page; the same was not done through the Hub, and macOS was not run.
+- The language and theme walk in another browser than Chromium, the passkey pages in their on state (the Hub of the
+  walk was on an IP origin), and a machine list with a machine in it.
 - A signed Hub welcome (the pin is by URL), permission levels, quotas and rate limits, end-to-end encryption of the
   relayed page: designed as not built. Any public deployment.

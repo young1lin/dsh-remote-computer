@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { api, ApiError, type MachineDays, type Whoami } from '../api';
+import { api, ApiError, messageOf, type MachineDays, type Whoami } from '../api';
+import { useT, type Translate } from '../i18n';
 import { proofGuard } from '../proof-guard';
 import { credentialJson, requestOptions, webauthnProblem } from '../webauthn';
 import { LifetimeField } from './LifetimeField';
@@ -14,25 +15,27 @@ import { LifetimeField } from './LifetimeField';
 // singleUse dialog (changing a factor or inviting one: the owner's Q1 of 2026-12-04) has no box, because the Hub
 // takes a single-use proof only for those.
 
-/** The Hub's refusal in words for a proof (commit f0a5163); other codes keep the Hub's message. */
-function refusal(caught: unknown, way: 'code' | 'passkey'): string {
+/** The Hub's refusal in words for a proof (commit f0a5163); other codes as `messageOf` puts them: the app's
+ *  text for a code the dictionaries name, the Hub's message for any other. */
+function refusal(caught: unknown, way: 'code' | 'passkey', t: Translate): string {
   if (caught instanceof ApiError) {
     switch (caught.code) {
       case 'totp_wrong':
-        return 'That code is wrong or was already used.';
+        return t('add.code_wrong');
       case 'totp_off':
-        return 'The authenticator app is off for this account; use a passkey.';
+        return t('add.totp_off');
       case 'no_passkey':
-        return 'This account has no passkey; use a code.';
+        return t('add.no_passkey');
       default:
-        if (way === 'passkey' && caught.status !== 423) return 'The passkey did not verify; try again or use a code.';
-        return caught.message;
+        if (way === 'passkey' && caught.status !== 423) return t('add.passkey_failed');
+        return messageOf(caught, t);
     }
   }
-  return way === 'passkey' ? webauthnProblem(caught) : 'The Hub did not answer.';
+  return way === 'passkey' ? webauthnProblem(caught, t) : t('errors.no_answer');
 }
 
 export function ProveDialog({ subject, whoami, lifetime, singleUse, onProved, onClose }: { subject: string; whoami: Whoami; lifetime?: { value: MachineDays; onChange: (days: MachineDays) => void }; singleUse?: boolean; onProved: () => void; onClose: () => void }) {
+  const t = useT();
   const [code, setCode] = useState('');
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState<null | 'code' | 'passkey'>(null);
@@ -92,7 +95,7 @@ export function ProveDialog({ subject, whoami, lifetime, singleUse, onProved, on
       if (guard.settle()) onProved();
     } catch (caught) {
       guard.fail();
-      setError(refusal(caught, 'code'));
+      setError(refusal(caught, 'code', t));
       setBusy(null);
     }
   }
@@ -104,12 +107,12 @@ export function ProveDialog({ subject, whoami, lifetime, singleUse, onProved, on
     try {
       const options = await api.proveOptions();
       const credential = await navigator.credentials.get({ publicKey: requestOptions(options) });
-      if (!(credential instanceof PublicKeyCredential)) throw new Error('The browser returned no passkey.');
+      if (!(credential instanceof PublicKeyCredential)) throw new Error(t('add.no_passkey_returned'));
       await api.proveWithPasskey(credentialJson(credential), remember && !singleUse);
       if (guard.settle()) onProved();
     } catch (caught) {
       guard.fail();
-      setError(refusal(caught, 'passkey'));
+      setError(refusal(caught, 'passkey', t));
       setBusy(null);
     }
   }
@@ -125,8 +128,8 @@ export function ProveDialog({ subject, whoami, lifetime, singleUse, onProved, on
       <div className="mask" aria-hidden="true" />
       <div className="panel" role="dialog" aria-modal="true" aria-labelledby="prove-title" ref={dialogRef} onKeyDown={keepFocus}>
         <div className="panelhead">
-          <h2 id="prove-title">Confirm it&rsquo;s you</h2>
-          <button type="button" className="dialogclose" aria-label="Close" onClick={onClose} disabled={disabled}>
+          <h2 id="prove-title">{t('add.prove_title')}</h2>
+          <button type="button" className="dialogclose" aria-label={t('add.close')} onClick={onClose} disabled={disabled}>
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
               <path d="M4 4l8 8M12 4l-8 8" />
             </svg>
@@ -139,31 +142,31 @@ export function ProveDialog({ subject, whoami, lifetime, singleUse, onProved, on
             else event.preventDefault();
           }}
         >
-          <p>{subject} needs a fresh second factor.</p>
+          <p>{t('add.prove_intro', { subject })}</p>
           {lifetime && <LifetimeField value={lifetime.value} onChange={lifetime.onChange} disabled={disabled} />}
           {withCode && (
             <label>
-              The 6-digit code your authenticator app shows
-              <input name="totp" inputMode="numeric" pattern="[0-9]*" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" autoFocus placeholder="6 digits" disabled={disabled} />
+              {t('add.code_label')}
+              <input name="totp" inputMode="numeric" pattern="[0-9]*" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" autoFocus placeholder={t('add.code_placeholder')} disabled={disabled} />
             </label>
           )}
           {whoami.passkeys > 0 && (
             <button type="button" className={withCode ? 'secondary' : undefined} disabled={disabled} autoFocus={!withCode} onClick={() => void proveWithPasskey()}>
-              {busy === 'passkey' ? 'Waiting for the passkey…' : 'Use a passkey'}
+              {busy === 'passkey' ? t('add.passkey_waiting') : t('add.passkey_use')}
             </button>
           )}
-          {!withCode && whoami.passkeys === 0 && <p className="muted">This account has no second factor yet.</p>}
+          {!withCode && whoami.passkeys === 0 && <p className="muted">{t('add.no_factor')}</p>}
           {!singleUse && (
             <label className="check">
               <input type="checkbox" name="remember" checked={remember} onChange={(e) => setRemember(e.target.checked)} disabled={disabled} />
               <span className="box" aria-hidden="true" />
-              Don&rsquo;t ask again for 10 minutes on this device
+              {t('add.remember')}
             </label>
           )}
           {error && <p className="error tint" role="alert">{error}</p>}
           <footer>
-            <button type="button" className="secondary" onClick={onClose} disabled={disabled}>Cancel</button>
-            {withCode && <button type="submit" disabled={disabled || code.replace(/\s+/g, '').length !== 6}>{busy === 'code' ? 'Checking…' : 'Confirm with the code'}</button>}
+            <button type="button" className="secondary" onClick={onClose} disabled={disabled}>{t('add.cancel')}</button>
+            {withCode && <button type="submit" disabled={disabled || code.replace(/\s+/g, '').length !== 6}>{busy === 'code' ? t('add.checking') : t('add.confirm_code')}</button>}
           </footer>
         </form>
       </div>

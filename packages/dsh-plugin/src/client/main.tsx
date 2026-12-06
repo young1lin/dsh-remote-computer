@@ -9,11 +9,14 @@
  * rather than injected, so a composition without it still shows the panel (without the switch).
  * While the browser half is loaded its stylesheet stays in the document and the status read at
  * load waits for the panel's first opening (status-cache.ts), so the panel's first frame is
- * styled and shows the machine's state.
+ * styled and shows the machine's state. Every word of the page is the language DSH is in: the
+ * plugin registers its English and Chinese tables with DSH's locale service (locale.ts), looked up
+ * with ctx.get the same way, and follows the language chosen in DSH's settings.
  */
 import type { ClientContext, SlotComponent } from './dsh-types'
 import { PANEL_ID, GatePage } from './gate-page'
 import { PanelIcon } from './panel-icon'
+import { installWords } from './locale'
 import { readLiveForm, ROW_CONFIG_KEY } from './row-settings'
 import { RowSettings } from './row-settings-page'
 import { seedStatus } from './status-cache'
@@ -22,7 +25,7 @@ import { acquireStyle } from './styles'
 /** Must equal package.json name: the module system looks the row up by Loader entry name. */
 export const name = '@dsh-remote-computer/plugin'
 
-/** slots is a hard dependency (the Inject object form); the page needs nothing else from the shell. */
+/** slots is a hard dependency (the Inject object form); the page needs nothing else from the shell (configForms and locale are looked up). */
 export const inject = { slots: true }
 
 export function apply(ctx: ClientContext): void {
@@ -39,8 +42,11 @@ export function apply(ctx: ClientContext): void {
       releaseStyle()
     }
   }, 'dsh-remote-computer: stylesheet and first status')
+  const words = installWords(ctx)
   const settingsForm = () => readLiveForm(ctx.get('configForms', true))
-  const Panel: SlotComponent = () => <GatePage settingsForm={settingsForm} />
+  const Panel: SlotComponent = () => <GatePage settingsForm={settingsForm} words={words} />
+  /** The row's Configure page: DSH's Plugins page calls it with its own props; the words are added here. */
+  const Configure: SlotComponent = (props) => <RowSettings {...props} words={words} />
   try {
     ctx.slots.inject('main', function* () {
       yield ctx.slots.register({ name: 'main', key: PANEL_ID }, Panel)
@@ -54,7 +60,7 @@ export function apply(ctx: ClientContext): void {
     report(error)
   }
   try {
-    ctx.slots.inject('plugins.row.config', () => ctx.slots.register({ name: 'plugins.row.config', key: ROW_CONFIG_KEY }, RowSettings))
+    ctx.slots.inject('plugins.row.config', () => ctx.slots.register({ name: 'plugins.row.config', key: ROW_CONFIG_KEY }, Configure))
   } catch (error) {
     report(error)
   }

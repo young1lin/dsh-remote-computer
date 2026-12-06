@@ -1,0 +1,33 @@
+import { refusal as english } from '../en/refusal.ts';
+
+/** The Chinese texts of the `refusal` area: every key of the English file. */
+export const refusal: Record<keyof typeof english, string> = {
+  unauthenticated: '机器 {machine} 的页面已关闭：其登录已结束（Hub 重启过，或已超过 12 小时）。请重新打开这台机器。',
+  unauthenticated_unnamed: '这台机器的页面已关闭：其登录已结束（Hub 重启过，或已超过 12 小时）。请重新打开这台机器。',
+  ip_changed: '你打开机器 {machine} 后网络地址发生了变化。请从这里重新打开。',
+  ip_changed_unnamed: '你打开这台机器后网络地址发生了变化。请从这里重新打开。',
+  bad_ticket: '通往机器 {machine} 的链接已被使用或已过期。请重新打开这台机器。',
+  bad_ticket_unnamed: '通往这台机器的链接已被使用或已过期。请重新打开这台机器。',
+  proof_required: '打开机器 {machine} 前请确认是你本人：按“打开”。',
+  proof_required_unnamed: '打开这台机器前请确认是你本人：按“打开”。',
+  access_revoked: '你对机器 {machine} 的访问权限已被撤销。',
+  access_revoked_unnamed: '你对这台机器的访问权限已被撤销。',
+  grant_expired: '你对机器 {machine} 的访问权限已过期。请在下方续期。',
+  grant_expired_unnamed: '你对这台机器的访问权限已过期。请在下方续期。',
+  forbidden: '此账号没有对机器 {machine} 的访问权限。',
+  forbidden_unnamed: '此账号没有对这台机器的访问权限。',
+  second_factor_required: '打开机器前，请先在“登录安全”页设置第二验证因素。',
+  machine_offline: '机器 {machine} 处于离线状态。',
+  machine_offline_unnamed: '这台机器处于离线状态。',
+  machine_busy: '机器 {machine} 正忙；请稍后再试。',
+  machine_busy_unnamed: '这台机器正忙；请稍后再试。',
+  machine_timeout: '机器 {machine} 未及时响应。',
+  machine_timeout_unnamed: '这台机器未及时响应。',
+  machine_aborted: '机器 {machine} 停止响应页面。',
+  machine_aborted_unnamed: '这台机器停止响应页面。',
+  machine_protocol: '机器 {machine} 发回了 Hub 无法转发的应答。',
+  machine_protocol_unnamed: '这台机器发回了 Hub 无法转发的应答。',
+  store_unavailable: 'Hub 无法连接其账号存储；请稍后再试。',
+  unknown: '无法打开机器 {machine} 的页面。',
+  unknown_unnamed: '无法打开这台机器的页面。',
+};

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useT } from '../i18n';
 import { Shell, type Page } from '../Shell';
 import type { Session } from '../session';
 import type { Transport } from '../transport';
@@ -8,16 +9,18 @@ import type { Transport } from '../transport';
 // The Hub refuses the data of those pages, so the page is replaced by the one step that unlocks it, in the
 // shell: the sidebar stays, so the pages remain discoverable, with their rows disabled (Shell .locked).
 export function TwoStepNotice({ page, title, intro, session, transport, onSignedOut }: { page: Page; title: string; intro?: ReactNode; session: Extract<Session, { state: 'signed-in' }>; transport: Transport; onSignedOut: () => void }) {
+  const t = useT();
   return (
     <Shell page={page} session={session.whoami} transport={transport} onSignedOut={onSignedOut} title={title} intro={intro} locked>
       <section className="group" aria-labelledby="two-step-notice">
         <div className="card rowline">
           <div className="rowtext">
-            <h2 id="two-step-notice">Set up a second factor first</h2>
-            <p>The Hub keeps machines and account management locked until this account has an authenticator app or a passkey.</p>
-            {session.whoami.passkeysAvailable && <p className="muted">Have an invitation link from your administrator? Register a passkey with it.</p>}
+            {/* The title is the locked sidebar row's hint (shell.locked_hint): the one sentence that says what unlocks. */}
+            <h2 id="two-step-notice">{t('shell.locked_hint')}</h2>
+            <p>{t('signin.notice_text')}</p>
+            {session.whoami.passkeysAvailable && <p className="muted">{t('signin.notice_invitation')}</p>}
           </div>
-          <a className="button" href="/security">Set up a second factor</a>
+          <a className="button" href="/security">{t('signin.notice_action')}</a>
         </div>
       </section>
     </Shell>

@@ -62,7 +62,8 @@ evidence and adjust the adaptation design.
   [a Hub on another machine over TLS only](docs/implement/gate-tls-only-2026-12-05.md),
   [the Remote Computer page in DSH's own look](docs/implement/plugin-ui-dsh-look-2026-12-05.md),
   [the audit trail and who may read it](docs/implement/hub-audit-2026-12-06.md),
-  [the schema as one baseline migration](docs/implement/schema-baseline-2026-12-06.md).
+  [the schema as one baseline migration](docs/implement/schema-baseline-2026-12-06.md),
+   [the language and theme of the web app and the plugin page](docs/implement/ui-language-theme-2026-12-06.md).
 
 ## Project Skills
 
@@ -90,7 +91,7 @@ check before writing it a third time.
 
 | Rule | What enforces it | Status |
 | --- | --- | --- |
-| Repository files are English only (the owner's Chinese documents live under `.local/`) | `node scripts/check-english.mjs`, the `docs` gate of `node scripts/verify-all.mjs` | enforced |
+| Repository files are English only; the one exception is UI text, the Chinese dictionaries (`apps/web/src/locales/zh`, `packages/dsh-plugin/src/client/locales/zh.ts`, `locale/zh.json`), and Chinese may appear nowhere else, tests included (the owner's Chinese documents live under `.local/`) | `node scripts/check-english.mjs` exempts those files by path; the `docs` gate of `node scripts/verify-all.mjs` | enforced |
 | Code comments are English | the global agent rule on this machine; drc-review | by review |
 | Local links in Markdown resolve | `node scripts/check-doc-links.mjs`, the `docs` gate | enforced |
 | Skill files are well formed | `python .agents/skills/drc-verify/scripts/check_skills.py`, the `docs` gate | enforced |
