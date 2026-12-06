@@ -99,10 +99,12 @@ are bound to that address, so without the header every request would look like `
 
 # 8. The first account is created on the Hub host (the web has no public registration); run these with
 #    DRC_PG_URL set as in the environment file:
-#    dsh-remote-hub account add <name>          # prints a one-time invitation URL (15 minutes) with which
-#                                               # the browser registers a passkey; on an IP origin it says
-#                                               # passkeys are off and asks the terminal for the password
-#                                               # instead ("passkeys": false, "passwordSet" in its JSON)
+#    dsh-remote-hub account add <name>          # prints a one-time invitation URL (15 minutes): with it the
+#                                               # browser registers a passkey; on an IP origin it says passkeys
+#                                               # are off and the link is a password one, at which the person
+#                                               # sets the password ("passkeys": false, "invitation": {
+#                                               # "method": "password" } in its JSON; the optional word
+#                                               # after the name, passkey or password, chooses)
 #    dsh-remote-hub account password <name>     # the password fallback: prompted twice, not echoed; the
 #                                               # account's first password login enrolls its TOTP
 ```
@@ -308,8 +310,8 @@ at `https://<IP>:8443/`.
 - Passkeys need a host name as the relying party id. With the LAN name and Caddy's internal CA they are
   enabled (`passkeys enabled rp_id=<lan-name>` in the journal) and every browser must trust that CA. On a
   bare IP the Hub starts with passkeys disabled and answers 503 on the passkey routes; the second factor
-  is then TOTP, and `account add` asks for the password (the invitation it prints cannot register a
-  passkey there).
+  is then TOTP, and an invitation is a password link: the person sets the password at it and sets up
+  the authenticator at the first sign-in (a link for a passkey is refused there).
 - One Hub instance: connected machines and machine cookies live in the Hub's memory, so two units behind
   one name would not share them.
 - The PostgreSQL dump holds account credentials (password hashes, TOTP secrets) and the hashes of live

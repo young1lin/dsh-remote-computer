@@ -30,8 +30,10 @@ feature what was exercised and what was not. Read the security model below befor
   the other machines that browser opened. A separate origin per machine returns when there is a domain name
   ([the architecture](docs/ARCHITECTURE.md), section 2).
 - **Accounts and second factors.** A password (Argon2id) with an authenticator app or a passkey; an account
-  with neither can do nothing but turn one on. Opening a machine, changing a factor and every administrator
-  action ask for a fresh proof. An access is per account and per machine, with no permission levels.
+  with neither can do nothing but turn one on. An invitation link registers a passkey or, as the issuer
+  chooses, lets the person set a password at the link (the way in where the Hub has an IP address for
+  its origin, since browsers make no passkey there). Opening a machine, changing a factor and every
+  administrator action ask for a fresh proof. An access is per account and per machine, with no permission levels.
 - **A refusal is explicit.** A foreign Origin, an expired access, a spent proof or a failed ticket is refused
   with its code, never silently downgraded.
 - **Remote content is untrusted input** to the tunnel codec, the Hub and the plugin. Nothing a peer, a browser
@@ -79,7 +81,8 @@ browsers reach it at:
 ```sh
 DRC_PG_URL=postgresql://drc:<password>@127.0.0.1:5432/drc \
   ./target/release/dsh-remote-hub --bind 127.0.0.1:50590 --public-origin https://hub.example
-./target/release/dsh-remote-hub account add <name>   # prints a one-time invitation URL (15 minutes)
+./target/release/dsh-remote-hub account add <name>   # prints a one-time invitation link (15 minutes): a passkey to register,
+                                                   # or, with the word "password", a password the person sets at the link
 ```
 
 The first account is the administrator. Browsers should reach the Hub over TLS through a proxy that passes

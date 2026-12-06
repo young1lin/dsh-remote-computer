@@ -3,13 +3,19 @@
 The browser client the Rust Hub serves from its own origin: the sign-in and registration pages,
 the machines and the add-a-machine page, Sign-in security (`/security`: the authenticator app,
 the passkeys, the account's own password and its recent activity) and, for an administrator, Users
-(`/users`: create, delete, overwrite a password, reset a second factor, invite, make administrator)
+(`/users`: create an account with its invitation link, delete, overwrite a password, reset a second
+factor, issue a link of either kind, make administrator)
 and Activity (`/activity`: the Hub's whole audit trail, by group, account or machine). Vite + React +
 TypeScript; no router, no state library, and no runtime dependency beyond React and the QR code
 of the authenticator setup (`qrcode`).
 
 Passkeys need the Hub on a domain name: on an IP origin `whoami.passkeysAvailable` is false, and
 the pages offer the authenticator app alone and say that a domain name turns passkeys on.
+
+An invitation link does what its issuer chose (`/register` asks the Hub with `POST /api/v0/invitation`;
+the fragment's token never leaves the browser): it registers a passkey, or the person sets the
+account's password there. Without passkeys the Users page offers password links only and its
+create form asks for no password: the person sets it at the link (`src/register-link.ts` reads a link).
 
 - `pnpm install` once, then `pnpm build`: typecheck, then `dist/` (git-ignored).
 - `crates/hub/build.rs` embeds `dist/` into the Hub binary at compile time; build the app before

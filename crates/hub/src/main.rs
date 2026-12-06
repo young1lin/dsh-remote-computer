@@ -2,7 +2,9 @@
 //! `GET /tunnel`, the account API and the embedded web app), and shuts down
 //! gracefully on SIGINT/SIGTERM. `dsh-remote-hub account ...` manages Hub accounts on the Hub
 //! host (the only way accounts are created: `account add` asks for no password but
-//! prints a one-time invitation URL with which the browser registers a passkey; `account
+//! prints a one-time invitation URL at which the browser registers a passkey, or at which the
+//! person sets the account's password (`account add <name> password`, the way in where the Hub
+//! has an IP address for its origin); `account
 //! password` sets a password; `account delete` and `account admin` are the command line's half
 //! of the administrators of 2026-12-05, whose web half is the Users page);
 //! `dsh-remote-hub device allow|list|revoke`
@@ -31,7 +33,7 @@ use dsh_remote_hub::{
     log_info,
     log_warn,
     logging,
-    passkeys::Invitation,
+    passkeys::{Invitation, InvitationMethod, PasskeyError},
     machine_grants,
     router::{AppState, PublicOrigin},
     store::{describe, Store, StoreError},
@@ -40,8 +42,8 @@ use dsh_remote_hub::{
 };
 
 const USAGE: &str = "dsh-remote-hub [--bind ADDR:PORT] [--public-origin URL]
-dsh-remote-hub account add <name>
-dsh-remote-hub account invite <name>
+dsh-remote-hub account add <name> [passkey|password]
+dsh-remote-hub account invite <name> [passkey|password]
 dsh-remote-hub account password <name>
 dsh-remote-hub account totp <name> [--code CODE | --clear]
 dsh-remote-hub account list
@@ -79,11 +81,13 @@ DSH Remote Computer Hub: the web client, the account login and admission
                         login answers 503. Never printed.
   account ...           manages Hub accounts on this host (needs DRC_PG_URL); JSON on stdout.
                         `account add` creates the account and prints a one-time invitation URL
-                        (DSH_HUB_PUBLIC_ORIGIN + /register#invitation=...) valid 15 minutes, with
-                        which the browser registers a passkey; `account invite` prints a new one.
-                        The JSON says \"passkeys\": false on an IP origin, where no passkey can be
-                        registered: there `account add` asks a terminal for the password and
-                        reports \"passwordSet\". `account password` sets one (prompted twice,
+                        (DSH_HUB_PUBLIC_ORIGIN + /register#invitation=...) valid 15 minutes: at it
+                        the browser registers a passkey, or the person sets the account's password
+                        (a password link, the way in on an IP origin where no browser makes a
+                        passkey). The word is optional: a passkey where the Hub has them (its
+                        JSON says \"passkeys\": true), else a password; `account invite` prints a new
+                        link of either kind. A password piped in (one line on stdin) is set too
+                        and reported as \"passwordSet\". `account password` sets one (prompted twice,
                         not echoed). The first account is an administrator (\"admin\": true in
                         the list): it manages accounts on the web's Users page; `account admin`
                         makes another one (--off unmakes it; the last one stays). `account
@@ -385,8 +389,9 @@ enum DeviceCommand {
 }
 
 enum AccountCommand {
-    Add { name: String },
-    Invite(String),
+    /// The invitation's method when the word was given; none is the one this Hub can use.
+    Add { name: String, method: Option<InvitationMethod> },
+    Invite { name: String, method: Option<InvitationMethod> },
     Password(String),
     /// The second factor: show (and create a pending) secret, verify a code, or clear.
     Totp { name: String, code: Option<String>, clear: bool },
@@ -461,6 +466,23 @@ fn parse_args() -> Result<Command, ConfigError> {
     }))
 }
 
+/// The word after an account command's name: the invitation's method, when given (`passkey` or
+/// `password`). `--room`, gone since 2026-12-05, keeps its reason; anything else is a usage
+/// error, and so is a second word: the command takes a name and at most one method.
+fn invitation_method(args: &mut impl Iterator<Item = String>) -> Result<Option<InvitationMethod>, ConfigError> {
+    let method = match args.next().as_deref() {
+        None => None,
+        Some("passkey") => Some(InvitationMethod::Passkey),
+        Some("password") => Some(InvitationMethod::Password),
+        Some("--room") => return Err(ConfigError::Invalid(format!("account: {ROOM_GONE}"))),
+        Some(other) => return Err(ConfigError::Invalid(format!("account: {other} is not an invitation's method: passkey or password"))),
+    };
+    match args.next() {
+        None => Ok(method),
+        Some(extra) => Err(ConfigError::Invalid(format!("account: {extra} is not an invitation's method: passkey or password"))),
+    }
+}
+
 fn parse_account(args: &mut impl Iterator<Item = String>) -> Result<Command, ConfigError> {
     let invalid = |m: &str| ConfigError::Invalid(format!("account: {m}"));
     let mut subcommand = args.next();
@@ -471,12 +493,14 @@ fn parse_account(args: &mut impl Iterator<Item = String>) -> Result<Command, Con
     match subcommand.as_deref() {
         Some("add") => {
             let name = args.next().ok_or_else(|| invalid("add needs a name"))?;
-            if let Some(arg) = args.next() {
-                return Err(invalid(if arg == "--room" { ROOM_GONE } else { "add takes a name only" }));
-            }
-            Ok(Command::Account(AccountCommand::Add { name }))
+            let method = invitation_method(args)?;
+            Ok(Command::Account(AccountCommand::Add { name, method }))
         }
-        Some("invite") => Ok(Command::Account(AccountCommand::Invite(args.next().ok_or_else(|| invalid("invite needs a name"))?))),
+        Some("invite") => {
+            let name = args.next().ok_or_else(|| invalid("invite needs a name"))?;
+            let method = invitation_method(args)?;
+            Ok(Command::Account(AccountCommand::Invite { name, method }))
+        }
         Some("password") => Ok(Command::Account(AccountCommand::Password(args.next().ok_or_else(|| invalid("password needs a name"))?))),
         Some("admin") => {
             let name = args.next().ok_or_else(|| invalid("admin needs a name"))?;
@@ -733,12 +757,13 @@ async fn account_command(command: AccountCommand) -> ExitCode {
     let accounts = Accounts::new(pool, PasswordPolicy::PAIRING, system_clock());
     // The invitation URL carries the public origin the browser opens. Passkeys are on only where the
     // Hub can be a WebAuthn relying party for that origin, the check the server runs at start-up: on
-    // an IP origin the invitation cannot register one, so the command says so and the account signs
-    // in with its password (R12 of the 2026-12-04 flow review).
+    // an IP origin an invitation cannot register one, so there the invitation is a password one, at
+    // which the person sets the password (R12 of the 2026-12-04 flow review; the method of
+    // 2026-12-06), and the command says so.
     let public_origin = dotenv::lookup("DSH_HUB_PUBLIC_ORIGIN").ok().flatten().unwrap_or_else(|| "http://127.0.0.1:50590".to_owned());
     let passkeys = RelyingParty::new(&public_origin, PasskeyPolicy::PRODUCTION, system_clock()).is_ok();
     if !passkeys {
-        eprintln!("account: passkeys are off on {public_origin}: browsers refuse an IP literal as the WebAuthn relying party id, so an invitation URL cannot register a passkey there; the account signs in with its password and TOTP (a host name such as http://localhost:<port> turns passkeys on)");
+        eprintln!("account: passkeys are off on {public_origin} (browsers refuse an IP literal as the WebAuthn relying party id): an invitation is a password one here, at which the person sets the password; `account password <name>` sets one from this host");
     }
     let outcome = account_outcome(&accounts, command, &public_origin, passkeys).await;
     match outcome {
@@ -748,7 +773,7 @@ async fn account_command(command: AccountCommand) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Err(error @ (AccountError::Invalid(_) | AccountError::Exists | AccountError::NotFound | AccountError::LastAdmin)) => {
+        Err(error @ (AccountError::Invalid(_) | AccountError::Exists | AccountError::NotFound | AccountError::LastAdmin | AccountError::Passkey(PasskeyError::Unavailable))) => {
             eprintln!("account: {}", error.message());
             ExitCode::from(2)
         }
@@ -766,7 +791,7 @@ async fn account_outcome(accounts: &Accounts, command: AccountCommand, public_or
     let invitation_json = |account: &AccountSummary, invitation: &Invitation, password_set: Option<bool>| {
         let mut value = serde_json::json!({
             "account": account,
-            "invitation": { "url": format!("{}/register#invitation={}&account={}", public_origin.trim_end_matches('/'), invitation.token, account.name), "expiresAt": invitation.expires_at_ms },
+            "invitation": { "url": format!("{}/register#invitation={}&account={}", public_origin.trim_end_matches('/'), invitation.token, account.name), "expiresAt": invitation.expires_at_ms, "method": invitation.method },
             "passkeys": passkeys
         });
         if let Some(set) = password_set {
@@ -778,31 +803,39 @@ async fn account_outcome(accounts: &Accounts, command: AccountCommand, public_or
     let record = |event: Event| cli_record(accounts.pool(), accounts.now_ms(), event);
     let to_line = |summary: &AccountSummary| serde_json::to_string(summary).map_err(|e| AccountError::Database(e.to_string()));
     let outcome: Result<String, AccountError> = match command {
-        AccountCommand::Add { name } => {
-            // Without passkeys the password is the only way in, so a terminal is asked for it (twice,
-            // not echoed); from a pipe it stays one optional line, as before.
-            let password = if !passkeys && std::io::stdin().is_terminal() { read_new_password().map(Some) } else { read_new_password_optionally() };
-            match password {
+        AccountCommand::Add { name, method } => {
+            // A passkey link where the browsers make them, else a password link: the person sets
+            // the password there, so a terminal is not asked for one. A password piped in (stdin
+            // is not a terminal and carries a line) is set too.
+            let method = InvitationMethod::or_default(method, passkeys);
+            if method == InvitationMethod::Passkey && !passkeys {
+                return Err(AccountError::Passkey(PasskeyError::Unavailable));
+            }
+            match read_new_password_optionally() {
                 Err(problem) => Err(AccountError::Invalid(problem)),
                 Ok(password) => {
-                    let created = accounts.add(&name).await?;
+                    let created = accounts.add_with(&name, "hub-command", method).await?;
                     let password_set = password.is_some();
                     if let Some(password) = password {
                         accounts.set_password(&name, &password).await?;
                     }
                     let id = created.account.id;
                     record(Event::new(kind::ACCOUNT_CREATED, Actor::CommandLine).subject(id).detail(serde_json::json!({ "admin": created.account.admin, "passwordSet": password_set }))).await;
-                    record(Event::new(kind::INVITATION_ISSUED, Actor::CommandLine).subject(id).detail(serde_json::json!({ "expiresAtMs": created.invitation.expires_at_ms }))).await;
-                    if !passkeys && !password_set {
-                        eprintln!("account: {name} has no password yet and passkeys are off: set it with `dsh-remote-hub account password {name}`");
+                    record(Event::new(kind::INVITATION_ISSUED, Actor::CommandLine).subject(id).detail(serde_json::json!({ "expiresAtMs": created.invitation.expires_at_ms, "method": method }))).await;
+                    if method == InvitationMethod::Password && !password_set {
+                        eprintln!("account: hand {name} the invitation link to set a password (it answers once, within 15 minutes), or set one with `dsh-remote-hub account password {name}`");
                     }
                     invitation_json(&created.account, &created.invitation, Some(password_set))
                 }
             }
         }
-        AccountCommand::Invite(name) => {
-            let issued = accounts.invite(&name, "hub-command").await?;
-            record(Event::new(kind::INVITATION_ISSUED, Actor::CommandLine).subject(issued.account.id).detail(serde_json::json!({ "expiresAtMs": issued.invitation.expires_at_ms }))).await;
+        AccountCommand::Invite { name, method } => {
+            let method = InvitationMethod::or_default(method, passkeys);
+            if method == InvitationMethod::Passkey && !passkeys {
+                return Err(AccountError::Passkey(PasskeyError::Unavailable));
+            }
+            let issued = accounts.invite_with(&name, "hub-command", method).await?;
+            record(Event::new(kind::INVITATION_ISSUED, Actor::CommandLine).subject(issued.account.id).detail(serde_json::json!({ "expiresAtMs": issued.invitation.expires_at_ms, "method": method }))).await;
             invitation_json(&issued.account, &issued.invitation, None)
         }
         AccountCommand::Password(name) => {
@@ -906,13 +939,20 @@ fn read_new_password() -> Result<String, String> {
 mod tests {
     use super::*;
 
-    /// `account add <name>` takes the name only; the `--room` of earlier builds is refused with
-    /// the reason (2026-12-05: the Hub has no Rooms).
+    /// `account add <name>` takes the name and, optionally, the invitation's method; the `--room`
+    /// of earlier builds is refused with the reason (2026-12-05: the Hub has no Rooms).
     #[test]
-    fn account_add_takes_a_name_and_no_room() {
+    fn account_add_takes_a_name_and_the_invitation_method() {
         let parse = |args: &[&str]| parse_account(&mut args.iter().copied().map(str::to_owned));
-        let Ok(Command::Account(AccountCommand::Add { name })) = parse(&["add", "liam"]) else { panic!("account add parses") };
-        assert_eq!(name, "liam");
+        let Ok(Command::Account(AccountCommand::Add { name, method })) = parse(&["add", "liam"]) else { panic!("account add parses") };
+        assert_eq!((name, method), ("liam".to_owned(), None));
+        let Ok(Command::Account(AccountCommand::Add { name, method })) = parse(&["add", "liam", "password"]) else { panic!("account add parses its method") };
+        assert_eq!((name, method), ("liam".to_owned(), Some(InvitationMethod::Password)));
+        let Ok(Command::Account(AccountCommand::Invite { name, method })) = parse(&["invite", "liam", "passkey"]) else { panic!("account invite parses its method") };
+        assert_eq!((name, method), ("liam".to_owned(), Some(InvitationMethod::Passkey)));
+        assert!(parse(&["add", "liam", "passcode"]).is_err(), "the method is passkey or password");
+        assert!(parse(&["add", "liam", "password", "extra"]).is_err(), "a name and at most one method");
+        assert!(parse(&["invite", "liam", "password", "--room", "Office"]).is_err(), "--room after the method is refused too");
         match parse(&["add", "liam", "--room", "Office"]) {
             Err(ConfigError::Invalid(message)) => assert!(message.contains(ROOM_GONE), "{message}"),
             _ => panic!("--room is refused"),

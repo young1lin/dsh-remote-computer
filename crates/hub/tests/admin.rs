@@ -6,12 +6,14 @@
 //! Covered: the first account is an administrator and the next ones are not, also when several
 //! are created at once; the last administrator can be neither unmade nor deleted; a member is
 //! refused every administrator route (403 `admin_required`); an administrator lists the
-//! accounts, creates one (with a password and a passkey invitation), overwrites another's password (its sessions end), resets its second factor,
+//! accounts, creates one (with a password and an invitation link, a password one on this IP origin), overwrites another's password (its sessions end), resets its second factor,
 //! issues an invitation, makes it an administrator or not, and deletes it with the machines only
 //! it reaches while a shared machine stays; each change asks for a single-use proof and refuses
 //! the administrator's own account (409 `own_account`) and an unknown one (404
 //! `account_not_found`) before spending it; the command line's `account admin` and `account
-//! delete`. Not covered here: the tunnels a deletion closes on a running Hub (the store's half,
+//! delete`. What an invitation does is its issuer's choice (2026-12-06): a password link on
+//! this IP origin, a passkey one refused before the proof. Not covered here: the tunnels a
+//! deletion closes on a running Hub (the store's half,
 //! the rows, is).
 //!
 //! The audit trail (2026-12-06, docs/implement/hub-audit-2026-12-06.md): the web's sign-ins,
@@ -316,6 +318,7 @@ async fn an_administrator_manages_the_accounts_on_the_web() {
     let url = created["invitation"]["url"].as_str().expect("the invitation URL");
     assert!(url.starts_with(&format!("{ORIGIN}/register#invitation=")) && url.ends_with("&account=newcomer"), "{url}");
     assert!(created["invitation"]["expiresAt"].as_u64().is_some_and(|at| at > rig.now_ms()), "{created}");
+    assert_eq!(created["invitation"]["method"], "password", "on a Hub without passkeys the link is a password one");
     let by: Option<String> = sqlx::query_scalar("SELECT created_by FROM account_invitations WHERE account_id = $1").bind(rig.id("newcomer").await).fetch_one(&rig.db).await.unwrap();
     assert_eq!(by, Some(format!("account:{}", rig.id("boss").await)), "the invitation names the administrator who issued it");
     let (status, _, answer) = create(json!({ "account": "another" })).await;
@@ -370,6 +373,7 @@ async fn an_administrator_manages_the_accounts_on_the_web() {
     let (status, _, answer) = rig.call("POST", "/api/v0/admin/accounts/member/invitation", Some(&boss), Some(json!({}))).await;
     assert_eq!((status, answer["account"].as_str()), (StatusCode::OK, Some("member")), "{answer}");
     assert!(answer["url"].as_str().is_some_and(|url| url.starts_with(&format!("{ORIGIN}/register#invitation="))), "{answer}");
+    assert_eq!(answer["method"], "password", "{answer}");
 
     // Disable the member: its session ends, its live invitations die (their rows stay), and it
     // cannot sign in. A new invitation is refused before the proof, on the web and on the
@@ -444,6 +448,154 @@ async fn an_administrator_manages_the_accounts_on_the_web() {
         assert_eq!(left, 0, "{table}");
     }
     assert_eq!(rig.listed(&boss).await, [("boss".to_owned(), true, json!([{ "machineId": "shared-box", "label": "Shared box" }])), ("newcomer".to_owned(), false, json!([]))]);
+    rig.cleanup().await;
+}
+
+/// The issuer chooses what an invitation does (2026-12-06). This Hub is reached at an IP address,
+/// so an invitation is a password one unless a passkey is asked for, which is refused before the
+/// proof; the person sets the password at the link, once, and signs in with it; a link sets no
+/// other account's password; a second link replaces the first password. The command line's word
+/// chooses too. Not covered here: a passkey invitation where passkeys are on
+/// (crates/hub/tests/passkeys.rs).
+#[tokio::test]
+async fn an_administrator_chooses_what_an_invitation_does() {
+    let Some(rig) = rig("invitemethod").await else { return };
+    rig.account("boss", Some(PASSWORD)).await;
+    rig.factor_on("boss").await;
+    let boss = rig.signed_in("boss", PASSWORD).await;
+    rig.prove("boss", &boss, false).await;
+    let token = |invitation: &Value| invitation["url"].as_str().expect("the link").split("invitation=").nth(1).and_then(|rest| rest.split('&').next()).unwrap().to_owned();
+    let set = |account: &str, invitation: &str, password: &str| json!({ "account": account, "invitation": invitation, "password": password });
+
+    // A passkey asked for on a Hub without them: refused before the proof, which stays.
+    let (status, _, answer) = rig.call("POST", "/api/v0/admin/accounts", Some(&boss), Some(json!({ "account": "newcomer", "invitation": "passkey" }))).await;
+    assert_eq!((status, error(&answer)), (StatusCode::SERVICE_UNAVAILABLE, Some("passkeys_unavailable")), "{answer}");
+    assert!(!rig.accounts.summary_of("newcomer").await.is_ok(), "nothing was created");
+    // The same proof creates the account with a password link.
+    let (status, _, created) = rig.call("POST", "/api/v0/admin/accounts", Some(&boss), Some(json!({ "account": "newcomer", "invitation": "password" }))).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!((created["invitation"]["method"].as_str(), created["account"]["hasPassword"].as_bool()), (Some("password"), Some(false)), "{created}");
+    let newcomer = rig.id("newcomer").await;
+    let link = token(&created["invitation"]);
+
+    // The page that opens the link is told what it does, until when; with another account's
+    // name the link sets nothing.
+    let look = |account: &str, invitation: &str| json!({ "account": account, "invitation": invitation });
+    let (status, headers, live) = rig.call("POST", "/api/v0/invitation", None, Some(look("newcomer", &link))).await;
+    assert_eq!((status, live["method"].as_str(), live["expiresAt"].as_u64()), (StatusCode::OK, Some("password"), created["invitation"]["expiresAt"].as_u64()), "{live}");
+    assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
+    let (status, _, answer) = rig.call("POST", "/api/v0/invitation/password", None, Some(set("boss", &link, NEW_PASSWORD))).await;
+    assert_eq!((status, error(&answer)), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{answer}");
+    // An unknown account answers like a dead link, on both routes: nothing tells which names exist.
+    let (status, _, answer) = rig.call("POST", "/api/v0/invitation", None, Some(look("nobody-here", &link))).await;
+    assert_eq!((status, error(&answer)), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{answer}");
+    let (status, _, answer) = rig.call("POST", "/api/v0/invitation/password", None, Some(set("nobody-here", &link, NEW_PASSWORD))).await;
+    assert_eq!((status, error(&answer)), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{answer}");
+
+    // The person sets the password at the link; it answers once; the password signs in.
+    let (status, _, answer) = rig.call("POST", "/api/v0/invitation/password", None, Some(set("newcomer", &link, NEW_PASSWORD))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!((issued_invitations(&rig, newcomer).await, live_invitations(&rig, newcomer).await), (1, 0), "used, its row kept");
+    let (status, _, answer) = rig.call("POST", "/api/v0/invitation/password", None, Some(set("newcomer", &link, PASSWORD))).await;
+    assert_eq!((status, error(&answer)), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{answer}");
+    let (status, body, _) = rig.login("newcomer", NEW_PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The account's own link is for a passkey, which this Hub has none of: refused before the
+    // proof. The same proof then meets an unknown word (a usage error that spends none), a passkey
+    // asked for an existing account (refused likewise) and a password link, which it issues.
+    rig.prove("boss", &boss, false).await;
+    let (status, _, answer) = rig.call("POST", "/api/v0/invitations", Some(&boss), Some(json!({ "account": "boss" }))).await;
+    assert_eq!((status, error(&answer)), (StatusCode::SERVICE_UNAVAILABLE, Some("passkeys_unavailable")), "{answer}");
+    let (status, _, answer) = rig.call("POST", "/api/v0/admin/accounts/newcomer/invitation", Some(&boss), Some(json!({ "method": "passcode" }))).await;
+    assert_eq!((status, error(&answer)), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{answer}");
+    let (status, _, answer) = rig.call("POST", "/api/v0/admin/accounts/newcomer/invitation", Some(&boss), Some(json!({ "method": "passkey" }))).await;
+    assert_eq!((status, error(&answer)), (StatusCode::SERVICE_UNAVAILABLE, Some("passkeys_unavailable")), "{answer}");
+    let (status, _, answer) = rig.call("POST", "/api/v0/admin/accounts/newcomer/invitation", Some(&boss), Some(json!({ "method": "password" }))).await;
+    assert_eq!((status, answer["method"].as_str()), (StatusCode::OK, Some("password")), "{answer}");
+    let second = token(&answer);
+
+    // The second link replaces the password and ends the account's sessions: one opened before
+    // is dead after, and the first password is gone.
+    let (status, body, signed_before) = rig.login("newcomer", NEW_PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let before = signed_before.expect("a session cookie");
+    let (status, _, answer) = rig.call("POST", "/api/v0/invitation/password", None, Some(set("newcomer", &second, PASSWORD))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    let (status, body) = rig.whoami(&before).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "the session of the old password ended: {body}");
+    let (status, body, _) = rig.login("newcomer", NEW_PASSWORD).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "the first password is gone: {body}");
+    let (status, body, _) = rig.login("newcomer", PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A disabled account's link is dead, and stays dead after the account is enabled again.
+    rig.prove("boss", &boss, false).await;
+    let (status, _, answer) = rig.call("POST", "/api/v0/admin/accounts/newcomer/invitation", Some(&boss), Some(json!({ "method": "password" }))).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let third = token(&answer);
+    rig.prove("boss", &boss, false).await;
+    let (status, _, answer) = rig.call("POST", "/api/v0/admin/accounts/newcomer/disabled", Some(&boss), Some(json!({ "disabled": true }))).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, _, answer) = rig.call("POST", "/api/v0/invitation", None, Some(look("newcomer", &third))).await;
+    assert_eq!((status, error(&answer)), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{answer}");
+    rig.prove("boss", &boss, false).await;
+    let (status, _, answer) = rig.call("POST", "/api/v0/admin/accounts/newcomer/disabled", Some(&boss), Some(json!({ "disabled": false }))).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, _, answer) = rig.call("POST", "/api/v0/invitation", None, Some(look("newcomer", &third))).await;
+    assert_eq!((status, error(&answer)), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "the link did not come back: {answer}");
+
+    // The audit trail: each link issued with its method, each use a password set by invitation
+    // (a look-up, a refusal and a disable write nothing here).
+    let recorded: Vec<(String, Value)> = sqlx::query_as("SELECT kind, detail FROM audit_events WHERE subject_account_id = $1 AND kind IN ('invitation.issued', 'invitation.used', 'account.password_changed') ORDER BY at, id")
+        .bind(newcomer)
+        .fetch_all(&rig.db)
+        .await
+        .unwrap();
+    let seen: Vec<(&str, Option<&str>)> = recorded.iter().map(|(kind, detail)| (kind.as_str(), detail["method"].as_str().or(detail["by"].as_str()))).collect();
+    assert_eq!(
+        seen,
+        [
+            ("invitation.issued", Some("password")),
+            ("invitation.used", Some("password")),
+            ("account.password_changed", Some("invitation")),
+            ("invitation.issued", Some("password")),
+            ("invitation.used", Some("password")),
+            ("account.password_changed", Some("invitation")),
+            ("invitation.issued", Some("password")),
+        ],
+        "{recorded:?}"
+    );
+
+    // The command line's word: a password link is printed with its method; a passkey is refused
+    // (exit 2) on this origin and an unknown word is a usage error; without the word the link is
+    // a password one too, and the operator is told what to do with it.
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_dsh-remote-hub"))
+            .args(args)
+            .env("DRC_PG_URL", &rig.url)
+            .env("DSH_HUB_PUBLIC_ORIGIN", ORIGIN)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("the Hub binary runs")
+    };
+    let output = run(&["account", "invite", "newcomer", "password"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let printed: Value = serde_json::from_slice(&output.stdout).expect("the invitation as JSON");
+    assert_eq!((printed["invitation"]["method"].as_str(), printed["invitation"]["url"].as_str().is_some_and(|url| url.starts_with(&format!("{ORIGIN}/register#invitation=")))), (Some("password"), true), "{printed}");
+    let output = run(&["account", "invite", "newcomer", "passkey"]);
+    assert_eq!(output.status.code(), Some(2), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("password"), "the way out is named: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(!run(&["account", "invite", "newcomer", "passcode"]).status.success(), "the method is passkey or password");
+    let output = run(&["account", "add", "friend", "password"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let printed: Value = serde_json::from_slice(&output.stdout).expect("the account as JSON");
+    assert_eq!((printed["invitation"]["method"].as_str(), printed["passwordSet"].as_bool()), (Some("password"), Some(false)), "{printed}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("hand friend the invitation link"), "{}", String::from_utf8_lossy(&output.stderr));
+    let output = run(&["account", "add", "neighbour"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let printed: Value = serde_json::from_slice(&output.stdout).expect("the account as JSON");
+    assert_eq!(printed["invitation"]["method"], "password", "without the word: the one this Hub can use");
     rig.cleanup().await;
 }
 
@@ -536,15 +688,22 @@ async fn the_audit_trail_records_and_each_account_reads_its_own() {
     let (status, _) = rig.whoami(&other).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "the disable ended the session");
     let other = rig.signed_in("other", PASSWORD).await;
-    // The member's own invitation, then it signs out and in again.
-    rig.prove("member", &member, false).await;
+    // The member's own link is for a passkey, which this Hub has none of: refused before the
+    // proof, and nothing is recorded. A password link from the administrator, which the member
+    // uses at the link with no session: two records by the account, from its address, and the
+    // session it had is ended; it signs in again with the new password (2026-12-06).
     let (status, _, body) = rig.call("POST", "/api/v0/invitations", Some(&member), Some(json!({ "account": "member" }))).await;
+    assert_eq!((status, error(&body)), (StatusCode::SERVICE_UNAVAILABLE, Some("passkeys_unavailable")), "{body}");
+    rig.prove("boss", &boss, false).await;
+    let (status, _, body) = rig.call("POST", "/api/v0/admin/accounts/member/invitation", Some(&boss), Some(json!({ "method": "password" }))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let url = body["url"].as_str().unwrap().to_owned();
     let token = url.split("invitation=").nth(1).and_then(|rest| rest.split('&').next()).unwrap().to_owned();
-    let (status, _, _) = rig.call("POST", "/api/v0/logout", Some(&member), None).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let member = rig.signed_in("member", PASSWORD).await;
+    let (status, _, body) = rig.call("POST", "/api/v0/invitation/password", None, Some(json!({ "account": "member", "invitation": token, "password": NEW_PASSWORD }))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = rig.whoami(&member).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "the password set at the link ended the session");
+    let member = rig.signed_in("member", NEW_PASSWORD).await;
 
     let (m, o, b) = (Some(member_id), Some(other_id), Some(boss_id));
     let row = |kind: &str, actor_kind: &str, actor: Option<i64>, subject: Option<i64>| (kind.to_owned(), actor_kind.to_owned(), actor, subject, ip.clone());
@@ -558,15 +717,16 @@ async fn the_audit_trail_records_and_each_account_reads_its_own() {
         row("account.disabled", "account", b, o),
         row("account.enabled", "account", b, o),
         row("sign_in.ok", "account", o, o),
-        row("invitation.issued", "account", m, m),
-        row("sign_out", "account", m, m),
+        row("invitation.issued", "account", b, m),
+        row("invitation.used", "account", m, m),
+        row("account.password_changed", "account", m, m),
         row("sign_in.ok", "account", m, m),
     ];
     assert_eq!(audit_rows(&rig).await, expected);
     let reason: Value = sqlx::query_scalar("SELECT detail FROM audit_events WHERE kind = 'sign_in.refused' AND subject_account_id = $1").bind(member_id).fetch_one(&rig.db).await.unwrap();
     assert_eq!(reason, json!({ "method": "password", "reason": "bad_credentials" }));
     // No secret and no name typed for an account that does not exist reaches the table.
-    for secret in [PASSWORD, "a wrong password entirely", "ghost-typed-name", token.as_str(), boss.as_str(), member.as_str()] {
+    for secret in [PASSWORD, NEW_PASSWORD, "a wrong password entirely", "ghost-typed-name", token.as_str(), boss.as_str(), member.as_str()] {
         let found: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE concat_ws(' ', kind, actor_name, subject_name, machine_id, machine_label, ip, detail::text) LIKE '%' || $1 || '%'")
             .bind(secret)
             .fetch_one(&rig.db)
@@ -581,13 +741,13 @@ async fn the_audit_trail_records_and_each_account_reads_its_own() {
     let (status, headers, page) = rig.call("GET", "/api/v0/admin/activity", Some(&boss), None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
-    assert_eq!(page["events"].as_array().unwrap().len(), 12);
+    assert_eq!(page["events"].as_array().unwrap().len(), 13);
     assert_eq!(page["next"], Value::Null);
     let newest = &page["events"][0];
     assert_eq!((newest["kind"].as_str(), newest["actorName"].as_str(), newest["subjectName"].as_str(), newest["ip"].as_str()), (Some("sign_in.ok"), Some("member"), Some("member"), ip.as_deref()));
     let mut seen = Vec::new();
     let mut before: Option<i64> = None;
-    for expected_len in [5, 5, 2] {
+    for expected_len in [5, 5, 3] {
         let uri = match before {
             Some(id) => format!("/api/v0/admin/activity?limit=5&before={id}"),
             None => "/api/v0/admin/activity?limit=5".to_owned(),
@@ -602,9 +762,9 @@ async fn the_audit_trail_records_and_each_account_reads_its_own() {
     assert_eq!(before, None, "the last page names no next one");
     let mut unique = seen.clone();
     unique.dedup();
-    assert_eq!(unique.len(), 12, "each record on one page only");
+    assert_eq!(unique.len(), 13, "each record on one page only");
     let (_, _, page) = rig.call("GET", "/api/v0/admin/activity?kind=invitations", Some(&boss), None).await;
-    assert_eq!(kinds_of(&page), ["invitation.issued", "invitation.issued"]);
+    assert_eq!(kinds_of(&page), ["invitation.used", "invitation.issued", "invitation.issued"]);
     let (_, _, page) = rig.call("GET", &format!("/api/v0/admin/activity?account={other_id}"), Some(&boss), None).await;
     assert_eq!(kinds_of(&page), ["sign_in.ok", "account.enabled", "account.disabled", "sign_in.ok"]);
     for bad in ["limit=0", "limit=201", "before=x", "kind=everything", "account=-1"] {
@@ -630,8 +790,9 @@ async fn the_audit_trail_records_and_each_account_reads_its_own() {
         [
             mine("machine.online", None, false),
             mine("sign_in.ok", Some("member"), true),
-            mine("sign_out", Some("member"), true),
-            mine("invitation.issued", Some("member"), true),
+            mine("account.password_changed", Some("member"), true),
+            mine("invitation.used", Some("member"), true),
+            mine("invitation.issued", Some("boss"), false),
             mine("invitation.issued", Some("boss"), false),
             mine("sign_in.ok", Some("member"), true),
             mine("sign_in.refused", None, true),

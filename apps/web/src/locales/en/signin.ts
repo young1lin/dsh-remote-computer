@@ -21,11 +21,27 @@ export const signin = {
   sign_in_with_password: 'Sign in with password',
   /** The panel note under the password form: the way in for a new reader, by whether this Hub can use passkeys. */
   new_here_passkey: "New here? Register your passkey with the invitation link the Hub's administrator gave you:",
-  new_here_password: "New here? Sign in with the account name and password the Hub's administrator gave you, then set up an authenticator app.",
+  new_here_password: "New here? Open the invitation link the Hub's administrator gave you and set your password, or sign in with the password you were given. Then set up an authenticator app.",
   /** The label of the link to the sign-in page (the registration page). */
   sign_in: 'Sign in',
-  /** The registration page's title, and the link to it on the sign-in page. */
+  /** The registration page's title for a passkey link, and the name of the sign-in page's link to it. */
   register_passkey: 'Register a passkey',
+  /** The registration page's title until the Hub said what the link is for, and for an invitation typed by hand
+   *  (the link looks the same for a passkey and for a password, so the Hub says which it is). */
+  accept_invitation: 'Accept an invitation',
+  /** What the page says while the Hub is asked what a link is for, and the way to ask again when it did not answer. */
+  checking_invitation: 'Checking the invitation…',
+  try_again: 'Try again',
+  /** The form that takes an account and an invitation typed by hand: its one action asks the Hub what the link is for. */
+  invitation_form_intro: 'The invitation came from the Hub’s administrator (a link valid once for 15 minutes). Enter the account and the invitation of the link you were given.',
+  continue: 'Continue',
+  /** A password link: the page's title, what it says over its two password fields (the fields keep the Sign-in security
+   *  page's words), its action, and its done state, which offers the sign-in page. */
+  register_password: 'Set your password',
+  set_password_intro: 'The invitation came from the Hub’s administrator and works once. Choose the password {account} signs in with (at least {count} characters).',
+  set_password: 'Set password',
+  password_created: 'Password set',
+  password_used_up: 'The invitation is used up. Sign in with the password you just set, then set up a second factor.',
   /** What the Hub answered to the passkey the browser made. */
   passkey_refused: 'The Hub refused this passkey. It may belong to another account or another Hub origin; sign in with the passkey you registered here.',
   challenge_unknown: 'The sign-in request expired (challenges live five minutes). Try again.',

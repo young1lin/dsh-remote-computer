@@ -7,16 +7,25 @@ export const users = {
   create_account: 'Create an account',
   new_account: 'New account',
   account_name: 'Account name',
-  /** The password field of the new account: optional where the Hub has passkeys (the account then gets an invitation link too). */
+  /** The new account's invitation link by what it lets the person do: the choice of the form where the Hub has passkeys
+   *  (where it has none the link sets a password, and the hint says why). */
+  invitation_method: 'The invitation link lets the person',
+  method_passkey: 'register a passkey',
+  method_password: 'set a password',
+  /** The password field of the new account, optional beside either link: a password link lets the person set it, and a
+   *  passkey signs in without one. */
   password_optional: 'Password (optional)',
-  password: 'Password',
   create_hint_passkeys: 'The account gets a passkey invitation link (one use, 15 minutes). A password lets it sign in without one; at least 12 characters.',
-  create_hint_no_passkeys: 'This Hub has no passkeys (it is reached at an IP address), so the account signs in with this password and then sets up an authenticator app. At least 12 characters.',
+  create_hint_password_link: 'The account gets an invitation link (one use, 15 minutes) for setting its own password. A password set here lets it sign in at once, until the link replaces it; at least 12 characters.',
+  create_hint_no_passkeys: 'This Hub has no passkeys (it is reached at an IP address), so the account gets an invitation link (one use, 15 minutes) for setting its password, then sets up an authenticator app. A password set here lets it sign in at once, until the link replaces it; at least 12 characters.',
   creating: 'Creating…',
   create_the_account: 'Create the account',
-  /** The invitation link the page has just issued. */
+  /** The invitation link the page has just issued: what the person does at it, by the link's method (a password link of an
+   *  existing account replaces its password). */
   invitation_title: 'Invitation link for {account}',
   invitation_text: 'Shown here only once: pass it by hand. It registers a passkey for {account} and expires {when}.',
+  invitation_text_password: 'Shown here only once: pass it by hand. {account} sets its password at the link. It works once and expires {when}; afterwards the account signs in and sets up a second factor.',
+  invitation_text_password_existing: 'Shown here only once: pass it by hand. {account} sets a new password at the link: it replaces the old one and ends the account’s other sessions. The link works once and expires {when}.',
   accounts_title: 'Accounts',
   /** An account row's metadata, joined with " · ": its role, its second factor, its password, its lock, its state and the machines only it reaches. */
   role_administrator: 'administrator',
@@ -38,7 +47,9 @@ export const users = {
   /** The row actions on another account. */
   set_password: 'Set password',
   reset_second_factor: 'Reset second factor',
-  invitation_link: 'Invitation link',
+  /** A new invitation link for the account, by what it lets the person do. */
+  invitation_link_passkey: 'Passkey link',
+  invitation_link_password: 'Password link',
   make_member: 'Make member',
   make_administrator: 'Make administrator',
   disable: 'Disable',
@@ -60,7 +71,8 @@ export const users = {
   subject_create: 'Creating the account {account}',
   subject_password: 'Setting the password of {name}',
   subject_reset: 'Resetting the second factor of {name}',
-  subject_invite: 'Creating an invitation link for {name}',
+  subject_invite_passkey: 'Creating a passkey link for {name}',
+  subject_invite_password: 'Creating a password link for {name}',
   subject_make_admin: 'Making {name} an administrator',
   subject_make_member: 'Making {name} a member',
   subject_disable: 'Disabling the account {name}',
@@ -69,7 +81,8 @@ export const users = {
   /** What the page says after a change went through. */
   notice_created_invite: 'The account {account} is created. Pass it the invitation link below to register a passkey.',
   notice_created_invite_or_password: 'The account {account} is created. Pass it the invitation link below to register a passkey, or the password you set.',
-  notice_created_password: 'The account {account} is created: it signs in with the password you set, then sets up an authenticator app.',
+  notice_created_password_link: 'The account {account} is created. Pass it the invitation link below to set its password.',
+  notice_created_password_link_or_password: 'The account {account} is created. Pass it the invitation link below to set its password, or the password you set.',
   notice_password_set: 'The password of {name} is set; its sign-ins ended.',
   notice_reset: 'The second factor of {name} is reset: its authenticator app is off, its passkeys are deleted and its sign-ins ended. It sets up a new one at its next sign-in.',
   notice_invite: 'An invitation link for {name} is below.',

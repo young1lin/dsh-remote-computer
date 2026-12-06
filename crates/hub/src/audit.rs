@@ -46,7 +46,8 @@ pub fn failed_writes() -> u64 {
 /// existing one keeps its meaning.
 pub mod kind {
     pub const INVITATION_ISSUED: &str = "invitation.issued";
-    /// A passkey was registered with the invitation.
+    /// The invitation was used: a passkey registered, or the password set at the link (the
+    /// detail's `method` says which).
     pub const INVITATION_USED: &str = "invitation.used";
 
     pub const ACCOUNT_CREATED: &str = "account.created";

@@ -4,8 +4,10 @@
 //! sessions are in [`crate::sessions`].
 //!
 //! An account is created by `account add` without a password and bootstrapped through a
-//! one-time invitation with which the browser registers a passkey ([`crate::webauthn`],
-//! [`crate::passkeys`]); the web signs in with that passkey or with the account and a
+//! one-time invitation ([`crate::passkeys`]): a passkey invitation has the browser register a
+//! passkey ([`crate::webauthn`]); a password invitation has the person set the account's
+//! password at the link, which is the way in on a Hub reached at an IP address, where no browser
+//! makes a passkey (2026-12-06). The web signs in with that passkey or with the account and a
 //! password (`account password` sets one from the Hub command line). A session is the web's
 //! cookie only: the token login of a plugin or a command line, and the device it bound, left on
 //! 2026-12-05 (owner decision, `docs/implement/hub-admin-2026-12-05.md`).
@@ -54,7 +56,7 @@ use tokio::sync::Semaphore;
 use webauthn_rs::prelude::Uuid;
 
 use crate::hub::{Clock, Hub, CLOSE_SESSION_ENDED};
-use crate::passkeys::{self, Invitation, PasskeyError, PasskeyRow};
+use crate::passkeys::{self, Invitation, InvitationMethod, PasskeyError, PasskeyRow};
 use crate::sessions::{self, Lifetime, NewSession, SessionRow};
 use crate::webauthn::{self, PasskeyRowCredential, Registration, RelyingParty, RpError};
 use crate::store::StoreError;
@@ -850,8 +852,9 @@ impl Accounts {
         .transpose()
     }
 
-    /// The account of a passkey request: by name, existing, not disabled.
-    async fn passkey_account(&self, name: &str) -> Result<AccountRow, AccountError> {
+    /// The account of an invitation's request (a passkey registration, a password set at the
+    /// link): by name, existing, not disabled.
+    async fn invited_account(&self, name: &str) -> Result<AccountRow, AccountError> {
         let row = self.by_name(name).await?.ok_or(AccountError::NotFound)?;
         if row.disabled_at_ms.is_some() {
             return Err(AccountError::Disabled);
@@ -929,8 +932,14 @@ impl Accounts {
     }
 
     /// [`Accounts::add`] with the invitation's author named (`account:<id>` for an
-    /// administrator on the web).
+    /// administrator on the web), for a passkey invitation.
     pub async fn add_by(&self, name: &str, created_by: &str) -> Result<AccountWithInvitation, AccountError> {
+        self.add_with(name, created_by, InvitationMethod::Passkey).await
+    }
+
+    /// [`Accounts::add_by`] with the invitation's method chosen by the issuer. Whether this
+    /// Hub can use a passkey invitation is the caller's check ([`InvitationMethod::or_default`]).
+    pub async fn add_with(&self, name: &str, created_by: &str, method: InvitationMethod) -> Result<AccountWithInvitation, AccountError> {
         if !valid_name(name) {
             return Err(AccountError::Invalid("the account name must be 1-64 characters: letters, digits, '.', '_' or '-', starting with a letter or digit".into()));
         }
@@ -956,20 +965,27 @@ impl Accounts {
         tx.commit().await.map_err(db)?;
         log_info!("account added account_id={id} admin={first}");
         let account = self.summary(id).await?.ok_or(AccountError::NotFound)?;
-        let invitation = passkeys::issue_invitation(&self.pool, id, created_by, self.now_ms()).await?;
-        log_info!("invitation issued account_id={} lifetime_ms={}", id, passkeys::INVITATION_LIFETIME_MS);
+        let invitation = passkeys::issue_invitation(&self.pool, id, created_by, self.now_ms(), method).await?;
+        log_info!("invitation issued account_id={} method={} lifetime_ms={}", id, method.as_str(), passkeys::INVITATION_LIFETIME_MS);
         Ok(AccountWithInvitation { account, invitation })
     }
 
     /// A fresh invitation for an existing account (`dsh-remote-hub account invite <name>`).
     /// A disabled account gets none: it could register a passkey it cannot sign in with.
     pub async fn invite(&self, name: &str, created_by: &str) -> Result<AccountWithInvitation, AccountError> {
+        self.invite_with(name, created_by, InvitationMethod::Passkey).await
+    }
+
+    /// [`Accounts::invite`] with the method chosen by the issuer: a passkey to register, or
+    /// a password to set at the link (it replaces the account's password, as an administrator's
+    /// overwrite does).
+    pub async fn invite_with(&self, name: &str, created_by: &str, method: InvitationMethod) -> Result<AccountWithInvitation, AccountError> {
         let row = self.by_name(name).await?.ok_or(AccountError::NotFound)?;
         if row.disabled_at_ms.is_some() {
             return Err(AccountError::Disabled);
         }
-        let invitation = passkeys::issue_invitation(&self.pool, row.id, created_by, self.now_ms()).await?;
-        log_info!("invitation issued account_id={} lifetime_ms={}", row.id, passkeys::INVITATION_LIFETIME_MS);
+        let invitation = passkeys::issue_invitation(&self.pool, row.id, created_by, self.now_ms(), method).await?;
+        log_info!("invitation issued account_id={} method={} lifetime_ms={}", row.id, method.as_str(), passkeys::INVITATION_LIFETIME_MS);
         Ok(AccountWithInvitation { account: self.summary(row.id).await?.ok_or(AccountError::NotFound)?, invitation })
     }
 
@@ -1175,8 +1191,8 @@ impl Accounts {
     /// account's registered credential ids are excluded (the authenticator refuses a duplicate).
     pub async fn register_options(&self, account: &str, invitation: &str) -> Result<webauthn_rs::prelude::CreationChallengeResponse, AccountError> {
         let rp = self.rp()?;
-        let row = self.passkey_account(account).await?;
-        if !passkeys::invitation_live(&self.pool, row.id, invitation, self.now_ms()).await? {
+        let row = self.invited_account(account).await?;
+        if passkeys::live_invitation(&self.pool, row.id, invitation, self.now_ms()).await?.map(|live| live.method) != Some(InvitationMethod::Passkey) {
             return Err(AccountError::Passkey(PasskeyError::InvitationInvalid));
         }
         let exclude: Vec<Vec<u8>> = passkeys::list(&self.pool, row.id).await?.into_iter().map(|passkey| passkey.credential_id).collect();
@@ -1184,16 +1200,16 @@ impl Accounts {
         Ok(options)
     }
 
-    /// Finish a registration: the invitation must still be live, the crate must verify the
-    /// credential, the name must be new for the account; the invitation is consumed last, so a
-    /// refused registration leaves it usable.
+    /// Finish a registration: the invitation must still be live and a passkey one, the crate must
+    /// verify the credential, the name must be new for the account; the invitation is consumed
+    /// last, so a refused registration leaves it usable.
     pub async fn register(&self, account: &str, invitation: &str, name: &str, request: &webauthn_rs::prelude::RegisterPublicKeyCredential) -> Result<PasskeyRow, AccountError> {
         let rp = self.rp()?;
         if !passkeys::valid_name(name) {
             return Err(AccountError::Passkey(PasskeyError::Invalid("the passkey name must be 1-64 characters without control characters".into())));
         }
-        let row = self.passkey_account(account).await?;
-        if !passkeys::invitation_live(&self.pool, row.id, invitation, self.now_ms()).await? {
+        let row = self.invited_account(account).await?;
+        if passkeys::live_invitation(&self.pool, row.id, invitation, self.now_ms()).await?.map(|live| live.method) != Some(InvitationMethod::Passkey) {
             return Err(AccountError::Passkey(PasskeyError::InvitationInvalid));
         }
         let passkey = rp.finish_registration(request).map_err(AccountError::Rp)?;
@@ -1216,7 +1232,7 @@ impl Accounts {
             },
         )
         .await?;
-        if let Err(error) = passkeys::consume_invitation(&self.pool, row.id, invitation, self.now_ms()).await
+        if let Err(error) = passkeys::consume_invitation(&self.pool, row.id, invitation, self.now_ms(), InvitationMethod::Passkey).await
             && error == PasskeyError::InvitationInvalid
         {
             // Used between the check above and now: the row just inserted goes again.
@@ -1225,6 +1241,41 @@ impl Accounts {
         }
         log_info!("passkey registered account_id={} passkey_id={} algorithm={} backup_eligible={}", row.id, stored.id, stored.algorithm, stored.backup_eligible);
         Ok(stored)
+    }
+
+    /// The person holding a password invitation sets the account's password at the link
+    /// (2026-12-06, `POST /api/v0/invitation/password`): the invitation must be live and a
+    /// password one; the new Argon2id hash and the lockout reset as [`Accounts::set_password`];
+    /// every live session of the account ends, as an administrator's overwrite ends them, since the
+    /// password is new; and the invitation is consumed in the same transaction, so it answers once
+    /// and a refused use changes nothing.
+    pub async fn password_through_invitation(&self, account: &str, invitation: &str, password: &str) -> Result<AccountSummary, AccountError> {
+        if let Some(problem) = password_problem(password) {
+            return Err(AccountError::Invalid(problem.into()));
+        }
+        let row = self.invited_account(account).await?;
+        // Read before the hash: an invitation that is not live, or not a password one, is refused
+        // without paying for an Argon2id hash.
+        if passkeys::live_invitation(&self.pool, row.id, invitation, self.now_ms()).await?.map(|live| live.method) != Some(InvitationMethod::Password) {
+            return Err(AccountError::Passkey(PasskeyError::InvitationInvalid));
+        }
+        let hash = self.hash(password).await?;
+        let db = |e: sqlx::Error| AccountError::Database(e.to_string());
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        store_password_in(&mut tx, row.id, &hash).await?;
+        let ended = self.end_sessions_in(&mut tx, row.id, None).await?;
+        passkeys::consume_invitation(&mut *tx, row.id, invitation, self.now_ms(), InvitationMethod::Password).await?;
+        tx.commit().await.map_err(db)?;
+        self.kick_sessions(&ended);
+        log_info!("account password set through an invitation account_id={} sessions_ended={}", row.id, ended.len());
+        self.summary(row.id).await?.ok_or(AccountError::NotFound)
+    }
+
+    /// What a live invitation for the account does and until when, for the page that opens a
+    /// link ([`crate::passkeys::live_invitation`]); `None` when there is none.
+    pub async fn live_invitation(&self, account: &str, invitation: &str) -> Result<Option<passkeys::LiveInvitation>, AccountError> {
+        let row = self.invited_account(account).await?;
+        Ok(passkeys::live_invitation(&self.pool, row.id, invitation, self.now_ms()).await?)
     }
 
     /// Creation options for signing in: the challenge the browser passes to

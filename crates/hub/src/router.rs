@@ -52,10 +52,11 @@
 //! Administrators (2026-12-05, owner decision; `docs/implement/hub-admin-2026-12-05.md`): the
 //! first account is one, and `whoami` says `admin`. `GET /api/v0/admin/accounts` lists every
 //! account with the machines only it reaches; `POST /api/v0/admin/accounts` creates one (an
-//! invitation URL, and a password when given); under
+//! invitation link, passkey or password as asked, and a password when given); under
 //! `/api/v0/admin/accounts/{name}/`: `password` overwrites the password and ends its sessions,
 //! `second-factor/reset` turns two-step sign-in off and deletes its passkeys, `invitation`
-//! issues a new passkey invitation (409 `account_disabled` for a disabled account), `admin`
+//! issues a new invitation of the method asked for (409 `account_disabled` for a disabled
+//! account), `admin`
 //! makes it an administrator or not, `disabled` disables it (its sessions and live invitations
 //! end) or enables it, `delete` removes it with the machines only it reaches. An account that is not an administrator gets 403
 //! `admin_required`; an administrator's own account is refused 409 `own_account` there (its
@@ -66,7 +67,19 @@
 //! and sets the same cookie; `POST /api/v0/webauthn/register/options` and
 //! `POST /api/v0/webauthn/register` register a passkey through a one-time invitation;
 //! `POST /api/v0/invitations` lets a signed-in account issue one for itself (15 minutes,
-//! hashed at rest, the URL answers once); `GET /api/v0/passkeys` lists the account's passkeys.
+//! hashed at rest, the URL answers once; it registers a passkey, so a Hub without passkeys
+//! answers 503 before the proof); `GET /api/v0/passkeys` lists the account's passkeys.
+//!
+//! An invitation's method (2026-12-06, `docs/implement/invitation-method-2026-12-06.md`): the
+//! issuer chooses per invitation what the link does - register a passkey, or let the person set
+//! the account's password (`POST /api/v0/invitation/password`, no cookie, once). A Hub reached
+//! at an IP address has no passkeys, so there a password invitation is the default
+//! ([`crate::passkeys::InvitationMethod::or_default`]) and one explicitly for a passkey is
+//! refused 503 `passkeys_unavailable`. `POST /api/v0/invitation` with `{ account, invitation }`
+//! tells the page that opens a link what it does and until when: 403 `invitation_invalid` for a
+//! link that is spent, expired or unknown, and for an unknown or disabled account too (the
+//! login's rule: nothing tells which names exist). The token travels in a body, never in a query
+//! string, which a proxy's access log keeps.
 //!
 //! page-tunnel/0 (record `docs/implement/hub-tunnel-v0-2026-12-03.md`): `GET /tunnel` is the
 //! gate's WebSocket (no cookie, no Origin; the hello is admitted by [`crate::conn`], then
@@ -114,6 +127,7 @@ use crate::hub::{Hub, PeerCounts};
 use crate::sessions;
 use crate::store::StoreStats;
 use crate::tunnel::{self, TunnelState};
+use crate::passkeys::{Invitation, InvitationMethod, PasskeyError};
 use crate::{log_info, machine_grants, machine_join, proto, web};
 
 /// Largest JSON body the login route reads.
@@ -359,6 +373,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v0/account/password", post(change_password))
         .route("/api/v0/account/activity", get(own_activity))
         .route("/api/v0/admin/activity", get(admin_activity))
+        .route("/api/v0/invitation", post(live_invitation))
+        .route("/api/v0/invitation/password", post(invitation_password))
         .route("/api/v0/admin/accounts", get(admin_accounts).post(admin_create_account))
         .route("/api/v0/admin/accounts/{name}/password", post(admin_overwrite_password))
         .route("/api/v0/admin/accounts/{name}/second-factor/reset", post(admin_reset_second_factor))
@@ -1226,10 +1242,98 @@ async fn webauthn_register(State(state): State<AppState>, ConnectInfo(peer): Con
     match accounts.register(&body.account, &body.invitation, &body.name, &credential).await {
         Ok(stored) => {
             let event = Event::new(kind::INVITATION_USED, Actor::Account(stored.account_id)).subject(stored.account_id).ip(peer_ip(peer, &headers));
-            record(&state, event.detail(json!({ "passkey": stored.name }))).await;
+            record(&state, event.detail(json!({ "method": "passkey", "passkey": stored.name }))).await;
             Response::builder().status(StatusCode::NO_CONTENT).header(header::CACHE_CONTROL, "no-store").body(Body::empty()).expect("static 204 headers are valid")
         }
         Err(error) => account_error(error, &state.origin),
+    }
+}
+
+#[derive(Deserialize)]
+struct InvitationMethodBody {
+    /// The method asked for; none is the one this Hub can use.
+    #[serde(default)]
+    method: Option<InvitationMethod>,
+}
+
+#[derive(Deserialize)]
+struct InvitationLookUpBody {
+    account: String,
+    invitation: String,
+}
+
+/// What the two no-cookie invitation routes answer for an unknown or a disabled account: the
+/// invitation's own refusal, as the login answers a bare 401 for an unknown name (nothing tells
+/// which names exist).
+fn invitation_refusal(state: &AppState, error: AccountError) -> Response {
+    match error {
+        AccountError::NotFound | AccountError::Disabled => account_error(AccountError::Passkey(PasskeyError::InvitationInvalid), &state.origin),
+        error => account_error(error, &state.origin),
+    }
+}
+
+/// `POST /api/v0/invitation` with `{ account, invitation }`: what a live invitation does and
+/// until when, `{ method, expiresAt }`, for the page that opens a link (no cookie: the token is
+/// the credential). The token is in the body, never in a query string: a proxy's access log
+/// keeps request lines, and a password link still sets the account's password for as long as it
+/// lives. 403 `invitation_invalid` when it is unknown, spent, expired, another account's, or the
+/// account is unknown or disabled.
+async fn live_invitation(State(state): State<AppState>, headers: HeaderMap, request: Request) -> Response {
+    let Some(accounts) = state.accounts.clone() else {
+        return account_error(AccountError::Unavailable, &state.origin);
+    };
+    if let Some(refusal) = origin_check(&headers, &state.origin) {
+        return refusal;
+    }
+    let body = match json_body(request, MAX_LOGIN_BODY_BYTES).await {
+        Ok(body) => body,
+        Err(refusal) => return refusal,
+    };
+    let Ok(body) = serde_json::from_value::<InvitationLookUpBody>(body) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request", "Expected JSON { account, invitation }", None);
+    };
+    match accounts.live_invitation(&body.account, &body.invitation).await {
+        Ok(Some(live)) => no_store(Json(json!({ "method": live.method, "expiresAt": live.expires_at_ms })).into_response()),
+        Ok(None) => account_error(AccountError::Passkey(PasskeyError::InvitationInvalid), &state.origin),
+        Err(error) => invitation_refusal(&state, error),
+    }
+}
+
+#[derive(Deserialize)]
+struct InvitationPasswordBody {
+    account: String,
+    invitation: String,
+    password: String,
+}
+
+/// `POST /api/v0/invitation/password` with `{ account, invitation, password }`: the person
+/// holding a password invitation sets the account's password at the link; 204. The invitation is
+/// spent by it, so it answers once; 403 `invitation_invalid` when it is unknown, spent,
+/// expired, another account's, a passkey one, or the account is unknown or disabled
+/// ([`invitation_refusal`]). No cookie: the invitation is the credential, as with a passkey's
+/// registration.
+async fn invitation_password(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, request: Request) -> Response {
+    let Some(accounts) = state.accounts.clone() else {
+        return account_error(AccountError::Unavailable, &state.origin);
+    };
+    if let Some(refusal) = origin_check(&headers, &state.origin) {
+        return refusal;
+    }
+    let body = match json_body(request, MAX_LOGIN_BODY_BYTES).await {
+        Ok(body) => body,
+        Err(refusal) => return refusal,
+    };
+    let Ok(body) = serde_json::from_value::<InvitationPasswordBody>(body) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request", "Expected JSON { account, invitation, password }", None);
+    };
+    match accounts.password_through_invitation(&body.account, &body.invitation, &body.password).await {
+        Ok(summary) => {
+            let event = Event::new(kind::INVITATION_USED, Actor::Account(summary.id)).subject(summary.id).ip(peer_ip(peer, &headers));
+            record(&state, event.detail(json!({ "method": "password" }))).await;
+            record(&state, Event::new(kind::ACCOUNT_PASSWORD, Actor::Account(summary.id)).subject(summary.id).ip(peer_ip(peer, &headers)).detail(json!({ "by": "invitation" }))).await;
+            no_content(None)
+        }
+        Err(error) => invitation_refusal(&state, error),
     }
 }
 
@@ -1242,7 +1346,9 @@ struct InvitationBody {
 /// once) and its expiry; the token is stored hashed only. An invitation registers a passkey,
 /// a factor that passes every gated action, so it asks for a fresh proof (R1 of the
 /// 2026-12-04 flow review), checked after the request is known to be well formed and the
-/// account's own, so a refused request spends no proof.
+/// account's own, so a refused request spends no proof. The link registers a passkey, so a Hub
+/// without passkeys answers 503 before the proof too (2026-12-06; the pending Minor of the
+/// 2026-12-05 review).
 async fn invitations(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, request: Request) -> Response {
     if let Some(refusal) = origin_check(&headers, &state.origin) {
         return refusal;
@@ -1261,23 +1367,28 @@ async fn invitations(State(state): State<AppState>, ConnectInfo(peer): ConnectIn
     if body.account != live.account {
         return api_error(StatusCode::FORBIDDEN, "not_your_account", "An invitation can be issued for the signed-in account only", None);
     }
+    if accounts.passkeys().is_none() {
+        return account_error(AccountError::Passkey(PasskeyError::Unavailable), &state.origin);
+    }
     if let Err(refusal) = single_use_proof(&accounts, &headers, peer_ip(peer, &headers), state.hub.now_ms(), INVITATION_PROOF_MESSAGE) {
         return refusal;
     }
-    match accounts.invite(&live.account, &format!("account:{}", live.account_id)).await {
+    // A signed-in account invites a passkey of its own; the method is the passkey one.
+    match accounts.invite_with(&live.account, &format!("account:{}", live.account_id), InvitationMethod::Passkey).await {
         Ok(issued) => {
             let event = Event::new(kind::INVITATION_ISSUED, Actor::Account(live.account_id)).subject(live.account_id).ip(peer_ip(peer, &headers));
-            record(&state, event.detail(json!({ "expiresAtMs": issued.invitation.expires_at_ms }))).await;
-            no_store(Json(json!({ "account": live.account, "url": invitation_url(&state, &live.account, &issued.invitation.token), "expiresAt": issued.invitation.expires_at_ms })).into_response())
+            record(&state, event.detail(json!({ "expiresAtMs": issued.invitation.expires_at_ms, "method": issued.invitation.method }))).await;
+            no_store(Json(json!({ "account": live.account, "url": invitation_url(&state, &live.account, &issued.invitation), "expiresAt": issued.invitation.expires_at_ms, "method": "passkey" })).into_response())
         }
         Err(error) => account_error(error, &state.origin),
     }
 }
 
 /// The invitation URL the browser opens: the public origin and `/register` with the token and
-/// the account in the fragment (never sent to the Hub with a request).
-pub fn invitation_url(state: &AppState, account: &str, token: &str) -> String {
-    format!("{}/register#invitation={token}&account={account}", state.origin.url())
+/// the account in the fragment (never sent to the Hub with a request). The same for both methods:
+/// the page asks the Hub what the link does ([`live_invitation`]).
+pub fn invitation_url(state: &AppState, account: &str, invitation: &Invitation) -> String {
+    format!("{}/register#invitation={}&account={account}", state.origin.url(), invitation.token)
 }
 
 /// The TOTP state of the signed-in account (never the secret): `{ enabled, pending }`.
@@ -1593,14 +1704,21 @@ async fn admin_accounts(State(state): State<AppState>, headers: HeaderMap) -> Re
 struct CreateAccountBody {
     account: String,
     /// An initial password (at least 12 characters); without one the account signs in through
-    /// the invitation's passkey, or the administrator sets a password later.
+    /// its invitation's passkey, or a password set at a password link, or one the administrator
+    /// sets later.
     #[serde(default)]
     password: Option<String>,
+    /// What the invitation does: register a passkey, or let the person set the password at the
+    /// link. None is the one this Hub can use ([`InvitationMethod::or_default`]).
+    #[serde(default)]
+    invitation: Option<InvitationMethod>,
 }
 
-/// `POST /api/v0/admin/accounts` with `{ account, password? }`: a new account, with a passkey
-/// invitation (the URL answers once) and the password when one is given. 409 `account_exists`
-/// for a name in use.
+/// `POST /api/v0/admin/accounts` with `{ account, password?, invitation? }`: a new account, with
+/// an invitation (the URL answers once; a passkey one unless asked otherwise, and a password one
+/// by default where the Hub has no passkeys) and the password when one is given. 409
+/// `account_exists` for a name in use; 503 `passkeys_unavailable` for a passkey invitation asked
+/// for on a Hub without passkeys, before the proof.
 async fn admin_create_account(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, request: Request) -> Response {
     if let Some(refusal) = origin_check(&headers, &state.origin) {
         return refusal;
@@ -1614,7 +1732,7 @@ async fn admin_create_account(State(state): State<AppState>, ConnectInfo(peer): 
         Err(refusal) => return refusal,
     };
     let Ok(body) = serde_json::from_value::<CreateAccountBody>(body) else {
-        return api_error(StatusCode::BAD_REQUEST, "invalid_request", "Expected JSON { account, password? }", None);
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request", "Expected JSON { account, password?, invitation? } with invitation passkey or password", None);
     };
     if !crate::accounts::valid_name(&body.account) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", "the account name must be 1-64 characters: letters, digits, '.', '_' or '-', starting with a letter or digit", None);
@@ -1622,6 +1740,11 @@ async fn admin_create_account(State(state): State<AppState>, ConnectInfo(peer): 
     let password = body.password.filter(|password| !password.is_empty());
     if let Some(problem) = password.as_deref().and_then(crate::accounts::password_problem) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", problem, None);
+    }
+    let passkeys = accounts.passkeys().is_some();
+    let method = InvitationMethod::or_default(body.invitation, passkeys);
+    if method == InvitationMethod::Passkey && !passkeys {
+        return account_error(AccountError::Passkey(PasskeyError::Unavailable), &state.origin);
     }
     match accounts.summary_of(&body.account).await {
         Ok(_) => return account_error(AccountError::Exists, &state.origin),
@@ -1631,7 +1754,7 @@ async fn admin_create_account(State(state): State<AppState>, ConnectInfo(peer): 
     if let Err(refusal) = single_use_proof(&accounts, &headers, peer_ip(peer, &headers), state.hub.now_ms(), ADMIN_PROOF_MESSAGE) {
         return refusal;
     }
-    let created = match accounts.add_by(&body.account, &format!("account:{}", live.account_id)).await {
+    let created = match accounts.add_with(&body.account, &format!("account:{}", live.account_id), method).await {
         Ok(created) => created,
         Err(error) => return account_error(error, &state.origin),
     };
@@ -1646,10 +1769,10 @@ async fn admin_create_account(State(state): State<AppState>, ConnectInfo(peer): 
     let by = Actor::Account(live.account_id);
     let ip = peer_ip(peer, &headers);
     record(&state, Event::new(kind::ACCOUNT_CREATED, by.clone()).subject(summary.id).ip(ip).detail(json!({ "admin": summary.admin, "passwordSet": summary.has_password }))).await;
-    record(&state, Event::new(kind::INVITATION_ISSUED, by).subject(summary.id).ip(ip).detail(json!({ "expiresAtMs": created.invitation.expires_at_ms }))).await;
-    let url = invitation_url(&state, &summary.name, &created.invitation.token);
+    record(&state, Event::new(kind::INVITATION_ISSUED, by).subject(summary.id).ip(ip).detail(json!({ "expiresAtMs": created.invitation.expires_at_ms, "method": method }))).await;
+    let url = invitation_url(&state, &summary.name, &created.invitation);
     match admin_view(&accounts, summary).await {
-        Ok(view) => no_store(Json(json!({ "account": view, "invitation": { "url": url, "expiresAt": created.invitation.expires_at_ms } })).into_response()),
+        Ok(view) => no_store(Json(json!({ "account": view, "invitation": { "url": url, "expiresAt": created.invitation.expires_at_ms, "method": method } })).into_response()),
         Err(error) => account_error(error, &state.origin),
     }
 }
@@ -1710,25 +1833,46 @@ async fn admin_reset_second_factor(State(state): State<AppState>, ConnectInfo(pe
     }
 }
 
-/// `POST /api/v0/admin/accounts/{name}/invitation`: a new passkey invitation for the account
-/// (the URL answers once; 15 minutes). A disabled account is refused 409 `account_disabled`
-/// before the proof: enable it first.
+/// `POST /api/v0/admin/accounts/{name}/invitation` with `{ method? }`: a new invitation for
+/// the account (the URL answers once; 15 minutes) of the method asked for, or the one this Hub
+/// can use: a passkey where the browsers make them, else a password. A disabled account is
+/// refused 409 `account_disabled` and a passkey on a Hub without them 503
+/// `passkeys_unavailable`, both before the proof.
 async fn admin_invitation(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Path(name): Path<String>, headers: HeaderMap, request: Request) -> Response {
-    let (accounts, live, target) = match admin_preamble(&state, &headers, request, &name).await {
+    if let Some(refusal) = origin_check(&headers, &state.origin) {
+        return refusal;
+    }
+    let (accounts, live) = match admin_session(&state, &headers).await {
         Ok(resolved) => resolved,
+        Err(refusal) => return refusal,
+    };
+    let body = match json_body(request, MAX_LOGIN_BODY_BYTES).await {
+        Ok(body) => body,
+        Err(refusal) => return refusal,
+    };
+    let Ok(body) = serde_json::from_value::<InvitationMethodBody>(body) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request", "Expected JSON { method? } with method passkey or password", None);
+    };
+    let target = match admin_target(&accounts, &live, &name).await {
+        Ok(target) => target,
         Err(refusal) => return refusal,
     };
     if target.disabled_at_ms.is_some() {
         return api_error(StatusCode::CONFLICT, "account_disabled", "This account is disabled: enable it before issuing an invitation", None);
     }
+    let passkeys = accounts.passkeys().is_some();
+    let method = InvitationMethod::or_default(body.method, passkeys);
+    if method == InvitationMethod::Passkey && !passkeys {
+        return account_error(AccountError::Passkey(PasskeyError::Unavailable), &state.origin);
+    }
     if let Err(refusal) = single_use_proof(&accounts, &headers, peer_ip(peer, &headers), state.hub.now_ms(), ADMIN_PROOF_MESSAGE) {
         return refusal;
     }
-    match accounts.invite(&name, &format!("account:{}", live.account_id)).await {
+    match accounts.invite_with(&name, &format!("account:{}", live.account_id), method).await {
         Ok(issued) => {
             let event = Event::new(kind::INVITATION_ISSUED, Actor::Account(live.account_id)).subject(issued.account.id).ip(peer_ip(peer, &headers));
-            record(&state, event.detail(json!({ "expiresAtMs": issued.invitation.expires_at_ms }))).await;
-            no_store(Json(json!({ "account": issued.account.name, "url": invitation_url(&state, &issued.account.name, &issued.invitation.token), "expiresAt": issued.invitation.expires_at_ms })).into_response())
+            record(&state, event.detail(json!({ "expiresAtMs": issued.invitation.expires_at_ms, "method": issued.invitation.method }))).await;
+            no_store(Json(json!({ "account": issued.account.name, "url": invitation_url(&state, &issued.account.name, &issued.invitation), "expiresAt": issued.invitation.expires_at_ms, "method": method })).into_response())
         }
         Err(error) => account_error(error, &state.origin),
     }

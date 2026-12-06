@@ -43,10 +43,14 @@ export const activity = {
   until_valid: ', valid until {end}',
   until_access: ', access until {end}',
   until_now: ', now until {end}',
+  /** An invitation link registers a passkey or sets a password (the record's method); a record that names no method is a passkey's. */
   invitation_issued_own: '{actor} created an invitation link for a new passkey{until}',
+  invitation_issued_own_password: '{actor} created an invitation link for a new password{until}',
   invitation_issued: '{actor} created an invitation link for {subject}{until}',
+  invitation_issued_password: '{actor} created an invitation link for {subject} to set a password{until}',
   invitation_used: '{subject} used an invitation link to register the passkey',
   invitation_used_named: '{subject} used an invitation link to register the passkey "{name}"',
+  invitation_used_password: '{subject} used a password invitation link',
   account_created: '{actor} created the account {subject}',
   account_created_admin: '{actor} created the account {subject} as an administrator',
   account_created_password: '{actor} created the account {subject} with a password',
@@ -60,6 +64,8 @@ export const activity = {
   account_member: '{actor} made {subject} a member',
   password_changed_own: "{actor} changed the account's password",
   password_changed: '{actor} set the password of {subject}',
+  /** The account set its own password at an invitation link (no session: the sentence names the account, not an actor). */
+  password_changed_invitation: '{subject} set a password through an invitation link',
   second_factor_reset: '{actor} reset the second factor of {subject}',
   totp_enabled_own: '{actor} turned on the authenticator app',
   totp_enabled: '{actor} turned on the authenticator app of {subject}',

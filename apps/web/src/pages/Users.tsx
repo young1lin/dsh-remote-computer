@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, ApiError, messageOf, type AccountView, type AdminAccounts } from '../api';
-import { intlTag, useLocale, useT, type Locale, type Translate } from '../i18n';
+import { api, ApiError, messageOf, type AccountView, type AdminAccounts, type InvitationMethod } from '../api';
+import { intlTag, useLocale, useT, type Locale, type MessageKey, type Translate } from '../i18n';
 import type { Session } from '../session';
 import type { Transport } from '../transport';
 import { LoopbackBadge, Shell } from '../Shell';
@@ -16,15 +16,51 @@ const MIN_PASSWORD_CHARS = 12;
 /** The Hub's account names: 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit. */
 const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-/** What the administrator asked for; kept while the proof dialog is open, then sent again once. */
+/** What the administrator asked for; kept while the proof dialog is open, then sent again once. A create and an invite
+ *  name the method of their link, always: the page does not rely on the Hub's default. */
 type Action =
-  | { kind: 'create'; account: string; password: string }
+  | { kind: 'create'; account: string; password: string; method: InvitationMethod }
   | { kind: 'password'; name: string; password: string }
   | { kind: 'reset'; name: string }
-  | { kind: 'invite'; name: string }
+  | { kind: 'invite'; name: string; method: InvitationMethod }
   | { kind: 'admin'; name: string; admin: boolean }
   | { kind: 'disabled'; name: string; disabled: boolean }
   | { kind: 'delete'; name: string };
+
+/** The link the page has just issued and shows once (the Hub answers a link once). `existing`: the account existed before
+ *  the link, so a password set at the link replaces its old one. */
+interface ShownLink {
+  account: string;
+  url: string;
+  expiresAt: number;
+  method: InvitationMethod;
+  existing: boolean;
+}
+
+/** The words of an invitation link by what it lets the person do: the name of a row's action, what the proof dialog says
+ *  issuing it is, and the hint of the new-account form under that choice. */
+const LINK_WORDS: Record<InvitationMethod, { link: MessageKey; subject: MessageKey; hint: MessageKey }> = {
+  passkey: { link: 'users.invitation_link_passkey', subject: 'users.subject_invite_passkey', hint: 'users.create_hint_passkeys' },
+  password: { link: 'users.invitation_link_password', subject: 'users.subject_invite_password', hint: 'users.create_hint_password_link' },
+};
+
+/** The links an account's row offers: both where the Hub has passkeys, a password alone where it has none (there is no
+ *  passkey to register, and the Hub refuses to issue such a link). */
+const LINKS_WITH_PASSKEYS: InvitationMethod[] = ['passkey', 'password'];
+const LINKS_WITHOUT_PASSKEYS: InvitationMethod[] = ['password'];
+
+/** What the page says over the link it shows once: a passkey link registers one; a password link sets a password, which
+ *  replaces the old one of an account that had one. */
+function linkText(link: ShownLink): MessageKey {
+  if (link.method === 'passkey') return 'users.invitation_text';
+  return link.existing ? 'users.invitation_text_password_existing' : 'users.invitation_text_password';
+}
+
+/** What the page says after an account was created, by the link it got and whether the administrator set its password too. */
+const CREATED: Record<InvitationMethod, { password: MessageKey; noPassword: MessageKey }> = {
+  passkey: { password: 'users.notice_created_invite_or_password', noPassword: 'users.notice_created_invite' },
+  password: { password: 'users.notice_created_password_link_or_password', noPassword: 'users.notice_created_password_link' },
+};
 
 /** What the proof dialog says the action is (a verb phrase the dialog completes). */
 function subject(action: Action, t: Translate): string {
@@ -36,7 +72,7 @@ function subject(action: Action, t: Translate): string {
     case 'reset':
       return t('users.subject_reset', { name: action.name });
     case 'invite':
-      return t('users.subject_invite', { name: action.name });
+      return t(LINK_WORDS[action.method].subject, { name: action.name });
     case 'admin':
       return action.admin ? t('users.subject_make_admin', { name: action.name }) : t('users.subject_make_member', { name: action.name });
     case 'disabled':
@@ -61,11 +97,12 @@ function machineNames(account: AccountView, t: Translate): string {
 
 /**
  * The Users page (2026-12-05, administrators only; the first account of a Hub is one): every account, and what an
- * administrator does to another one - create it (with a password, and a passkey invitation where the Hub has
- * passkeys), overwrite its password, reset its second factor for a person who lost theirs, issue a new invitation
+ * administrator does to another one - create it, with the invitation link of the administrator's choice (2026-12-06: a
+ * passkey, or a password for a Hub reached at an IP address, where browsers refuse passkeys) and a password of its own
+ * or none, overwrite its password, reset its second factor for a person who lost theirs, issue a new link of either kind
  * (not to a disabled account), make it an administrator or a member, disable or enable it, and delete it with the
- * machines only it reaches. The administrator's own
- * account is changed on Sign-in security, and the Hub keeps at least one administrator.
+ * machines only it reaches. The administrator's own account is changed on Sign-in security, and the Hub keeps at least
+ * one administrator.
  *
  * Each change is sent first without a proof: the Hub checks the request (a name in use, the own account, the last
  * administrator) before it asks for one, so a refused change costs no proof. A 403 proof_required opens ProveDialog
@@ -79,9 +116,11 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  // The administrator's choice of link for a new account; offered, and read, only where the Hub has passkeys.
+  const [newMethod, setNewMethod] = useState<InvitationMethod>('passkey');
   const [editing, setEditing] = useState<{ name: string; mode: 'password' | 'delete' } | null>(null);
   const [draft, setDraft] = useState('');
-  const [invitation, setInvitation] = useState<{ account: string; url: string; expiresAt: number } | null>(null);
+  const [invitation, setInvitation] = useState<ShownLink | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,20 +139,21 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
   }, []);
 
   const passkeysAvailable = list?.passkeysAvailable ?? whoami.passkeysAvailable;
+  /** The link a new account gets: the administrator's choice where the Hub has passkeys, else a password (the Hub has no
+   *  passkey to register, so it offers no choice). */
+  const createMethod = passkeysAvailable ? newMethod : 'password';
 
   /** Sends the change and returns what the page then says (the `users` texts, filled with the Hub's answer). */
   async function send(action: Action): Promise<string> {
     switch (action.kind) {
       case 'create': {
-        const made = await api.adminCreate(action.account, action.password || undefined);
+        const made = await api.adminCreate(action.account, action.password || undefined, action.method);
         setCreating(false);
         setNewName('');
         setNewPassword('');
-        if (passkeysAvailable) {
-          setInvitation({ account: made.account.name, url: made.invitation.url, expiresAt: made.invitation.expiresAt });
-          return t(made.account.hasPassword ? 'users.notice_created_invite_or_password' : 'users.notice_created_invite', { account: made.account.name });
-        }
-        return t('users.notice_created_password', { account: made.account.name });
+        // The link is shown by what the Hub says it is for, not by what was asked for.
+        setInvitation({ ...made.invitation, account: made.account.name, existing: false });
+        return t(made.account.hasPassword ? CREATED[made.invitation.method].password : CREATED[made.invitation.method].noPassword, { account: made.account.name });
       }
       case 'password':
         await api.adminPassword(action.name, action.password);
@@ -124,8 +164,8 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
         await api.adminResetSecondFactor(action.name);
         return t('users.notice_reset', { name: action.name });
       case 'invite': {
-        const issued = await api.adminInvitation(action.name);
-        setInvitation(issued);
+        const issued = await api.adminInvitation(action.name, action.method);
+        setInvitation({ ...issued, existing: true });
         return t('users.notice_invite', { name: action.name });
       }
       case 'admin':
@@ -173,12 +213,12 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
       : newPassword.length > 0 && [...newPassword].length < MIN_PASSWORD_CHARS
         ? t('users.password_min', { count: MIN_PASSWORD_CHARS })
         : null;
-  // Without passkeys a new account can sign in with a password only, so one is required.
-  const createReady = ACCOUNT_NAME.test(newName) && createProblem === null && (passkeysAvailable || newPassword.length > 0);
+  // Either link gives the account its way in (a passkey, or a password it sets at the link), so a password here is optional.
+  const createReady = ACCOUNT_NAME.test(newName) && createProblem === null;
 
   function create(event: FormEvent) {
     event.preventDefault();
-    if (createReady && !busy) void run({ kind: 'create', account: newName, password: newPassword });
+    if (createReady && !busy) void run({ kind: 'create', account: newName, password: newPassword, method: createMethod });
   }
 
   function setPassword(event: FormEvent, name: string) {
@@ -219,11 +259,21 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
                 {t('users.account_name')}
                 <input name="account" value={newName} onChange={(e) => setNewName(e.target.value.trim())} autoComplete="off" autoFocus disabled={busy} />
               </label>
+              {/* The choice of link, only where both work: a Hub without passkeys issues password links and the hint says why. */}
+              {passkeysAvailable && (
+                <label>
+                  {t('users.invitation_method')}
+                  <select value={createMethod} onChange={(e) => setNewMethod(e.target.value as InvitationMethod)} disabled={busy}>
+                    <option value="passkey">{t('users.method_passkey')}</option>
+                    <option value="password">{t('users.method_password')}</option>
+                  </select>
+                </label>
+              )}
               <label>
-                {passkeysAvailable ? t('users.password_optional') : t('users.password')}
+                {t('users.password_optional')}
                 <input name="password" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" disabled={busy} />
               </label>
-              <p className="muted">{passkeysAvailable ? t('users.create_hint_passkeys') : t('users.create_hint_no_passkeys')}</p>
+              <p className="muted">{t(passkeysAvailable ? LINK_WORDS[createMethod].hint : 'users.create_hint_no_passkeys')}</p>
               {createProblem && <p className="error" role="alert">{createProblem}</p>}
               <footer>
                 <button type="submit" disabled={busy || !createReady}>{busy ? t('users.creating') : t('users.create_the_account')}</button>
@@ -238,7 +288,7 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
           <h2 id="users-invitation" className="grouptitle">{t('users.invitation_title', { account: invitation.account })}</h2>
           <div className="card">
             <div className="cardbody">
-              <p>{t('users.invitation_text', { account: invitation.account, when: when(invitation.expiresAt, locale) })}</p>
+              <p>{t(linkText(invitation), { account: invitation.account, when: when(invitation.expiresAt, locale) })}</p>
               <p><code>{invitation.url}</code></p>
             </div>
           </div>
@@ -299,7 +349,10 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
                       <>
                         <button type="button" className="small secondary" disabled={busy} onClick={() => edit(account.name, 'password')}>{t('users.set_password')}</button>
                         <button type="button" className="small secondary" disabled={busy || (!account.totpEnabled && account.passkeys === 0)} onClick={() => void run({ kind: 'reset', name: account.name })}>{t('users.reset_second_factor')}</button>
-                        {passkeysAvailable && account.disabledAtMs === null && <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'invite', name: account.name })}>{t('users.invitation_link')}</button>}
+                        {/* A link each way where the Hub has passkeys, a password link alone where it has none; never for a disabled account. */}
+                        {account.disabledAtMs === null && (passkeysAvailable ? LINKS_WITH_PASSKEYS : LINKS_WITHOUT_PASSKEYS).map((method) => (
+                          <button key={method} type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'invite', name: account.name, method })}>{t(LINK_WORDS[method].link)}</button>
+                        ))}
                         <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'admin', name: account.name, admin: !account.admin })}>{account.admin ? t('users.make_member') : t('users.make_administrator')}</button>
                         <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'disabled', name: account.name, disabled: account.disabledAtMs === null })}>{account.disabledAtMs === null ? t('users.disable') : t('users.enable')}</button>
                         <button type="button" className="small secondary quiet" disabled={busy} onClick={() => edit(account.name, 'delete')}>{t('users.delete')}</button>

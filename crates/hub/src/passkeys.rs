@@ -2,7 +2,7 @@
 //! `passkeys` (one per credential an account registered on the web) and `account_invitations`
 //! (one-time, hashed, 15 minutes), and the SQL behind them. The WebAuthn protocol is in
 //! [`crate::webauthn`], the account-level functions in [`crate::accounts`], the routes in
-//! [`crate::router`]. Migration 0007 creates both tables.
+//! [`crate::router`]. Migration 0001 creates both tables; 0002 gives an invitation its method.
 //!
 //! Rules:
 //! - A credential id is unique across all accounts: a passkey belongs to exactly one account.
@@ -11,8 +11,13 @@
 //! - The signature counter must grow at every assertion ([`crate::webauthn`] checks it with the
 //!   crate); the row keeps the last value seen and the backup flags the authenticator reported.
 //! - An invitation is consumed by one UPDATE that requires the live row (not used, not expired)
-//!   of that account: a second use, a use after expiry, or a use for another account matches
-//!   nothing and is refused as `invitation_invalid`. The token is stored hashed only.
+//!   of that account and of its method: a second use, a use after expiry, a use for another
+//!   account, or a use for what it was not issued matches nothing and is refused as
+//!   `invitation_invalid`. The token is stored hashed only.
+//! - The issuer chooses the method per invitation ([`InvitationMethod`]): a passkey one
+//!   registers a passkey; a password one ([`crate::accounts::Accounts::password_through_invitation`])
+//!   sets the account's password, for a Hub reached at an IP address, where no browser makes a
+//!   passkey. Both live 15 minutes and answer once.
 
 use serde::Serialize;
 use sqlx::postgres::PgPool;
@@ -72,11 +77,45 @@ pub struct PasskeySummary {
     pub last_used_at_ms: i64,
 }
 
-/// An invitation as it is handed out: the token once (for the URL), with its expiry.
+/// What an invitation lets its holder do (the issuer chooses; 2026-12-06): register a passkey
+/// in the browser, or set the account's password at the link. A Hub reached at an IP address has
+/// no passkeys, so an invitation there is a password one by default ([`Self::or_default`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InvitationMethod {
+    Passkey,
+    Password,
+}
+
+impl InvitationMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Passkey => "passkey",
+            Self::Password => "password",
+        }
+    }
+
+    /// The method asked for, or the one the Hub can use: a passkey where the browsers make them,
+    /// else a password.
+    pub fn or_default(asked: Option<Self>, passkeys: bool) -> Self {
+        asked.unwrap_or(if passkeys { Self::Passkey } else { Self::Password })
+    }
+}
+
+/// An invitation as it is handed out: the token once (for the URL), with its expiry and its method.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invitation {
     pub token: String,
     /// ms since the epoch.
+    pub expires_at_ms: u64,
+    pub method: InvitationMethod,
+}
+
+/// A live invitation as the store reads it for the page that opens the link: what it lets its
+/// holder do, and until when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct LiveInvitation {
+    pub method: InvitationMethod,
     pub expires_at_ms: u64,
 }
 
@@ -93,7 +132,8 @@ pub enum PasskeyError {
     Exists,
     /// The account has no passkey (nothing to prove with, none to offer).
     NoPasskey,
-    /// The Hub runs without PostgreSQL; passkeys need it.
+    /// This Hub has no passkeys: it runs without PostgreSQL, or its origin is an IP address,
+    /// which browsers refuse as the WebAuthn relying party id.
     Unavailable,
     Database(String),
 }
@@ -127,10 +167,10 @@ impl PasskeyError {
         match self {
             PasskeyError::Invalid(m) => m.clone(),
             PasskeyError::NotFound => "No such passkey".into(),
-            PasskeyError::InvitationInvalid => "The invitation is unknown, used, expired or issued for another account".into(),
+            PasskeyError::InvitationInvalid => "The invitation is unknown, used, expired, issued for another account, or for the other method".into(),
             PasskeyError::Exists => "A passkey with this credential or name exists for the account".into(),
             PasskeyError::NoPasskey => "This account has no passkey; enter an authenticator code instead".into(),
-            PasskeyError::Unavailable => "Passkeys need PostgreSQL (DRC_PG_URL); this Hub runs in memory".into(),
+            PasskeyError::Unavailable => "Passkeys are off on this Hub: it runs without PostgreSQL, or its origin is an IP address, which browsers refuse for passkeys".into(),
             PasskeyError::Database(_) => "Database error".into(),
         }
     }
@@ -261,37 +301,44 @@ impl PasskeyRow {
     }
 }
 
-/// Issue an invitation for the account: 256 random bits as the token (base64url, 43 characters,
-/// returned once), its SHA-256 in the table.
-pub async fn issue_invitation(pool: &PgPool, account_id: i64, created_by: &str, now_ms: u64) -> Result<Invitation, PasskeyError> {
+/// Issue an invitation for the account, of the method the issuer chose: 256 random bits as the
+/// token (base64url, 43 characters, returned once), its SHA-256 in the table.
+pub async fn issue_invitation(pool: &PgPool, account_id: i64, created_by: &str, now_ms: u64, method: InvitationMethod) -> Result<Invitation, PasskeyError> {
     let token = crate::sessions::new_cookie_value();
     let hash = crate::sessions::token_hash(&token);
     let expires_at_ms = now_ms + INVITATION_LIFETIME_MS;
-    sqlx::query("INSERT INTO account_invitations (account_id, token_hash, created_by, expires_at) VALUES ($1, $2, $3, to_timestamp($4::double precision / 1000.0))")
+    sqlx::query("INSERT INTO account_invitations (account_id, token_hash, created_by, expires_at, method) VALUES ($1, $2, $3, to_timestamp($4::double precision / 1000.0), $5)")
         .bind(account_id)
         .bind(hash.as_slice())
         .bind(created_by)
         .bind(expires_at_ms as i64)
+        .bind(method.as_str())
         .execute(pool)
         .await?;
-    Ok(Invitation { token, expires_at_ms })
+    Ok(Invitation { token, expires_at_ms, method })
 }
 
-/// Consume an invitation: the one live row of the account with this token hash gets `used_at`.
-/// `InvitationInvalid` when nothing matched (unknown, used, expired or another account's).
-pub async fn consume_invitation(pool: &PgPool, account_id: i64, token: &str, now_ms: u64) -> Result<(), PasskeyError> {
+/// Consume an invitation of `method`: the one live row of that method of the account with this
+/// token hash gets `used_at`. `InvitationInvalid` when nothing matched (unknown, used,
+/// expired, another account's, or an invitation of the other method). Runs on a pool or inside the
+/// transaction that stores what the invitation buys, so a refused use changes nothing.
+pub async fn consume_invitation<'e, E>(executor: E, account_id: i64, token: &str, now_ms: u64, method: InvitationMethod) -> Result<(), PasskeyError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
     if !crate::sessions::looks_like_cookie_value(token) {
         return Err(PasskeyError::InvitationInvalid);
     }
     let hash = crate::sessions::token_hash(token);
     let updated = sqlx::query(
         "UPDATE account_invitations SET used_at = to_timestamp($3::double precision / 1000.0) \
-         WHERE token_hash = $1 AND account_id = $2 AND used_at IS NULL AND expires_at > to_timestamp($3::double precision / 1000.0)",
+         WHERE token_hash = $1 AND account_id = $2 AND used_at IS NULL AND expires_at > to_timestamp($3::double precision / 1000.0) AND method = $4",
     )
     .bind(hash.as_slice())
     .bind(account_id)
     .bind(now_ms as i64)
-    .execute(pool)
+    .bind(method.as_str())
+    .execute(executor)
     .await?
     .rows_affected();
     if updated == 1 {
@@ -301,20 +348,29 @@ pub async fn consume_invitation(pool: &PgPool, account_id: i64, token: &str, now
     }
 }
 
-/// Whether the account holds a live invitation with this token (the register options step; the
-/// finish consumes it).
-pub async fn invitation_live(pool: &PgPool, account_id: i64, token: &str, now_ms: u64) -> Result<bool, PasskeyError> {
+/// The live invitation of the account with this token: its method and its expiry, `None` when
+/// there is none (unknown, used, expired or another account's). The register options step and the
+/// page that opens the link read it; the finish consumes it.
+pub async fn live_invitation(pool: &PgPool, account_id: i64, token: &str, now_ms: u64) -> Result<Option<LiveInvitation>, PasskeyError> {
     if !crate::sessions::looks_like_cookie_value(token) {
-        return Ok(false);
+        return Ok(None);
     }
     let hash = crate::sessions::token_hash(token);
-    let live: Option<i64> = sqlx::query_scalar("SELECT id FROM account_invitations WHERE token_hash = $1 AND account_id = $2 AND used_at IS NULL AND expires_at > to_timestamp($3::double precision / 1000.0)")
+    let live: Option<(String, i64)> = sqlx::query_as("SELECT method, (extract(epoch FROM expires_at) * 1000.0)::bigint FROM account_invitations WHERE token_hash = $1 AND account_id = $2 AND used_at IS NULL AND expires_at > to_timestamp($3::double precision / 1000.0)")
         .bind(hash.as_slice())
         .bind(account_id)
         .bind(now_ms as i64)
         .fetch_optional(pool)
         .await?;
-    Ok(live.is_some())
+    Ok(live.and_then(|(method, expires_at_ms)| {
+        // The table's own CHECK narrows the column to these two words.
+        let method = match method.as_str() {
+            "password" => InvitationMethod::Password,
+            "passkey" => InvitationMethod::Passkey,
+            _ => return None,
+        };
+        Some(LiveInvitation { method, expires_at_ms: expires_at_ms.max(0) as u64 })
+    }))
 }
 
 #[cfg(test)]

@@ -24,7 +24,8 @@ export const errors = {
   invitation_invalid: 'The invitation is unknown, used, expired or issued for another account',
   passkey_exists: 'A passkey with this credential or name exists for the account',
   no_passkey: 'This account has no passkey; enter an authenticator code instead',
-  passkeys_unavailable: 'Passkeys need PostgreSQL (DRC_PG_URL); this Hub runs in memory',
+  /** Both reasons the Hub has no passkeys (the Hub's own message says the same): no PostgreSQL behind it, or an origin that is an IP address. */
+  passkeys_unavailable: 'Passkeys are off on this Hub: it runs without PostgreSQL (DRC_PG_URL), or it is reached at an IP address, which browsers refuse for passkeys',
   body_too_large: 'The request is larger than the Hub accepts',
   machine_not_found: 'No such machine, or this account holds no access to it',
   access_revoked: "This account's access to the machine was revoked: the machine has to join again",

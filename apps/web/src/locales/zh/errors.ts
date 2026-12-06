@@ -23,7 +23,7 @@ export const errors: Record<keyof typeof english, string> = {
   invitation_invalid: '邀请不存在、已使用、已过期，或属于另一个账号',
   passkey_exists: '此账号已有同名或同凭据的通行密钥',
   no_passkey: '此账号没有通行密钥；请输入验证器验证码',
-  passkeys_unavailable: '通行密钥需要 PostgreSQL（DRC_PG_URL）；此 Hub 运行在内存模式',
+  passkeys_unavailable: '此 Hub 的通行密钥已关闭：它没有连接 PostgreSQL（DRC_PG_URL），或者它通过 IP 地址访问，而浏览器拒绝为 IP 地址创建通行密钥',
   body_too_large: '请求内容超过 Hub 接受的大小',
   machine_not_found: '没有这台机器，或此账号没有对它的访问权限',
   access_revoked: '此账号对该机器的访问已被撤销：机器需要重新加入',

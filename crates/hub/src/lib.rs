@@ -33,12 +33,13 @@
 //!   in every mode: the token login of a plugin or a command line and the account devices it
 //!   bound left on 2026-12-05 (`docs/implement/hub-admin-2026-12-05.md`). [`allowlist`] is the
 //!   SSH-like device allowlist (a confirmed join or the Hub binary writes it).
-//! - Passkeys on the web (design hub-admission-2026-12-02, section 2a): the web never
-//!   accepts a password. [`webauthn`] is the Hub as a WebAuthn relying party (webauthn-rs 0.6.2:
-//!   discoverable credentials, user verification required, the RP id is the public origin's host),
-//!   [`passkeys`] the credential rows and the one-time 15-minute invitations that bootstrap an
-//!   account; `account add` issues the invitation, and a password (set by the Hub command
-//!   line, an administrator or the account itself) is the other way in.
+//! - Passkeys on the web (design hub-admission-2026-12-02, section 2a): the web never accepts
+//!   a password without a second factor. [`webauthn`] is the Hub as a WebAuthn relying party
+//!   (webauthn-rs 0.6.2: discoverable credentials, user verification required, the RP id is the
+//!   public origin's host), [`passkeys`] the credential rows and the one-time 15-minute
+//!   invitations that bootstrap an account; `account add` issues the invitation, which registers
+//!   a passkey or lets the person set a password at the link (the issuer's choice, 2026-12-06),
+//!   and a password is otherwise set by the Hub command line, an administrator or the account.
 //! - page-tunnel/0 (record `docs/implement/hub-tunnel-v0-2026-12-03.md`): [`tunnel`] is the Hub
 //!   side of the official DSH page relayed through a machine's gate: the `/tunnel` WebSocket
 //!   (the standard hello and its admission, the `machine` announcement, page-tunnel

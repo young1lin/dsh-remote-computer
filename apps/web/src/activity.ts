@@ -156,9 +156,14 @@ export function describe(record: ActivityRecord, t: Translate, end: Clock): stri
     return { until: at === null ? '' : t(words, { end: end(at) }) };
   };
   switch (record.kind) {
-    case 'invitation.issued':
-      return t(own ? 'activity.invitation_issued_own' : 'activity.invitation_issued', { actor, subject, ...until('expiresAtMs', 'activity.until_valid') });
+    case 'invitation.issued': {
+      // A link registers a passkey or sets a password (2026-12-06); a record that names no method, or one the page does
+      // not know, is a passkey's, the only kind there was before.
+      const password = text(detail, 'method') === 'password';
+      return t(password ? (own ? 'activity.invitation_issued_own_password' : 'activity.invitation_issued_password') : own ? 'activity.invitation_issued_own' : 'activity.invitation_issued', { actor, subject, ...until('expiresAtMs', 'activity.until_valid') });
+    }
     case 'invitation.used': {
+      if (text(detail, 'method') === 'password') return t('activity.invitation_used_password', { subject });
       const passkey = text(detail, 'passkey');
       return passkey === null ? t('activity.invitation_used', { subject }) : t('activity.invitation_used_named', { subject, name: passkey });
     }
@@ -178,6 +183,8 @@ export function describe(record: ActivityRecord, t: Translate, end: Clock): stri
     case 'account.admin':
       return t(detail.admin === true ? 'activity.account_admin' : 'activity.account_member', { actor, subject });
     case 'account.password_changed':
+      // A password set through an invitation link (2026-12-06) is its own sentence, for the account as for an administrator.
+      if (text(detail, 'by') === 'invitation') return t('activity.password_changed_invitation', { subject });
       return t(own ? 'activity.password_changed_own' : 'activity.password_changed', { actor, subject });
     case 'account.second_factor_reset':
       return t('activity.second_factor_reset', { actor, subject });

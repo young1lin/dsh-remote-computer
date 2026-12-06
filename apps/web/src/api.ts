@@ -98,11 +98,18 @@ export interface Passkeys {
   passkeys: PasskeySummary[];
 }
 
-/** POST /api/v0/invitations: the URL carries its token once (15 minutes). */
+/** What an invitation link lets the person do at /register (owner decision of 2026-12-06): register a passkey, or set the
+ *  account's password, the way in on a Hub reached at an IP address, where browsers refuse passkeys. The person who
+ *  invites chooses per link; the Hub's default is a password where it has no passkeys, else a passkey. */
+export type InvitationMethod = 'passkey' | 'password';
+
+/** An invitation link (POST /api/v0/invitations, POST /api/v0/admin/accounts/{name}/invitation): the URL carries its token
+ *  once (15 minutes) and looks the same for both methods (/register#invitation=<token>&account=<name>). */
 export interface Invitation {
   account: string;
   url: string;
   expiresAt: number;
+  method: InvitationMethod;
 }
 
 /** A machine only one account reaches: deleting that account removes it with the account. */
@@ -133,10 +140,10 @@ export interface AdminAccounts {
   passkeysAvailable: boolean;
 }
 
-/** POST /api/v0/admin/accounts: the account, and its passkey invitation (the URL answers once, 15 minutes). */
+/** POST /api/v0/admin/accounts: the account, and its invitation of either method (the URL answers once, 15 minutes). */
 export interface CreatedAccount {
   account: AccountView;
-  invitation: { url: string; expiresAt: number };
+  invitation: { url: string; expiresAt: number; method: InvitationMethod };
 }
 
 /** POST /api/v0/admin/accounts/{name}/delete: what went with the account. */
@@ -187,6 +194,14 @@ export const api = {
   totpDisable: () => request<void>('POST', '/api/v0/totp/disable'),
   passkeys: () => request<Passkeys>('GET', '/api/v0/passkeys'),
   invitation: (account: string) => request<Invitation>('POST', '/api/v0/invitations', { account }),
+  /** POST /api/v0/invitation (no cookie): what an opened link is for. The Hub is the source of truth: the link's fragment
+   *  carries no method, and the token goes in the body, never in a query string (a proxy's access log keeps those). 403
+   *  invitation_invalid when unknown, used or expired, and for an unknown or disabled account too. */
+  invitationMethod: (account: string, invitation: string) => request<{ method: InvitationMethod; expiresAt: number }>('POST', '/api/v0/invitation', { account, invitation }),
+  /** POST /api/v0/invitation/password (no cookie): the password a password link lets the person set (at least 12
+   *  characters). It replaces the account's old one and ends its other sessions. 400 invalid_request under the rule;
+   *  403 invitation_invalid, also when the link is a passkey one or the account is unknown or disabled. */
+  invitationPassword: (account: string, invitation: string, password: string) => request<void>('POST', '/api/v0/invitation/password', { account, invitation, password }),
   /** The sign-in challenge (no cookie needed): the body is what navigator.credentials.get takes (its publicKey). */
   webauthnOptions: () => request<{ publicKey: Record<string, unknown> }>('GET', '/api/v0/webauthn/options'),
   webauthnVerify: (credential: unknown, keepSignedIn: boolean) => request<void>('POST', '/api/v0/webauthn/verify', { credential, keepSignedIn }),
@@ -197,10 +212,14 @@ export const api = {
    *  proof_required until one), asked after the request is known to be acceptable; the administrator's own account
    *  is changed on Sign-in security (409 own_account), and the last administrator stays (409 last_admin). */
   adminAccounts: () => request<AdminAccounts>('GET', '/api/v0/admin/accounts'),
-  adminCreate: (account: string, password?: string) => request<CreatedAccount>('POST', '/api/v0/admin/accounts', { account, ...(password ? { password } : {}) }),
+  /** `invitation` names the link the new account gets; without it the Hub chooses (a password where it has no passkeys, else a
+   *  passkey; an explicit passkey where it has none is 503 passkeys_unavailable). `password` is optional beside either link. */
+  adminCreate: (account: string, password?: string, invitation?: InvitationMethod) => request<CreatedAccount>('POST', '/api/v0/admin/accounts', { account, ...(password ? { password } : {}), ...(invitation ? { invitation } : {}) }),
   adminPassword: (name: string, password: string) => request<{ account: AccountView }>('POST', `/api/v0/admin/accounts/${encodeURIComponent(name)}/password`, { password }),
   adminResetSecondFactor: (name: string) => request<{ account: AccountView }>('POST', `/api/v0/admin/accounts/${encodeURIComponent(name)}/second-factor/reset`, {}),
-  adminInvitation: (name: string) => request<Invitation>('POST', `/api/v0/admin/accounts/${encodeURIComponent(name)}/invitation`, {}),
+  /** A new link for an existing account, by its method (the same default). A password link sets a new password: it
+   *  replaces the old one and ends the account's other sessions. */
+  adminInvitation: (name: string, method?: InvitationMethod) => request<Invitation>('POST', `/api/v0/admin/accounts/${encodeURIComponent(name)}/invitation`, { ...(method ? { method } : {}) }),
   adminSetAdmin: (name: string, admin: boolean) => request<{ account: AccountView }>('POST', `/api/v0/admin/accounts/${encodeURIComponent(name)}/admin`, { admin }),
   /** Disable the account (its sign-ins and live invitations end) or enable it again. */
   adminSetDisabled: (name: string, disabled: boolean) => request<{ account: AccountView }>('POST', `/api/v0/admin/accounts/${encodeURIComponent(name)}/disabled`, { disabled }),

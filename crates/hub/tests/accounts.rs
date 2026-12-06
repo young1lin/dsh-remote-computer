@@ -730,23 +730,29 @@ async fn changing_a_factor_or_inviting_needs_a_fresh_proof() {
     let (status, _, body) = rig.call("POST", "/api/v0/totp/disable", &rig.signed(&cookie), None).await;
     assert_eq!((status, body["error"].as_str(), body["message"].as_str()), (StatusCode::FORBIDDEN, Some("proof_required"), Some("Confirm it is you before turning off two-step sign-in")), "{body}");
     assert_eq!(rig.account_state("totp_enabled").await["totp_enabled"], true, "still on");
-    let invite = json!({ "account": rig.name });
-    let (status, _, body) = rig.call("POST", "/api/v0/invitations", &rig.signed(&cookie), Some(invite.clone())).await;
-    assert_eq!((status, body["error"].as_str(), body["message"].as_str()), (StatusCode::FORBIDDEN, Some("proof_required"), Some("Confirm it is you before inviting a passkey")), "{body}");
-    // A remembered proof covers no factor change and no invitation (the owner's Q1: single-use).
+    // The account's own invitation link registers a passkey, and this Hub has none (2026-12-06):
+    // the route refuses before any proof. The proof it asks for where passkeys are is
+    // tests/passkeys.rs'.
+    let (status, _, body) = rig.call("POST", "/api/v0/invitations", &rig.signed(&cookie), Some(json!({ "account": rig.name }))).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("passkeys_unavailable")), "{body}");
+    // A remembered proof covers no factor change (the owner's Q1: single-use).
     rig.prove(&cookie, &secret, true).await;
-    let (status, _, body) = rig.call("POST", "/api/v0/invitations", &rig.signed(&cookie), Some(invite.clone())).await;
-    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("proof_required")), "a remembered proof: {body}");
     let (status, _, body) = rig.call("POST", "/api/v0/totp/disable", &rig.signed(&cookie), None).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("proof_required")), "a remembered proof: {body}");
     assert_eq!(rig.account_state("totp_enabled").await["totp_enabled"], true, "still on");
-    // Setup while on stays 409 and spends no proof: the invitation after it passes.
+    // Setup while on stays 409 and spends no proof: the proof then turns the factor off. On again
+    // (no factor now, so the first one is set up without a proof), the same proof is spent.
     rig.prove(&cookie, &secret, false).await;
     let (status, _, body) = rig.call("POST", "/api/v0/totp/setup", &rig.signed(&cookie), None).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("totp_enabled")), "{body}");
-    let (status, _, body) = rig.call("POST", "/api/v0/invitations", &rig.signed(&cookie), Some(invite.clone())).await;
+    let (status, _, body) = rig.call("POST", "/api/v0/totp/disable", &rig.signed(&cookie), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "the proof the 409 did not spend: {body}");
+    let (status, _, body) = rig.call("POST", "/api/v0/totp/setup", &rig.signed(&cookie), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, _, body) = rig.call("POST", "/api/v0/invitations", &rig.signed(&cookie), Some(invite.clone())).await;
+    let secret = body["secret"].as_str().expect("the new secret").to_owned();
+    let (status, _, body) = rig.call("POST", "/api/v0/totp/verify", &rig.signed(&cookie), Some(json!({ "code": codes(&secret, rig.now_ms()).0 }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = rig.call("POST", "/api/v0/totp/disable", &rig.signed(&cookie), None).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("proof_required")), "the single-use proof was spent: {body}");
     // A proof from one address covers no request from another.
     rig.prove(&cookie, &secret, false).await;
@@ -822,11 +828,11 @@ async fn a_second_factor_unlocks_the_account_surface() {
     let (status, _, body) = rig.call("GET", "/api/v0/passkeys", &rig.cookie_header(&cookie), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let signed = rig.signed(&cookie);
-    // An invitation and turning the factor off each ask for a single-use proof of their own (R1
-    // of the 2026-12-04 flow review, the owner's Q1).
-    rig.prove(&cookie, &setup.secret, false).await;
+    // Turning the factor off asks for a single-use proof (R1 of the 2026-12-04 flow review, the
+    // owner's Q1). The account's own invitation link is for a passkey, which this Hub has none
+    // of: unlocked, the route's refusal is the Hub's, not the lock's.
     let (status, _, body) = rig.call("POST", "/api/v0/invitations", &signed, Some(json!({ "account": rig.name }))).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!((status, body["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("passkeys_unavailable")), "{body}");
     // The other factor alone unlocks too: two-step sign-in off again and one registered passkey
     // - whoami counts it, and the lock opens for the same session.
     rig.prove(&cookie, &setup.secret, false).await;
@@ -839,10 +845,11 @@ async fn a_second_factor_unlocks_the_account_surface() {
     assert_eq!((status, body["totpEnabled"].as_bool(), body["passkeys"].as_i64(), body["secondFactorOn"].as_bool()), (StatusCode::OK, Some(false), Some(1), Some(true)), "{body}");
     let (status, _, body) = rig.call("GET", "/api/v0/machines", &rig.cookie_header(&cookie), None).await;
     assert_eq!(status, StatusCode::OK, "a passkey alone unlocks: {body}");
-    // The invitation route is unlocked too: it now asks for the passkey's proof (this row is a
-    // stand-in that cannot sign; tests/passkeys.rs proves with a real authenticator).
+    // The invitation route is unlocked too (its refusal is the Hub's lack of passkeys, not the
+    // lock's; the passkey proof it asks where passkeys are is tests/passkeys.rs', with a real
+    // authenticator - this row is a stand-in that cannot sign).
     let (status, _, body) = rig.call("POST", "/api/v0/invitations", &signed, Some(json!({ "account": rig.name }))).await;
-    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("proof_required")), "unlocked, and asking for a proof: {body}");
+    assert_eq!((status, body["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("passkeys_unavailable")), "unlocked: not the lock's refusal: {body}");
     rig.cleanup().await;
 }
 

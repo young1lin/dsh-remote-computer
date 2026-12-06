@@ -31,13 +31,18 @@ function record(kind: string, fields: Partial<ActivityRecord> = {}): ActivityRec
 const other = { subjectAccountId: 2, subjectName: 'member' };
 const studio = { machineId: 'dsh-0123456789ab', machineLabel: 'Studio PC' };
 
-test('the records of an invitation read as who issued it, for whom, and the passkey it registered', () => {
+test('the records of an invitation read as who issued it, for whom, and the passkey it registered or the password it set', () => {
   const end = Date.UTC(2026, 11, 6, 9, 45);
   assert.equal(describe(record('invitation.issued', { detail: { expiresAtMs: end } }), en, iso), 'lead created an invitation link for a new passkey, valid until 2026-12-06T09:45:00.000Z');
   assert.equal(describe(record('invitation.issued', other), en, iso), 'lead created an invitation link for member');
   assert.equal(describe(record('invitation.issued', { actorKind: 'command_line', actorAccountId: null, actorName: null, ...other }), en, iso), "The Hub's command line created an invitation link for member");
   assert.equal(describe(record('invitation.used', { ...other, actorAccountId: 2, actorName: 'member', detail: { passkey: 'Phone' } }), en, iso), 'member used an invitation link to register the passkey "Phone"');
   assert.equal(describe(record('invitation.used', { ...other, actorAccountId: 2, actorName: 'member' }), en, iso), 'member used an invitation link to register the passkey');
+  // A link that sets a password says so; a record that names no method, or one the page does not know, is a passkey's.
+  assert.equal(describe(record('invitation.issued', { detail: { method: 'password' } }), en, iso), 'lead created an invitation link for a new password');
+  assert.equal(describe(record('invitation.issued', { ...other, detail: { method: 'password', expiresAtMs: end } }), en, iso), 'lead created an invitation link for member to set a password, valid until 2026-12-06T09:45:00.000Z');
+  assert.equal(describe(record('invitation.used', { ...other, actorAccountId: 2, actorName: 'member', detail: { method: 'password' } }), en, iso), 'member used a password invitation link');
+  assert.equal(describe(record('invitation.issued', { detail: { method: 'carrier pigeon' } }), en, iso), 'lead created an invitation link for a new passkey');
 });
 
 test('a sign-in names its method, and a refusal its known reason only', () => {
@@ -66,6 +71,9 @@ test('account changes read as the actor doing them to the subject', () => {
   assert.equal(describe(record('account.admin', { ...other, detail: { admin: false } }), en, iso), 'lead made member a member');
   assert.equal(describe(record('account.password_changed', { detail: { by: 'self' } }), en, iso), "lead changed the account's password");
   assert.equal(describe(record('account.password_changed', { ...other, detail: { by: 'administrator' } }), en, iso), 'lead set the password of member');
+  // A password set through an invitation link reads the same for the account and for an administrator.
+  assert.equal(describe(record('account.password_changed', { detail: { by: 'invitation' } }), en, iso), 'lead set a password through an invitation link');
+  assert.equal(describe(record('account.password_changed', { ...other, actorKind: 'visitor', actorAccountId: null, actorName: null, detail: { by: 'invitation' } }), en, iso), 'member set a password through an invitation link');
   assert.equal(describe(record('totp.enabled'), en, iso), 'lead turned on the authenticator app');
   assert.equal(describe(record('totp.disabled', { actorKind: 'command_line', actorAccountId: null, actorName: null }), en, iso), "The Hub's command line turned off the authenticator app of lead");
 });
@@ -98,9 +106,9 @@ test('a connection reads as online, offline with how long and why, and a page op
 
 test('every kind the page knows reads in Chinese too, with no placeholder left', () => {
   const kinds: [string, Record<string, unknown>][] = [
-    ['invitation.issued', { expiresAtMs: 1 }], ['invitation.used', { passkey: 'Phone' }], ['invitation.used', {}],
+    ['invitation.issued', { expiresAtMs: 1 }], ['invitation.issued', { expiresAtMs: 1, method: 'password' }], ['invitation.used', { passkey: 'Phone' }], ['invitation.used', {}], ['invitation.used', { method: 'password' }],
     ['account.created', { admin: true, passwordSet: true }], ['account.deleted', { machinesRemoved: [{ machineId: 'm1' }] }], ['account.disabled', {}], ['account.enabled', {}],
-    ['account.admin', { admin: false }], ['account.password_changed', {}], ['account.second_factor_reset', {}], ['totp.enabled', {}], ['totp.disabled', {}],
+    ['account.admin', { admin: false }], ['account.password_changed', {}], ['account.password_changed', { by: 'invitation' }], ['account.second_factor_reset', {}], ['totp.enabled', {}], ['totp.disabled', {}],
     ['sign_in.ok', { method: 'password', keepSignedIn: true }], ['sign_in.ok', { method: 'carrier pigeon' }], ['sign_in.refused', { reason: 'locked' }], ['sign_in.refused', {}],
     ['sign_out', {}], ['machine.link_issued', { name: 'Laptop', expiresAtMs: 1 }], ['machine.link_issued', {}], ['machine.joined', {}], ['machine.confirmed', { expiresAtMs: 1 }],
     ['machine.rejected', { reason: 'match_code_wrong' }], ['machine.rejected', {}], ['machine.allowed', {}], ['machine.access_granted', {}], ['machine.access_renewed', { expiresAtMs: 1 }],

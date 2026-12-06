@@ -7,7 +7,9 @@
 //! Covered: registration through a valid invitation; the sign-in (the web cookie, whoami 200);
 //! a replayed signature counter refused; a wrong origin refused; the invitation single-use and
 //! expiring; a second registration under the same name refused (409); client web with a password
-//! refused.
+//! refused; an invitation does what it was issued for and nothing else (2026-12-06): a password
+//! one sets the account's password at the link and registers no passkey, a passkey one sets no
+//! password, and the page that opens a link is told which it is.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -227,6 +229,147 @@ async fn occurrences(pool: &PgPool, needle: &str) -> Vec<String> {
     found
 }
 
+/// An invitation does what it was issued for and nothing else (2026-12-06): the page that opens
+/// a link is told what it does; a passkey invitation registers and sets no password; a password
+/// invitation sets the password, once, and registers nothing; each refusal leaves the invitation
+/// live for its purpose; its look-up tells nothing about names, it lives 15 minutes like a passkey
+/// one, and of two uses at once exactly one goes through. The audit trail names the method of each
+/// use.
+#[tokio::test]
+async fn an_invitation_is_for_a_passkey_or_for_a_password() {
+    /// What the Hub says a link does: `POST /api/v0/invitation`, the token in a body (never in a
+    /// query string, which a proxy's access log keeps).
+    async fn ask(rig: &Rig, token: &str) -> (StatusCode, HeaderMap, Value) {
+        rig.call("POST", "/api/v0/invitation", &rig.csrf(), Some(json!({ "account": rig.name, "invitation": token }))).await
+    }
+    let Some(rig) = rig("method", 3).await else { return };
+    let created = rig.accounts.add(&rig.name).await.expect("add the account");
+    assert_eq!(created.invitation.method, passkeys::InvitationMethod::Passkey, "an invitation nothing was asked for is a passkey one");
+    let set = |token: &str, password: &str| json!({ "account": rig.name, "invitation": token, "password": password });
+    let passkey_token = &created.invitation.token;
+
+    // The passkey invitation of the creation: said to the page; it sets no password, and that
+    // refusal leaves it live for its passkey.
+    let (status, headers, body) = ask(&rig, passkey_token).await;
+    assert_eq!((status, body["method"].as_str(), body["expiresAt"].as_u64()), (StatusCode::OK, Some("passkey"), Some(created.invitation.expires_at_ms)), "{body}");
+    assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
+    let (status, _, body) = rig.call("POST", "/api/v0/invitation/password", &rig.csrf(), Some(set(passkey_token, PASSWORD))).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{body}");
+    let options = rig.register_options(passkey_token).await;
+    let credential = rig.create(&options, ORIGIN);
+    assert_eq!(rig.register(passkey_token, "Soft passkey", &credential).await.0, StatusCode::NO_CONTENT);
+
+    // A password invitation: no creation options; a password under the policy's minimum is
+    // refused and spends nothing; the password is set with it, once, and signs in.
+    let password_token = rig.accounts.invite_with(&rig.name, "test", passkeys::InvitationMethod::Password).await.expect("a password invitation").invitation.token;
+    let (status, _, body) = ask(&rig, &password_token).await;
+    assert_eq!((status, body["method"].as_str()), (StatusCode::OK, Some("password")), "{body}");
+    let (status, _, body) = rig.call("POST", "/api/v0/webauthn/register/options", &rig.csrf(), Some(json!({ "account": rig.name, "invitation": password_token }))).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{body}");
+    let (status, _, body) = rig.call("POST", "/api/v0/invitation/password", &rig.csrf(), Some(set(&password_token, "too short"))).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{body}");
+    let (status, headers, body) = rig.call("POST", "/api/v0/invitation/password", &rig.csrf(), Some(set(&password_token, PASSWORD))).await;
+    assert_eq!((&status, &body), (&StatusCode::NO_CONTENT, &Value::Null), "{body}");
+    assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
+    let (status, _, body) = rig.call("POST", "/api/v0/invitation/password", &rig.csrf(), Some(set(&password_token, PASSWORD))).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "the invitation answers once: {body}");
+    let (_, _, body) = ask(&rig, &password_token).await;
+    assert_eq!(body["error"].as_str(), Some("invitation_invalid"), "spent: {body}");
+    let (status, _, body) = rig.call("POST", "/api/v0/login", &rig.csrf(), Some(json!({ "account": rig.name, "password": PASSWORD }))).await;
+    assert_eq!(status, StatusCode::OK, "the password set at the link signs in: {body}");
+    let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM accounts WHERE name = $1").bind(&rig.name).fetch_one(&rig.admin).await.unwrap();
+    assert!(stored.is_some_and(|hash| hash.starts_with("$argon2id$")), "an Argon2id string, never the password");
+
+    // The look-up tells nothing about names: an unknown account answers like a dead link, on
+    // both routes.
+    let (status, _, body) = rig.call("POST", "/api/v0/invitation", &rig.csrf(), Some(json!({ "account": "nobody-here", "invitation": password_token }))).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{body}");
+    let (status, _, body) = rig.call("POST", "/api/v0/invitation/password", &rig.csrf(), Some(json!({ "account": "nobody-here", "invitation": password_token, "password": PASSWORD }))).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{body}");
+
+    // A password link lives 15 minutes, like a passkey one; afterwards it opens nothing.
+    let late = rig.accounts.invite_with(&rig.name, "test", passkeys::InvitationMethod::Password).await.expect("a password invitation").invitation.token;
+    rig.advance_ms(passkeys::INVITATION_LIFETIME_MS + 1);
+    let (status, _, body) = ask(&rig, &late).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{body}");
+    let (status, _, body) = rig.call("POST", "/api/v0/invitation/password", &rig.csrf(), Some(set(&late, PASSWORD))).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("invitation_invalid")), "{body}");
+
+    // Two uses of one link at once: exactly one sets the password (the consume is one UPDATE
+    // that sees the first use, so the other transaction rolls its password back).
+    let once = rig.accounts.invite_with(&rig.name, "test", passkeys::InvitationMethod::Password).await.expect("a password invitation").invitation.token;
+    let (first, second) = tokio::join!(rig.accounts.password_through_invitation(&rig.name, &once, PASSWORD), rig.accounts.password_through_invitation(&rig.name, &once, PASSWORD));
+    assert_eq!(usize::from(first.is_ok()) + usize::from(second.is_ok()), 1, "exactly one of the two uses went through: {} {}", first.is_err(), second.is_err());
+
+    // A spent invitation is in no table as text, and the audit trail names each use.
+    assert!(occurrences(&rig.admin, &password_token).await.is_empty(), "the token is in no table");
+    let recorded: Vec<(String, Value)> = sqlx::query_as("SELECT kind, detail FROM audit_events WHERE subject_account_id = (SELECT id FROM accounts WHERE name = $1) AND kind IN ('invitation.used', 'account.password_changed') ORDER BY at, id")
+        .bind(&rig.name)
+        .fetch_all(&rig.admin)
+        .await
+        .unwrap();
+    let expected: Vec<(String, Value)> = vec![
+        ("invitation.used".into(), json!({ "method": "passkey", "passkey": "Soft passkey" })),
+        ("invitation.used".into(), json!({ "method": "password" })),
+        ("account.password_changed".into(), json!({ "by": "invitation" })),
+    ];
+    // (The records are the routes' to write: the two uses at once went through the store alone.)
+    assert_eq!(recorded, expected);
+    rig.cleanup().await;
+}
+
+/// Where the Hub has passkeys the administrator still chooses (2026-12-06): the default link is a
+/// passkey one, a password link is issued when asked for, the page is told which a link is, and a
+/// password link does what it says beside working passkeys.
+#[tokio::test]
+async fn an_administrator_chooses_a_password_link_where_the_hub_has_passkeys() {
+    let Some(rig) = rig("choice", 3).await else { return };
+    let guest = format!("{}-guest", rig.name);
+    let friend = format!("{}-friend", rig.name);
+    let created = rig.accounts.add(&rig.name).await.expect("the account");
+    // The first account of a Hub is its administrator; this rig shares the dev database's public
+    // schema, so the flag is set directly.
+    sqlx::query("UPDATE accounts SET is_admin = true WHERE name = $1").bind(&rig.name).execute(&rig.admin).await.unwrap();
+    let options = rig.register_options(&created.invitation.token).await;
+    let credential = rig.create(&options, ORIGIN);
+    assert_eq!(rig.register(&created.invitation.token, "Soft passkey", &credential).await.0, StatusCode::NO_CONTENT);
+    let options = rig.sign_in_options().await;
+    let (status, headers, body) = rig.verify(&rig.assert_credential(&options, ORIGIN), false).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let cookie = cookie_value(&headers);
+    let mut signed = rig.csrf();
+    signed.extend(rig.cookie_header(&cookie));
+    let token = |invitation: &Value| invitation["url"].as_str().expect("the link").split("invitation=").nth(1).and_then(|rest| rest.split('&').next()).unwrap().to_owned();
+
+    // Nothing asked for: a passkey link, the one this Hub can use. Asked for: a password link.
+    rig.prove_with_passkey(&cookie).await;
+    let (status, _, body) = rig.call("POST", "/api/v0/admin/accounts", &signed, Some(json!({ "account": guest }))).await;
+    assert_eq!((status, body["invitation"]["method"].as_str()), (StatusCode::OK, Some("passkey")), "{body}");
+    rig.prove_with_passkey(&cookie).await;
+    let (status, _, body) = rig.call("POST", "/api/v0/admin/accounts", &signed, Some(json!({ "account": friend, "invitation": "password" }))).await;
+    assert_eq!((status, body["invitation"]["method"].as_str(), body["account"]["hasPassword"].as_bool()), (StatusCode::OK, Some("password"), Some(false)), "{body}");
+    let link = token(&body["invitation"]);
+
+    // The page is told what the link does, and it does that: the password is set at the link and
+    // signs in, while the account has no passkey.
+    let (status, _, body) = rig.call("POST", "/api/v0/invitation", &rig.csrf(), Some(json!({ "account": friend, "invitation": link }))).await;
+    assert_eq!((status, body["method"].as_str()), (StatusCode::OK, Some("password")), "{body}");
+    let (status, _, body) = rig.call("POST", "/api/v0/invitation/password", &rig.csrf(), Some(json!({ "account": friend, "invitation": link, "password": PASSWORD }))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _, body) = rig.call("POST", "/api/v0/login", &rig.csrf(), Some(json!({ "account": friend, "password": PASSWORD }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The rig's cleanup knows its own account only.
+    for other in [&guest, &friend] {
+        for table in ["audit_events", "account_sessions", "account_invitations"] {
+            let sql = if table == "audit_events" { "DELETE FROM audit_events WHERE subject_account_id = (SELECT id FROM accounts WHERE name = $1)" } else { &format!("DELETE FROM {table} WHERE account_id = (SELECT id FROM accounts WHERE name = $1)") };
+            sqlx::query(sql).bind(other).execute(&rig.admin).await.unwrap_or_else(|e| panic!("cleanup of {table}: {e}"));
+        }
+        sqlx::query("DELETE FROM accounts WHERE name = $1").bind(other).execute(&rig.admin).await.unwrap();
+    }
+    rig.cleanup().await;
+}
+
 #[tokio::test]
 async fn register_through_an_invitation_sign_in_with_the_cookie_and_whoami() {
     let Some(rig) = rig("saprobe-reg", 2000).await else { return };
@@ -287,7 +430,7 @@ async fn register_through_an_invitation_sign_in_with_the_cookie_and_whoami() {
         .await
         .unwrap();
     let expected: Vec<(String, String, Value)> = vec![
-        ("invitation.used".into(), "account".into(), json!({ "passkey": "Soft passkey" })),
+        ("invitation.used".into(), "account".into(), json!({ "method": "passkey", "passkey": "Soft passkey" })),
         ("sign_in.ok".into(), "account".into(), json!({ "method": "passkey", "keepSignedIn": false })),
     ];
     assert_eq!(recorded, expected);
