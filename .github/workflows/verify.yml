@@ -1,7 +1,8 @@
-# Design example - NOT EXECUTED (written 2026-11-29, reduced to the gateway line on 2026-12-04; no
-# runner has been pointed at this repository and nothing below has run on a GitHub runner). It shows
-# how the entry the developers use, `node scripts/verify-all.mjs`, runs on a Linux runner with a
-# PostgreSQL service.
+# The workflow behind the entry the developers use, `node scripts/verify-all.mjs`, on a Linux runner with a
+# PostgreSQL service (written 2026-11-29, reduced to the gateway line on 2026-12-04, first pointed at this
+# repository on 2026-12-06). Its first four runs stopped at actions/checkout@v4: this repository uses the
+# SHA-256 object format, which v4 cannot check out (the runner then reports `couldn't find remote ref`);
+# v7 reads the format from the repository and initializes the clone with it.
 #
 # What runs here: every gate of the script, serially, in its run order (docs, client-ts, gate, web,
 # plugin, rust). The four TypeScript projects (packages/drc-client-ts, packages/drc-gate,
@@ -43,7 +44,7 @@ jobs:
       DRC_PG_URL: postgres://drc:drc@127.0.0.1:5432/drc
       DRC_CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
