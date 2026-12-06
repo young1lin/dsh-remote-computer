@@ -68,7 +68,8 @@ evidence and adjust the adaptation design.
    [what an invitation does: a passkey or a password](docs/implement/invitation-method-2026-12-06.md),
    [what the retired line left behind, removed](docs/implement/retired-leftovers-2026-12-06.md),
    [the README in Chinese, with its English edition beside it](docs/implement/readme-language-2026-12-06.md),
-   [the dead code of the first implementations, removed, with the measurement](docs/implement/dead-code-2026-12-06.md).
+   [the dead code of the first implementations, removed, with the measurement](docs/implement/dead-code-2026-12-06.md),
+   [main on the WSL Hub, and Chinese as the web app's default language](docs/implement/deploy-main-2026-12-06.md).
 
 ## Project Skills
 
