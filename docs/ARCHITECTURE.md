@@ -56,12 +56,14 @@ to the client address. The Hub and every machine page share one origin. Nothing 
   can drive every other machine the same browser opened. Whether DSH pages of two machines collide in the shared
   `localStorage` or IndexedDB was not checked against the real DSH client. A separate origin per machine
   (`<machine-id>.<domain>`) returns when there is a domain name; passkeys turn on with it (section 3).
-- **The web app's language and theme are the browser's own choice** (2026-12-06, [the record](implement/ui-language-theme-2026-12-06.md)).
+- **The web app speaks Chinese unless the reader chooses English; its theme is the system's unless the reader
+  chooses** (2026-12-06, [the record](implement/ui-language-theme-2026-12-06.md); Chinese as the default is the
+  owner's decision of the same day).
   The Hub serves one build. Every text of the app is looked up in an English and a Simplified Chinese dictionary
   (`apps/web/src/locales`), the choice kept in the browser under `drc.locale`; the light or dark palette is DSH's token
-  set, hung on `body[data-ds-dark-theme]` and kept under `drc.theme`. Both default to the browser's language and the
-  system theme, change at once on their control (the sign-in and registration panels, the sidebar's foot) and are
-  shared between the Hub's open tabs through the `storage` event; the Hub reads neither. A classic script,
+  set, hung on `body[data-ds-dark-theme]` and kept under `drc.theme`. Both change at once on their control (the
+  sign-in and registration panels, the sidebar's foot) and are shared between the Hub's open tabs through the
+  `storage` event; the Hub reads neither. A classic script,
   `assets/theme-init.js`, applies the stored theme before the first paint, because the CSP admits no inline script.
   The Hub serves it, like the index, `no-cache`; a hashed asset name (Vite's `index-<hash>.js`) alone is a year
   `immutable` (`crates/hub/src/web.rs`).

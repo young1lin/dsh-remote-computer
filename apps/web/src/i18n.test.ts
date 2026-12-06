@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { detectLocale, format, hasText, isChinese, translate } from './i18n/index.ts';
+import { DEFAULT_LOCALE, LOCALES, format, hasText, localeFor, translate } from './i18n/index.ts';
 import { en } from './locales/en/index.ts';
 import { zh } from './locales/zh/index.ts';
 
@@ -23,14 +23,13 @@ test('Chinese is written only in the Chinese dictionaries', () => {
   assert.ok(copied.length < Object.keys(en).length / 10, `unchanged texts: ${copied.join(', ')}`);
 });
 
-test('a Chinese browser gets Chinese and every other browser English', () => {
-  assert.ok(isChinese(['zh-CN']));
-  assert.ok(isChinese(['en-GB', 'zh-Hans-CN']));
-  assert.ok(!isChinese(['en-US']));
-  assert.ok(!isChinese([]));
-  assert.equal(detectLocale(['zh-CN', 'en']), 'zh');
-  assert.equal(detectLocale(['en-US']), 'en');
-  assert.equal(detectLocale([]), 'en');
+test('a browser that has not chosen gets Chinese; a stored choice wins', () => {
+  assert.equal(DEFAULT_LOCALE, 'zh');
+  assert.deepEqual([...LOCALES], ['zh', 'en']);
+  assert.equal(localeFor(null), 'zh');
+  assert.equal(localeFor('en'), 'en');
+  assert.equal(localeFor('zh'), 'zh');
+  assert.equal(localeFor('fr'), 'zh');
 });
 
 test('format fills the placeholders a text names and leaves the others', () => {

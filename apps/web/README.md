@@ -27,10 +27,11 @@ create form asks for no password: the person sets it at the link (`src/register-
 
 ## Language and theme
 
-The app speaks English and Simplified Chinese and comes in a light and a dark theme. The control
+The app speaks Simplified Chinese and English and comes in a light and a dark theme. The control
 (`src/Preferences.tsx`: a segmented control for the language, an icon button for the theme) stands on
 the sign-in and registration panels and in the sidebar's foot, so a reader who reads no English can
-switch before signing in. A new browser gets its own language and the system theme; a choice is kept
+switch before signing in. A new browser gets Chinese (the default: Chinese is the project's primary language, the owner's decision
+of 2026-12-06) and the system theme; a choice is kept
 in `localStorage` (`drc.locale`, `drc.theme`) and reaches the Hub's other open tabs at once through
 the `storage` event.
 

@@ -1,7 +1,8 @@
-// The web app's languages: English and Simplified Chinese. Every text of the app is in the dictionaries under
+// The web app's languages: Simplified Chinese and English. Every text of the app is in the dictionaries under
 // src/locales (one file per area and language); a page calls the translator with a key and never holds a
-// sentence. The reader's choice is kept in the browser's storage, applies at once in every open tab and is
-// written to the document's language; without a choice the browser's language decides. A text the Chinese
+// sentence. Without a stored choice the app speaks Chinese: Chinese is the project's primary language and
+// English its secondary one (the owner's decision of 2026-12-06). The reader's choice is kept in the browser's
+// storage, applies at once in every open tab and is written to the document's language. A text the Chinese
 // dictionary lacks falls back to the English one (the types already refuse a missing text). A template's
 // `{name}` placeholders are filled from the call's params.
 import { useCallback, useSyncExternalStore } from 'react';
@@ -12,8 +13,11 @@ export type { MessageKey } from '../locales/en/index.ts';
 
 export type Locale = 'en' | 'zh';
 
-/** The locales in the order the language control shows them. */
-export const LOCALES: readonly Locale[] = ['en', 'zh'];
+/** The locales in the order the language control shows them: the primary language first. */
+export const LOCALES: readonly Locale[] = ['zh', 'en'];
+
+/** The locale of a browser that has not chosen one. */
+export const DEFAULT_LOCALE: Locale = 'zh';
 
 export type Params = Record<string, string | number>;
 
@@ -34,17 +38,9 @@ export function format(template: string, params?: Params): string {
   return template.replace(/\{(\w+)\}/g, (whole, name: string) => (Object.hasOwn(params, name) ? String(params[name]) : whole));
 }
 
-/** Whether one of the reader's languages is Chinese. */
-export function isChinese(languages: readonly string[]): boolean {
-  return languages.some((tag) => {
-    const lower = tag.toLowerCase();
-    return lower === 'zh' || lower.startsWith('zh-');
-  });
-}
-
-/** The locale for the reader's languages: Chinese for a Chinese browser, English for every other. */
-export function detectLocale(languages: readonly string[]): Locale {
-  return isChinese(languages) ? 'zh' : 'en';
+/** The locale for what the storage holds: a stored choice, else the default. */
+export function localeFor(stored: string | null): Locale {
+  return stored === 'en' || stored === 'zh' ? stored : DEFAULT_LOCALE;
 }
 
 /** Whether the app has a text under a key. */
@@ -61,23 +57,18 @@ export function translate(locale: Locale, key: MessageKey, params?: Params): str
 let current: Locale | null = null;
 const listeners = new Set<() => void>();
 
-function readStored(): Locale | null {
+function readStored(): string | null {
   try {
-    const value = window.localStorage.getItem(STORAGE_KEY);
-    return value === 'en' || value === 'zh' ? value : null;
+    return window.localStorage.getItem(STORAGE_KEY);
   } catch {
-    // Storage refused: the browser's language decides.
+    // Storage refused: the default language.
     return null;
   }
 }
 
-function browserLocale(): Locale {
-  return detectLocale(typeof navigator === 'undefined' ? [] : navigator.languages);
-}
-
-/** The current locale: the reader's choice, else the browser's language. The same value until it changes. */
+/** The current locale: the reader's choice, else the default. The same value until it changes. */
 export function getLocale(): Locale {
-  if (current === null) current = readStored() ?? browserLocale();
+  if (current === null) current = localeFor(readStored());
   return current;
 }
 
@@ -105,15 +96,15 @@ export function initI18n(): void {
   document.documentElement.lang = intlTag(getLocale());
   window.addEventListener('storage', (event) => {
     if (event.key !== null && event.key !== STORAGE_KEY) return;
-    // A cleared key is the browser's language again, as a cleared theme is the system's.
-    const next = readStored() ?? browserLocale();
+    // A cleared key is the default language again, as a cleared theme is the system's.
+    const next = localeFor(readStored());
     if (next !== current) setLocale(next);
   });
 }
 
 /** The current locale, re-rendering the caller when it changes. */
 export function useLocale(): Locale {
-  return useSyncExternalStore(subscribeLocale, getLocale, () => 'en');
+  return useSyncExternalStore(subscribeLocale, getLocale, () => DEFAULT_LOCALE);
 }
 
 /** The translator in the current locale; its identity changes only when the locale does. */
