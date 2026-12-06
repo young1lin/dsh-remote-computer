@@ -186,7 +186,9 @@ details proceed autonomously.
 
 - Run checks proportionate to the change. `node scripts/verify-all.mjs` is the one verification entry:
   the `docs`, `rust`, `client-ts`, `gate`, `plugin` and `web` gates, serially, with no retry
-  (`--only docs` for a documentation change). The Hub's PostgreSQL-backed tests need `DRC_PG_URL`;
+  (`--only docs` for a documentation change). The gates install nothing: on a fresh clone, run
+  `pnpm install --frozen-lockfile` in the four TypeScript projects first, or their four gates fail on a
+  missing `tsc`. The Hub's PostgreSQL-backed tests need `DRC_PG_URL`;
   without it they print `skipped`, and that is not a pass of persistence.
 - Prove a change against the real artifact, not a proxy: a relay or admission change is checked on a
   running Hub and gate, and the record names what ran, the output file and what was not run.

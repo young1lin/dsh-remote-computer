@@ -134,7 +134,10 @@ command line, for tests and as the reference: `cargo run -p dsh-gate -- join <li
 
 ## Verify
 
+The gates install nothing. On a fresh clone, install the four TypeScript projects first (CI does the same), or the four TypeScript gates fail because `tsc` is not found:
+
 ```sh
+for project in packages/drc-client-ts packages/drc-gate apps/web packages/dsh-plugin; do (cd "$project" && pnpm install --frozen-lockfile); done
 node scripts/verify-all.mjs            # every gate, one after another, no retry
 node scripts/verify-all.mjs --only docs
 ```

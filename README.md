@@ -89,7 +89,10 @@ cd packages/dsh-plugin && pnpm install --frozen-lockfile && pnpm pack:tgz   # th
 
 ## 验证
 
+门禁不安装依赖。新克隆的仓库先给四个 TypeScript 项目各装一次（CI 也是这样做的），否则 TypeScript 的四道门禁会因为找不到 `tsc` 而失败：
+
 ```sh
+for project in packages/drc-client-ts packages/drc-gate apps/web packages/dsh-plugin; do (cd "$project" && pnpm install --frozen-lockfile); done
 node scripts/verify-all.mjs            # every gate, one after another, no retry
 node scripts/verify-all.mjs --only docs
 ```
