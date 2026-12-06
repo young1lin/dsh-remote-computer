@@ -28,6 +28,7 @@ export const errors: Record<keyof typeof english, string> = {
   machine_not_found: '没有这台机器，或此账号没有对它的访问权限',
   access_revoked: '此账号对该机器的访问已被撤销：机器需要重新加入',
   forbidden: '此账号无权执行此操作',
+  passkey_last: '这是最后一个可用的登录方式。请先注册另一个通行密钥，或用密码开启验证器应用，再移除它。',
   join_not_found: '此账号没有针对该链接或机器的待确认加入',
   join_not_taken: '还没有机器用这个链接加入',
   join_confirmed: '这次加入已经确认过了',

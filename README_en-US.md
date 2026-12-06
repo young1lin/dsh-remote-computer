@@ -88,11 +88,16 @@ cargo build --release -p dsh-remote-hub
 ```
 
 The Hub needs a PostgreSQL database and applies its schema (`crates/hub/migrations/0001_init.sql`) itself at
-start-up. Give it the URL as `DRC_PG_URL` (the environment, or `.env` in the working directory) and the origin
-browsers reach it at:
+start-up. Give it the URL as `DRC_PG_URL` (the environment, or `.env` in the working directory), name the key file
+as `DRC_SECRETS_KEY_FILE` (the Hub seals each account's authenticator secret under it before storing it, so
+neither the database nor a backup of it holds anything that computes a code; the Hub creates the file with 32
+random bytes, readable by its user only, when it does not exist, and never rewrites it. A lost key means every
+account enrols its authenticator again, so keep it with the database backups), and give the origin browsers
+reach it at:
 
 ```sh
 DRC_PG_URL=postgresql://drc:<password>@127.0.0.1:5432/drc \
+DRC_SECRETS_KEY_FILE=/var/lib/dsh-remote-hub/secrets.key \
   ./target/release/dsh-remote-hub --bind 127.0.0.1:50590 --public-origin https://hub.example
 ./target/release/dsh-remote-hub account add <name>   # prints a one-time invitation link (15 minutes): a passkey to register,
                                                    # or, with the word "password", a password the person sets at the link

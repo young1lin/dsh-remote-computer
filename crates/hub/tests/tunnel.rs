@@ -66,6 +66,12 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as WsMessage};
 use tower::ServiceExt;
 
+/// The key the test stores seal authenticator secrets under: one key for every store of a
+/// test, as a Hub and its command line share one key file.
+fn test_key() -> dsh_remote_hub::sealed::Sealer {
+    dsh_remote_hub::sealed::Sealer::new(&[7; dsh_remote_hub::sealed::KEY_BYTES])
+}
+
 const PASSWORD: &str = "correct horse battery staple";
 /// The browser's address: the loopback, which is also the peer a real socket of this rig's
 /// listener has (the browser's WebSocket goes over one), so the enter and its proof, the
@@ -197,7 +203,7 @@ async fn rig(tag: &str, config: TunnelConfig) -> Option<Rig> {
     };
     let hub = Arc::new(Hub::with_clock_and_store(clock.clone(), store));
     hub.set_admission(Admission::Open);
-    let accounts = Arc::new(Accounts::new(pool, PasswordPolicy::TEST, clock));
+    let accounts = Arc::new(Accounts::new(pool, PasswordPolicy::TEST, clock).with_secrets(test_key()));
     accounts.end_sessions_through(hub.clone());
     let name = format!("{tag}-{}-{}", std::process::id(), nanos() % 1_000_000_000);
     accounts.add(&name).await.expect("add the account");
@@ -2234,7 +2240,7 @@ async fn the_command_line_s_session_revoke_and_account_delete_reach_the_running_
         let now = rig.now.clone();
         Arc::new(move || now.load(Ordering::SeqCst)) as dsh_remote_hub::hub::Clock
     };
-    let command_line = Accounts::new(rig.accounts.pool().clone(), PasswordPolicy::TEST, clock);
+    let command_line = Accounts::new(rig.accounts.pool().clone(), PasswordPolicy::TEST, clock).with_secrets(test_key());
     assert!(command_line.revoke_session(&sessions::hex(&sessions::token_hash(&hub_cookie))).await.expect("the revoke"));
     let (code, reason) = browser_close(&mut ws).await;
     assert_eq!(code, 1008);

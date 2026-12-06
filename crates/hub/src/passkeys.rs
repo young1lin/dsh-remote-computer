@@ -132,6 +132,9 @@ pub enum PasskeyError {
     Exists,
     /// The account has no passkey (nothing to prove with, none to offer).
     NoPasskey,
+    /// The passkey is the account's last way to sign in (no other passkey, and not the
+    /// password with the authenticator app).
+    LastPasskey,
     /// This Hub has no passkeys: it runs without PostgreSQL, or its origin is an IP address,
     /// which browsers refuse as the WebAuthn relying party id.
     Unavailable,
@@ -146,6 +149,7 @@ impl PasskeyError {
             PasskeyError::InvitationInvalid => 403,
             PasskeyError::Exists => 409,
             PasskeyError::NoPasskey => 409,
+            PasskeyError::LastPasskey => 409,
             PasskeyError::Unavailable => 503,
             PasskeyError::Database(_) => 500,
         }
@@ -158,6 +162,7 @@ impl PasskeyError {
             PasskeyError::InvitationInvalid => "invitation_invalid",
             PasskeyError::Exists => "passkey_exists",
             PasskeyError::NoPasskey => "no_passkey",
+            PasskeyError::LastPasskey => "passkey_last",
             PasskeyError::Unavailable => "passkeys_unavailable",
             PasskeyError::Database(_) => "internal",
         }
@@ -170,6 +175,7 @@ impl PasskeyError {
             PasskeyError::InvitationInvalid => "The invitation is unknown, used, expired, issued for another account, or for the other method".into(),
             PasskeyError::Exists => "A passkey with this credential or name exists for the account".into(),
             PasskeyError::NoPasskey => "This account has no passkey; enter an authenticator code instead".into(),
+            PasskeyError::LastPasskey => "This is the last way to sign in: register another passkey, or turn the authenticator app on with the password, before removing it".into(),
             PasskeyError::Unavailable => "Passkeys are off on this Hub: it runs without PostgreSQL, or its origin is an IP address, which browsers refuse for passkeys".into(),
             PasskeyError::Database(_) => "Database error".into(),
         }

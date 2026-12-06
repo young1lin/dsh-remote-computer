@@ -30,6 +30,7 @@ export const errors = {
   machine_not_found: 'No such machine, or this account holds no access to it',
   access_revoked: "This account's access to the machine was revoked: the machine has to join again",
   forbidden: 'This account may not do that',
+  passkey_last: 'This is the last way to sign in. Register another passkey, or turn the authenticator app on with your password, before removing it.',
   join_not_found: 'No pending join of this account for that link or machine',
   join_not_taken: 'No machine has joined with this link yet',
   join_confirmed: 'This join was confirmed already',

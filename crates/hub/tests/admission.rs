@@ -35,6 +35,12 @@ use sqlx::postgres::PgPool;
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as WsMessage};
 use tower::ServiceExt;
 
+/// The key the test stores seal authenticator secrets under: one key for every store of a
+/// test, as a Hub and its command line share one key file.
+fn test_key() -> dsh_remote_hub::sealed::Sealer {
+    dsh_remote_hub::sealed::Sealer::new(&[7; dsh_remote_hub::sealed::KEY_BYTES])
+}
+
 const PASSWORD: &str = "correct horse battery staple";
 const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 9)), 40000);
 const ORIGIN: &str = "http://127.0.0.1:50590";
@@ -80,7 +86,7 @@ async fn rig(tag: &str, days: u64, admission: Admission) -> Option<Rig> {
     };
     let hub = Arc::new(Hub::with_clock_and_store(clock.clone(), store));
     hub.set_admission(admission);
-    let accounts = Arc::new(Accounts::new(pool, PasswordPolicy::TEST, clock));
+    let accounts = Arc::new(Accounts::new(pool, PasswordPolicy::TEST, clock).with_secrets(test_key()));
     // As the Hub binary wires it: a session the store ends closes the sockets it admitted (finding 3).
     accounts.end_sessions_through(hub.clone());
     let name = format!("{tag}-{}-{}", std::process::id(), nanos() % 1_000_000_000);

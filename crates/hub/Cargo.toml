@@ -36,6 +36,9 @@ sha2 = "0.10"
 # family as sha2. The base32 of the secret is encoded here (src/totp.rs), no dependency.
 hmac = "0.12"
 sha1 = "0.10"
+# AES-256-GCM for an authenticator secret at rest (src/sealed.rs), under the key of the file
+# DRC_SECRETS_KEY_FILE names.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 # Argon2id password hashes of Hub accounts, the OS CSPRNG for cookie values, and the echo-free
 # password prompt of `account add`.
 argon2 = "0.5"

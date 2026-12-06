@@ -112,7 +112,7 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     middleware::{from_fn_with_state, Next},
     response::{IntoResponse, Json, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Router,
 };
 use serde::Deserialize;
@@ -388,6 +388,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v0/webauthn/register", post(webauthn_register))
         .route("/api/v0/invitations", post(invitations))
         .route("/api/v0/passkeys", get(passkeys))
+        .route("/api/v0/passkeys/{id}", delete(passkey_remove))
         .route("/api/v0/totp", get(totp_status))
         .route("/api/v0/totp/setup", post(totp_setup))
         .route("/api/v0/totp/verify", post(totp_verify))
@@ -507,6 +508,9 @@ pub(crate) const TOTP_DISABLE_PROOF_MESSAGE: &str = "Confirm it is you before tu
 /// single-use proof as well.
 pub(crate) const PASSWORD_PROOF_MESSAGE: &str = "Confirm it is you before changing your password";
 pub(crate) const ADMIN_PROOF_MESSAGE: &str = "Confirm it is you before changing an account";
+/// The same at the removal of a passkey (2026-12-06): a way in handed to a device goes away
+/// only on its account's own word.
+pub(crate) const PASSKEY_REMOVE_PROOF_MESSAGE: &str = "Confirm it is you before removing a passkey";
 
 /// The fresh proof of the signed-in session for a gated action of the Hub's own API (the
 /// owner's rules of 2026-12-03 20:05 and 20:37): `Ok` with the session's hash when a proof is
@@ -1585,6 +1589,29 @@ async fn totp_disable(State(state): State<AppState>, ConnectInfo(peer): ConnectI
                 record(&state, Event::new(kind::TOTP_DISABLED, Actor::Account(live.account_id)).subject(live.account_id).ip(peer_ip(peer, &headers))).await;
             }
             Response::builder().status(StatusCode::NO_CONTENT).header(header::CACHE_CONTROL, "no-store").body(Body::empty()).expect("static 204 headers are valid")
+        }
+        Err(error) => account_error(error, &state.origin),
+    }
+}
+
+/// `DELETE /api/v0/passkeys/{id}`: the signed-in account removes one of its passkeys after a
+/// single-use proof (the rule of turning the authenticator off); 204, and a record in the audit
+/// trail. A passkey of another account is 404; the last way to sign in stays, 409 `passkey_last`.
+async fn passkey_remove(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Path(id): Path<i64>, headers: HeaderMap) -> Response {
+    if let Some(refusal) = origin_check(&headers, &state.origin) {
+        return refusal;
+    }
+    let (accounts, live) = match locked_session(&state, &headers).await {
+        Ok(resolved) => resolved,
+        Err(refusal) => return refusal,
+    };
+    if let Err(refusal) = single_use_proof(&accounts, &headers, peer_ip(peer, &headers), state.hub.now_ms(), PASSKEY_REMOVE_PROOF_MESSAGE) {
+        return refusal;
+    }
+    match accounts.remove_passkey(live.account_id, id).await {
+        Ok(name) => {
+            record(&state, Event::new(kind::PASSKEY_REMOVED, Actor::Account(live.account_id)).subject(live.account_id).ip(peer_ip(peer, &headers)).detail(json!({ "passkey": name }))).await;
+            no_content(None)
         }
         Err(error) => account_error(error, &state.origin),
     }

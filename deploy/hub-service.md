@@ -53,21 +53,30 @@ are bound to that address, so without the header every request would look like `
 #    cargo build --release -p dsh-remote-hub
 #    sudo install -o root -g root -m 0755 target/release/dsh-remote-hub /usr/local/bin/dsh-remote-hub
 
-# 2. Service account and state directory (the Hub writes nothing but its log here; data lives in PostgreSQL)
+# 2. Service account and state directory (the Hub writes its log and its secrets key here; data lives in PostgreSQL)
 #    sudo useradd --system --home-dir /var/lib/dsh-remote-hub --shell /usr/sbin/nologin dsh-hub
 #    sudo install -d -o dsh-hub -g dsh-hub -m 0750 /var/lib/dsh-remote-hub
 
-# 3. Environment file: the PostgreSQL URL only, mode 0600, owner root. Generate the password locally and
+# 3. Environment file: the PostgreSQL URL and the secrets key file path, mode 0600, owner root. Generate the
+#    password locally and
 #    pass it to psql through stdin or a file, never on a command line.
 #    sudo install -d -o root -g root -m 0750 /etc/dsh-remote-hub
 #    sudo sh -c 'umask 077; cat > /etc/dsh-remote-hub/env' <<'EOF'
 #    DRC_PG_URL=postgres://drc:<password>@127.0.0.1:5433/drc
+#    DRC_SECRETS_KEY_FILE=/var/lib/dsh-remote-hub/secrets.key
 #    DRC_PG_RETENTION_DAYS=30
 #    DRC_AUDIT_RETENTION_DAYS=365
 #    EOF
 #    (no trailing spaces, no quotes: systemd reads KEY=VALUE lines verbatim; the first retention is how many
 #    days an ended session row is kept before it is pruned, the second how many days an audit record is kept,
 #    0 keeping them all)
+#    The key file names where the Hub keeps the key it seals each account's authenticator (TOTP) secret under:
+#    the database and its dumps then hold nothing that computes a code. The Hub creates it with 32 random bytes,
+#    readable by the dsh-hub user only (mode 0600), when it does not exist, never rewrites an existing one, and
+#    refuses to start with PostgreSQL and no key file named. Back it up with the dumps (see Backups).
+#    The start-up log line ends "sealed_rows=N unopenable=M": M above 0 means the key file is not the one these
+#    secrets were sealed with (replaced, or the database restored from another Hub); those accounts cannot sign
+#    in with a code until an administrator resets the factor (step 8: account totp <name> --clear).
 
 # 4. Database role and database (as the PostgreSQL superuser, peer auth; Ubuntu's PostgreSQL listens on 5433)
 #    sudo -u postgres psql -p 5433 -c "CREATE ROLE drc LOGIN PASSWORD '<password>'"
@@ -98,7 +107,8 @@ are bound to that address, so without the header every request would look like `
 #    takes the link and dials wss://<lan-name>/tunnel, and the machine's page opens under /m/<machine-id>/.
 
 # 8. The first account is created on the Hub host (the web has no public registration); run these with
-#    DRC_PG_URL set as in the environment file:
+#    DRC_PG_URL and DRC_SECRETS_KEY_FILE set as in the environment file, as the dsh-hub user, so that the
+#    key file the command creates is one the service can read:
 #    dsh-remote-hub account add <name>          # prints a one-time invitation URL (15 minutes): with it the
 #                                               # browser registers a passkey; on an IP origin it says passkeys
 #                                               # are off and the link is a password one, at which the person
@@ -107,6 +117,8 @@ are bound to that address, so without the header every request would look like `
 #                                               # after the name, passkey or password, chooses)
 #    dsh-remote-hub account password <name>     # the password fallback: prompted twice, not echoed; the
 #                                               # account's first password login enrolls its TOTP
+#    dsh-remote-hub account totp <name>        # the account's two-step state as JSON, never its secret;
+#    dsh-remote-hub account totp <name> --clear  # --clear forgets the secret and turns two-step sign-in off
 ```
 
 Rolling upgrade: `install` the new binary over the old one (step 1), then `sudo systemctl restart
@@ -118,13 +130,13 @@ listens. `Restart=on-failure` restarts a crashed Hub after 3 s; the unit stops g
 
 ## Backup and restore (PostgreSQL schema `drc`)
 
-What the schema holds (`crates/hub/migrations/`): `accounts` (password hashes, TOTP enrollment, the
+What the schema holds (`crates/hub/migrations/`): `accounts` (password hashes, the sealed authenticator secrets, the
 administrator flag and the credential epoch), `account_sessions` (hashes of session tokens; `revoked_at` is set by
 logout or by `dsh-remote-hub account revoke-session`), `passkeys` (public keys) and `account_invitations` (hashes;
 each used once within its `expires_at`), `device_keys` and `device_allowlist` (the admitted keys, one live row per
 device id; `revoked_at`), `machine_join_tickets` (hashes; `used_at_ms`, `expires_at_ms`), `machine_grants` (an account's access to a
 machine with `expires_at_ms`; a revoked row stays as history) and `devices` (identity rows, last seen). The schema
-is one migration, `crates/hub/migrations/0001_init.sql`, and holds nothing else. `_sqlx_migrations` must travel
+is the baseline `crates/hub/migrations/0001_init.sql` and `0002` after it, and holds nothing else. `_sqlx_migrations` must travel
 with the dump.
 
 ```sh
@@ -155,8 +167,14 @@ look unused. So:
 3. Re-apply them on the restored database before the switch: copy those values from the live tables.
 4. Sessions that the live database no longer holds: end them in the restored one too, or accept that every
    browser signs in again. Used tickets and invitations still expire on their own (15 minutes).
-5. Switch `DRC_PG_URL` to the restored database (or rename it), restart the Hub, check `/healthz` and the
-   `postgres enabled` log line.
+5. Switch `DRC_PG_URL` to the restored database (or rename it), keep `DRC_SECRETS_KEY_FILE` on the key the
+   dump's authenticator secrets were sealed with, restart the Hub, check `/healthz` and the `postgres enabled`
+   log line.
+
+The secrets key (`/var/lib/dsh-remote-hub/secrets.key`) is not in a dump. Copy it with the dumps, under the
+same care: without it the Hub opens no authenticator secret of the restored database and every account
+enrols its authenticator again; with it and a dump, codes can be computed, so the two together are as
+sensitive as the password hashes.
 
 Not backed up: the Hub's in-memory state (connected machines, machine cookies), the DSH instances
 themselves, and anything outside the `drc` schema.

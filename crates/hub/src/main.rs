@@ -45,7 +45,7 @@ const USAGE: &str = "dsh-remote-hub [--bind ADDR:PORT] [--public-origin URL]
 dsh-remote-hub account add <name> [passkey|password]
 dsh-remote-hub account invite <name> [passkey|password]
 dsh-remote-hub account password <name>
-dsh-remote-hub account totp <name> [--code CODE | --clear]
+dsh-remote-hub account totp <name> [--clear]
 dsh-remote-hub account list
 dsh-remote-hub account admin <name> [--off]
 dsh-remote-hub account delete <name>
@@ -79,6 +79,11 @@ DSH Remote Computer Hub: the web client, the account login and admission
   DRC_PG_URL            postgresql:// URL (env or .env in the working directory): enables
                         PostgreSQL persistence and accounts; unset = in-memory only and the
                         login answers 503. Never printed.
+  DRC_SECRETS_KEY_FILE  the file with the key each authenticator secret is sealed under (env or
+                        .env; needed with DRC_PG_URL): 32 bytes as base64. The Hub creates it
+                        with 32 random bytes, readable by its user only, when it does not
+                        exist. Keep it beside the database's backups: without it no sealed
+                        secret opens and every account sets its authenticator up again.
   account ...           manages Hub accounts on this host (needs DRC_PG_URL); JSON on stdout.
                         `account add` creates the account and prints a one-time invitation URL
                         (DSH_HUB_PUBLIC_ORIGIN + /register#invitation=...) valid 15 minutes: at it
@@ -142,8 +147,8 @@ async fn serve(cfg: Config) -> ExitCode {
     let clock = system_clock();
     // PostgreSQL persistence is opt-in through DRC_PG_URL (environment, then .env in the
     // working directory). The URL is never logged; only its host and database are.
-    let hub = match open_store(clock.clone()).await {
-        Ok(hub) => hub,
+    let (hub, sealer) = match open_store(clock.clone()).await {
+        Ok(opened) => opened,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(1);
@@ -151,8 +156,8 @@ async fn serve(cfg: Config) -> ExitCode {
     };
     // Accounts live in PostgreSQL; without it the login routes answer 503 and the
     // web app still loads (the page shows why it cannot sign in).
-    let accounts = match hub.store().pool() {
-        Some(pool) => {
+    let accounts = match (hub.store().pool(), sealer) {
+        (Some(pool), Some(sealer)) => {
             let policy = PasswordPolicy::PAIRING;
             log_info!("accounts enabled hash=argon2id m_kib={} t={} p={} attempts_per_minute={}", policy.m_cost_kib, policy.t_cost, policy.p_cost, dsh_remote_hub::accounts::LOGIN_ATTEMPTS_PER_MINUTE);
             // The Hub as a WebAuthn relying party for its public origin. The origin's
@@ -168,9 +173,9 @@ async fn serve(cfg: Config) -> ExitCode {
                     None
                 }
             };
-            Some(Arc::new(Accounts::new(pool.clone(), policy, clock.clone()).with_passkeys(relying_party)))
+            Some(Arc::new(Accounts::new(pool.clone(), policy, clock.clone()).with_passkeys(relying_party).with_secrets(sealer)))
         }
-        None => {
+        _ => {
             log_warn!("accounts disabled (DRC_PG_URL unset): the web login answers 503");
             None
         }
@@ -251,20 +256,40 @@ async fn serve(cfg: Config) -> ExitCode {
     }
 }
 
-/// Connect to PostgreSQL when DRC_PG_URL is set (environment or `.env`), apply the migrations
-/// and build the Hub on the store, seeded with the device keys pinned so far (reading
+/// Connect to PostgreSQL when DRC_PG_URL is set (environment or `.env`), apply the migrations,
+/// load the key the authenticator secrets are sealed under (sealing what an earlier Hub left
+/// in clear) and build the Hub on the store, seeded with the device keys pinned so far (reading
 /// them is as fatal as connecting: serving without them would let the next hello pin a
-/// different key for a device). Without the URL the Hub stays in memory.
-async fn open_store(clock: dsh_remote_hub::hub::Clock) -> Result<Arc<Hub>, String> {
+/// different key for a device). Without the URL the Hub stays in memory, with no key.
+async fn open_store(clock: dsh_remote_hub::hub::Clock) -> Result<(Arc<Hub>, Option<dsh_remote_hub::sealed::Sealer>), String> {
     let Some(url) = dotenv::lookup("DRC_PG_URL").map_err(|e| e.to_string())? else {
         log_info!("postgres disabled (DRC_PG_URL unset): in-memory only");
-        return Ok(Arc::new(Hub::with_clock(clock)));
+        return Ok((Arc::new(Hub::with_clock(clock)), None));
     };
     let store = Store::connect(&url).await.map_err(|e| {
         log_warn!("{} target={}", e, describe(&url));
         e.to_string()
     })?;
     log_info!("postgres enabled target={}", describe(&url));
+    // The authenticator secrets are sealed under a key outside the database (2026-12-06): it is
+    // loaded before anything reads a secret, and what an earlier Hub left in clear is sealed now.
+    let sealer = dsh_remote_hub::sealed::load().map_err(|error| {
+        eprintln!("cannot load the secrets key: {error}");
+        error.to_string()
+    })?;
+    let pool = store.pool().expect("a connected store has a pool");
+    let sealed = dsh_remote_hub::sealed::seal_clear_totp(pool, &sealer, None).await.map_err(|e| {
+        eprintln!("cannot seal the authenticator secrets held in clear: {e}");
+        e.to_string()
+    })?;
+    // The start also counts the sealed rows this key does not open (a key file replaced, a row
+    // from another Hub's backup) and says so: those accounts cannot sign in with a code until an
+    // administrator resets the factor, and none of their codes is ever checked against clear.
+    let survey = dsh_remote_hub::sealed::survey(pool, &sealer, None).await.map_err(|e| e.to_string())?;
+    log_info!("authenticator secrets sealed at rest key={} in_clear_sealed={sealed} sealed_rows={} unopenable={}", dsh_remote_hub::sealed::KEY_FILE_VARIABLE, survey.sealed, survey.unopenable);
+    if survey.unopenable > 0 {
+        log_warn!("{} sealed authenticator secrets do not open under this key: those accounts cannot sign in with a code until an administrator resets the factor (account totp <name> --clear)", survey.unopenable);
+    }
     let keys = match store.device_keys().await {
         Ok(keys) => keys,
         Err(e) => {
@@ -273,7 +298,7 @@ async fn open_store(clock: dsh_remote_hub::hub::Clock) -> Result<Arc<Hub>, Strin
         }
     };
     log_info!("device keys loaded count={}", keys.len());
-    Ok(Arc::new(Hub::with_clock_store_and_keys(clock, store, keys)))
+    Ok((Arc::new(Hub::with_clock_store_and_keys(clock, store, keys)), Some(sealer)))
 }
 
 /// The account session rows (expired or revoked) are pruned every ten minutes after
@@ -389,8 +414,8 @@ enum AccountCommand {
     Add { name: String, method: Option<InvitationMethod> },
     Invite { name: String, method: Option<InvitationMethod> },
     Password(String),
-    /// The second factor: show (and create a pending) secret, verify a code, or clear.
-    Totp { name: String, code: Option<String>, clear: bool },
+    /// The second factor: its state, or --clear to reset it (never its secret).
+    Totp { name: String, clear: bool },
     List,
     /// Make the account an administrator (`on`) or not.
     Admin { name: String, on: bool },
@@ -511,19 +536,14 @@ fn parse_account(args: &mut impl Iterator<Item = String>) -> Result<Command, Con
         Some("delete") => Ok(Command::Account(AccountCommand::Delete(args.next().ok_or_else(|| invalid("delete needs a name"))?))),
         Some("totp") => {
             let name = args.next().ok_or_else(|| invalid("totp needs a name"))?;
-            let mut code = None;
             let mut clear = false;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
-                    "--code" => code = Some(args.next().ok_or_else(|| invalid("--code requires a value"))?),
                     "--clear" => clear = true,
                     other => return Err(invalid(&format!("unknown argument {other:?}"))),
                 }
             }
-            if code.is_some() && clear {
-                return Err(invalid("--code and --clear are alternatives"));
-            }
-            Ok(Command::Account(AccountCommand::Totp { name, code, clear }))
+            Ok(Command::Account(AccountCommand::Totp { name, clear }))
         }
         Some("list") => Ok(Command::Account(AccountCommand::List)),
         Some("disable") => Ok(Command::Account(AccountCommand::Disable(args.next().ok_or_else(|| invalid("disable needs a name"))?))),
@@ -749,6 +769,15 @@ async fn account_command(command: AccountCommand) -> ExitCode {
     };
     let pool = store.pool().expect("a connected store has a pool").clone();
     let accounts = Accounts::new(pool, PasswordPolicy::PAIRING, system_clock());
+    // The authenticator secrets are sealed (2026-12-06): a command that only resets the factor
+    // loads the key as well, so none of them runs without the Hub's key file.
+    let accounts = match dsh_remote_hub::sealed::load() {
+        Ok(sealer) => accounts.with_secrets(sealer),
+        Err(error) => {
+            eprintln!("account: {error}");
+            return ExitCode::from(1);
+        }
+    };
     // The invitation URL carries the public origin the browser opens. Passkeys are on only where the
     // Hub can be a WebAuthn relying party for that origin, the check the server runs at start-up: on
     // an IP origin an invitation cannot register one, so there the invitation is a password one, at
@@ -841,24 +870,16 @@ async fn account_outcome(accounts: &Accounts, command: AccountCommand, public_or
             record(Event::new(kind::ACCOUNT_PASSWORD, Actor::CommandLine).subject(summary.id).detail(serde_json::json!({ "by": "command_line" }))).await;
             to_line(&summary)
         }
-        AccountCommand::Totp { name, code, clear } => {
-            // The secret is printed once and never logged. A change of the factor is recorded:
-            // showing the secret is not one.
+        AccountCommand::Totp { name, clear } => {
+            // The secret is nobody's here: it is its account's alone (2026-12-06). The command
+            // shows the state of the factor, or resets it; a reset of a factor that was on is
+            // recorded, a look is not.
             let before = accounts.summary_of(&name).await?;
-            let code_given = code.is_some();
-            let outcome = if clear {
-                accounts.totp_disable_for(&name).await.map(|status| serde_json::json!({ "account": name, "enabled": status.enabled, "pending": status.pending }))
-            } else if let Some(code) = code.as_deref() {
-                accounts.totp_verify_for(&name, &code).await.map(|status| serde_json::json!({ "account": name, "enabled": status.enabled, "pending": status.pending }))
-            } else {
-                accounts.totp_of(&name).await.map(|info| serde_json::json!({ "account": name, "secret": info.secret, "uri": info.uri, "enabled": info.enabled, "pending": info.pending }))
-            };
-            let value = outcome?;
-            let enabled = value["enabled"].as_bool().unwrap_or(before.totp_enabled);
-            if (clear || code_given) && enabled != before.totp_enabled {
-                let kind = if enabled { kind::TOTP_ENABLED } else { kind::TOTP_DISABLED };
-                record(Event::new(kind, Actor::CommandLine).subject(before.id)).await;
+            let after = if clear { accounts.totp_disable_for(&name).await? } else { accounts.totp_status_of(&name).await? };
+            if clear && before.totp_enabled {
+                record(Event::new(kind::TOTP_DISABLED, Actor::CommandLine).subject(before.id)).await;
             }
+            let value = serde_json::json!({ "account": name, "enabled": after.enabled, "pending": after.pending });
             serde_json::to_string(&value).map_err(|e| AccountError::Database(e.to_string()))
         }
         AccountCommand::List => accounts
@@ -949,20 +970,18 @@ mod tests {
         assert!(parse(&["add", "liam", "--other", "Office"]).is_err(), "an unknown option is a usage error");
     }
 
-    /// `account totp` shows (and creates) a secret, `--code` verifies one, `--clear` turns the
-    /// factor off; the two options are alternatives.
+    /// `account totp <name>` shows the state of the factor and `--clear` resets it. There is no
+    /// way to have a secret printed: it is its account's alone (2026-12-06).
     #[test]
-    fn account_totp_parses_its_three_forms() {
+    fn account_totp_parses_its_two_forms() {
         let totp = |args: &[&str]| match parse_account(&mut args.iter().copied().map(str::to_owned)) {
-            Ok(Command::Account(AccountCommand::Totp { name, code, clear })) => (name, code, clear),
+            Ok(Command::Account(AccountCommand::Totp { name, clear })) => (name, clear),
             _ => panic!("not an account totp: {args:?}"),
         };
-        assert_eq!(totp(&["totp", "liam"]), ("liam".to_owned(), None, false));
-        assert_eq!(totp(&["totp", "liam", "--code", "123456"]), ("liam".to_owned(), Some("123456".to_owned()), false));
-        assert_eq!(totp(&["totp", "liam", "--clear"]), ("liam".to_owned(), None, true));
+        assert_eq!(totp(&["totp", "liam"]), ("liam".to_owned(), false));
+        assert_eq!(totp(&["totp", "liam", "--clear"]), ("liam".to_owned(), true));
         assert!(parse_account(&mut ["totp".to_owned()].into_iter()).is_err(), "a name is needed");
-        assert!(parse_account(&mut ["totp".to_owned(), "liam".to_owned(), "--code".to_owned()].into_iter()).is_err(), "--code needs a value");
-        assert!(parse_account(&mut ["totp".to_owned(), "liam".to_owned(), "--code".to_owned(), "1".to_owned(), "--clear".to_owned()].into_iter()).is_err(), "the options are alternatives");
+        assert!(parse_account(&mut ["totp".to_owned(), "liam".to_owned(), "--code".to_owned(), "123456".to_owned()].into_iter()).is_err(), "the command line neither shows nor verifies a secret");
     }
 
     /// `device allow` and `device revoke` name a device id only; an unknown option is a usage error.

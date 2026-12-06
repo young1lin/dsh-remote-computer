@@ -59,6 +59,12 @@
 //!   (`router::locked_session`) and by the machine enter / ticket / relay gates
 //!   (`tunnel::relay::second_factor_gate`); `GET /api/v0/whoami` answers `totpEnabled`,
 //!   `passkeys`, `secondFactorOn` and `admin` for the page.
+//! - [`sealed`] keeps an authenticator secret out of the database (2026-12-06, the owner's
+//!   decision): `accounts.totp_secret` holds the secret sealed with AES-256-GCM under the key
+//!   of `DRC_SECRETS_KEY_FILE`. The Hub opens it to verify a code and shows it to its account
+//!   once, at the set-up; nobody else gets it (the command line no longer has it), and an
+//!   administrator resets the factor. An account may hold several passkeys (one per device)
+//!   and removes one of them itself: `DELETE /api/v0/passkeys/{id}` after a single-use proof.
 //! - [`proofs`] the fresh proof of a second factor (the owner's design review of 2026-12-03
 //!   20:05, rules of 20:37 and 20:45): `POST /api/v0/prove` with `{ code }` or `{ assertion }`
 //!   (the challenge of `GET /api/v0/prove/options`), `remember` opt-in - remembered for ten
@@ -95,6 +101,7 @@ pub mod proofs;
 pub mod passkeys;
 pub mod proto;
 pub mod router;
+pub mod sealed;
 pub mod sessions;
 pub mod store;
 pub mod totp;

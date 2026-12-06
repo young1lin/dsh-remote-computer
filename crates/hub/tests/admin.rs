@@ -48,6 +48,18 @@ use serde_json::{json, Value};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use tower::ServiceExt;
 
+/// The key the test stores seal authenticator secrets under: one key for every store of a
+/// test, as a Hub and its command line share one key file.
+fn test_key() -> dsh_remote_hub::sealed::Sealer {
+    dsh_remote_hub::sealed::Sealer::new(&[7; dsh_remote_hub::sealed::KEY_BYTES])
+}
+
+/// A key file for one run of the Hub binary (2026-12-06): a path that does not exist yet; the
+/// binary creates it.
+fn key_file(tag: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("dsh-remote-hub-test-key-{tag}-{}-{}", std::process::id(), nanos()))
+}
+
 const PASSWORD: &str = "correct horse battery staple";
 const NEW_PASSWORD: &str = "another correct horse battery";
 const ORIGIN: &str = "http://127.0.0.1:50590";
@@ -95,7 +107,7 @@ async fn rig(tag: &str) -> Option<Rig> {
         Arc::new(move || now.load(Ordering::SeqCst)) as dsh_remote_hub::hub::Clock
     };
     let hub = Arc::new(Hub::with_clock_and_store(clock.clone(), store));
-    let accounts = Arc::new(Accounts::new(pool, PasswordPolicy::TEST, clock));
+    let accounts = Arc::new(Accounts::new(pool, PasswordPolicy::TEST, clock).with_secrets(test_key()));
     accounts.end_sessions_through(hub.clone());
     let state = AppState { hub, conn: ConnConfig::default(), origin: PublicOrigin::parse(ORIGIN).unwrap(), accounts: Some(accounts.clone()), tunnel: dsh_remote_hub::tunnel::TunnelState::default() };
     let app = router(state);
@@ -573,6 +585,7 @@ async fn an_administrator_chooses_what_an_invitation_does() {
         std::process::Command::new(env!("CARGO_BIN_EXE_dsh-remote-hub"))
             .args(args)
             .env("DRC_PG_URL", &rig.url)
+            .env("DRC_SECRETS_KEY_FILE", key_file("admin"))
             .env("DSH_HUB_PUBLIC_ORIGIN", ORIGIN)
             .stdin(std::process::Stdio::null())
             .output()
@@ -609,6 +622,7 @@ async fn the_command_line_makes_an_administrator_and_deletes_an_account() {
         std::process::Command::new(env!("CARGO_BIN_EXE_dsh-remote-hub"))
             .args(args)
             .env("DRC_PG_URL", &rig.url)
+            .env("DRC_SECRETS_KEY_FILE", key_file("admin"))
             .env("DSH_HUB_PUBLIC_ORIGIN", ORIGIN)
             .stdin(std::process::Stdio::null())
             .output()

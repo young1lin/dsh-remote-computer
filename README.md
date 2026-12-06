@@ -64,10 +64,11 @@ cd apps/web && pnpm install --frozen-lockfile && pnpm build && cd ../..
 cargo build --release -p dsh-remote-hub
 ```
 
-Hub 需要一个 PostgreSQL 数据库，并在启动时自己应用表结构（`crates/hub/migrations/0001_init.sql`）。用 `DRC_PG_URL` 把数据库地址交给它（环境变量，或者工作目录下的 `.env`），再告诉它浏览器访问它时用的源：
+Hub 需要一个 PostgreSQL 数据库，并在启动时自己应用表结构（`crates/hub/migrations/0001_init.sql`）。用 `DRC_PG_URL` 把数据库地址交给它（环境变量，或者工作目录下的 `.env`），用 `DRC_SECRETS_KEY_FILE` 指定一个密钥文件：Hub 用它把每个账号的验证器应用密钥（TOTP）加密后存进数据库，数据库本身和备份里都没有能算出验证码的东西。文件不存在时 Hub 会生成一个（32 字节随机数，只有运行它的用户能读），之后绝不改写；丢了它，所有账号都得重新绑定验证器，所以它要和数据库备份放在一起保管。最后告诉它浏览器访问它时用的源：
 
 ```sh
 DRC_PG_URL=postgresql://drc:<password>@127.0.0.1:5432/drc \
+DRC_SECRETS_KEY_FILE=/var/lib/dsh-remote-hub/secrets.key \
   ./target/release/dsh-remote-hub --bind 127.0.0.1:50590 --public-origin https://hub.example
 ./target/release/dsh-remote-hub account add <name>   # prints a one-time invitation link (15 minutes): a passkey to register,
                                                    # or, with the word "password", a password the person sets at the link

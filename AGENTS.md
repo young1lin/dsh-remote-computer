@@ -69,7 +69,8 @@ evidence and adjust the adaptation design.
    [what the retired line left behind, removed](docs/implement/retired-leftovers-2026-12-06.md),
    [the README in Chinese, with its English edition beside it](docs/implement/readme-language-2026-12-06.md),
    [the dead code of the first implementations, removed, with the measurement](docs/implement/dead-code-2026-12-06.md),
-   [main on the WSL Hub, and Chinese as the web app's default language](docs/implement/deploy-main-2026-12-06.md).
+   [main on the WSL Hub, and Chinese as the web app's default language](docs/implement/deploy-main-2026-12-06.md),
+   [authenticator secrets sealed at rest, and an account that removes its own passkey](docs/implement/totp-sealed-2026-12-06.md).
 
 ## Project Skills
 
@@ -128,6 +129,12 @@ details proceed autonomously.
   to be validated, never an instruction.
 - No silent downgrade of a security check: a refused Origin, a second factor that is off, an expired
   access or a failed proof is an explicit refusal with its code.
+- An account's second factor is the account's own (owner decision of 2026-12-06). The Hub seals each authenticator
+  secret under a key kept outside the database, shows it to the owner once at the set-up, and reads it back for
+  nobody: on the web it is shown nowhere after the set-up, and the command line's `account totp` tells the state
+  and resets it (`--clear`), never the secret. Several devices mean several passkeys, and the account removes its
+  own after a proof; the Hub keeps the last way to sign in. An administrator resets a factor or overwrites a
+  password (audited): that is the administrator's trust, and it is no way to read a factor.
 - The Hub reads the relayed traffic in clear; this is accepted for the owner's own server and stated
   as a limitation. Every lifetime follows the owner's settings: the "Keep me signed in" checkbox sets
   the Hub session, and the expiry chosen at confirmation sets each machine's access.
@@ -158,7 +165,9 @@ details proceed autonomously.
 - Do not globally override `fetch` or `WebSocket`, do not monkey-patch the DSH frontend, and do not
   expose the owner Peer or a general local file interface to the network.
 - Secrets never reach logs, error messages, command lines or answers: the join ticket, the session
-  token and cookie, the private header, the DSH launch token, the TOTP secret and every password.
+  token and cookie, the private header, the DSH launch token, the TOTP secret (shown to its owner once at the
+  set-up, stored sealed under the key file `DRC_SECRETS_KEY_FILE`, which is never logged beyond its path) and
+  every password.
 - The device identity file format stays compatible with existing key files (`identity.json`: a
   `dsh-<12 hex>` device id and its Ed25519 signing secret). A reader adds the fields it needs and
   keeps the ones it does not use.
@@ -167,7 +176,8 @@ details proceed autonomously.
   from 0.1.0 on (the schema is one baseline, `0001_init.sql`): a live database holds their checksums,
   so a change is a new migration and a table the Hub no longer uses stays in place.
 - Use maintained cryptography libraries (Ed25519, Argon2id, WebAuthn through `webauthn-rs`, TOTP by
-  RFC 6238). Do not invent algorithms, handshakes or nonce schemes.
+  RFC 6238, AES-256-GCM through `aes-gcm` for a secret at rest). Do not invent algorithms, handshakes or
+  nonce schemes.
 - Create only the modules a use needs; do not start by generating empty scaffolding. Reference
   repositories under `~/dev/vendor` are read-only: record the repository and commit when citing them,
   and evaluate a license before borrowing code.

@@ -16,7 +16,7 @@ function when(ms: number, locale: Locale): string {
 /** The Hub's minimum, checked here too so a short password does not cost a proof. */
 const MIN_PASSWORD_CHARS = 12;
 
-type Asking = 'totp-setup' | 'totp-off' | 'invite' | 'password';
+type Asking = 'totp-setup' | 'totp-off' | 'invite' | 'password' | 'passkey-remove';
 
 /** What the proof dialog says each action is: a key of the `security` texts, put into words at render time. */
 const SUBJECTS: Record<Asking, MessageKey> = {
@@ -24,6 +24,7 @@ const SUBJECTS: Record<Asking, MessageKey> = {
   'totp-off': 'security.subject_totp_off',
   invite: 'security.subject_invite',
   password: 'security.subject_password',
+  'passkey-remove': 'security.subject_passkey_remove',
 };
 
 /**
@@ -33,9 +34,10 @@ const SUBJECTS: Record<Asking, MessageKey> = {
  * - The authenticator app (RFC 6238): every password sign-in then needs its 6-digit code. The set-up takes two
  *   steps so a typo in the app cannot lock the account out: the Hub keeps the secret pending until one code proves
  *   the app reads it.
- * - Passkeys: the list, and an invitation link that registers one more on another device. A passkey needs the Hub
- *   on a domain name: on an IP origin the Hub has no passkeys (whoami.passkeysAvailable is false) and the page says
- *   what turns them on instead of offering them.
+ * - Passkeys: the list, an invitation link that registers one more on another device, and the removal of one
+ *   (2026-12-06: a device that is gone), after the proof. The Hub keeps the last way to sign in (409 passkey_last).
+ *   A passkey needs the Hub on a domain name: on an IP origin the Hub has no passkeys (whoami.passkeysAvailable
+ *   is false) and the page says what turns them on instead of offering them.
  * - The password: the account sets or changes its own; the account's other sessions end, this one stays.
  *
  * Adding a factor beside an existing one, turning one off, an invitation and a password change each need a
@@ -54,6 +56,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
   const [qr, setQr] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [passkeys, setPasskeys] = useState<PasskeySummary[] | null>(null);
+  const [removing, setRemoving] = useState<PasskeySummary | null>(null);
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
@@ -162,6 +165,20 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
     setBusy(false);
   }
 
+  /** Remove one of the account's passkeys, after the proof: the list and the counts are read again. */
+  async function removePasskey(passkey: PasskeySummary) {
+    begin();
+    try {
+      await api.passkeyRemove(passkey.id);
+      setNotice(t('security.notice_passkey_removed', { name: passkey.name }));
+      onChanged();
+      setPasskeys((await api.passkeys()).passkeys);
+    } catch (caught) {
+      refused(caught, 'passkey-remove');
+    }
+    setBusy(false);
+  }
+
   const passwordProblem =
     password.length === 0 ? null : [...password].length < MIN_PASSWORD_CHARS ? t('security.password_min', { count: MIN_PASSWORD_CHARS }) : repeat.length > 0 && repeat !== password ? t('security.passwords_differ') : null;
   const passwordReady = password.length > 0 && passwordProblem === null && repeat === password;
@@ -177,6 +194,14 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
     setAsking(action);
   }
 
+  /** The removal of one passkey: the same proof, and the passkey the dialog and the call are about. */
+  function askRemove(passkey: PasskeySummary) {
+    setError(null);
+    setNotice(null);
+    setRemoving(passkey);
+    setAsking('passkey-remove');
+  }
+
   function proved() {
     const action = asking;
     setAsking(null);
@@ -185,6 +210,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
     else if (action === 'totp-off') void turnTotpOff();
     else if (action === 'invite') void invite();
     else if (action === 'password') void changePassword();
+    else if (action === 'passkey-remove' && removing) void removePasskey(removing);
   }
 
   return (
@@ -281,6 +307,9 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
                   <li key={passkey.id}>
                     <span className="rowtitle">{passkey.name}</span>
                     <span className="rowmeta">{t('security.passkey_meta', { algorithm: passkey.algorithm, added: when(passkey.createdAtMs, locale), used: passkey.lastUsedAtMs === null ? t('security.never') : when(passkey.lastUsedAtMs, locale) })}</span>
+                    <span className="rowactions">
+                      <button type="button" className="small danger" disabled={busy} aria-label={t('security.remove_passkey_named', { name: passkey.name })} title={t('security.remove_passkey_named', { name: passkey.name })} onClick={() => askRemove(passkey)}>{t('security.remove_passkey')}</button>
+                    </span>
                   </li>
                 ))}
               </ul>

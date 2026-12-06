@@ -5,7 +5,7 @@
 // factor, the account's own password, join tickets and grants, the administrator's accounts, and the
 // audit trail (every record for an administrator, the account's own for everyone).
 
-import { activityQuery, type ActivityGroup, type ActivityPage } from './activity';
+import { activityQuery, type ActivityGroup, type ActivityPage } from './activity.ts';
 
 // A refusal keeps the Hub's code and retry hint; its words are the reader's language (src/api-message.ts).
 import { ApiError } from './api-error.ts';
@@ -153,11 +153,11 @@ export interface DeletedAccount {
   sessionsEnded: number;
 }
 
-type Method = 'GET' | 'POST';
+type Method = 'GET' | 'POST' | 'DELETE';
 
 async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json' };
-  if (method === 'POST') headers['x-drc'] = '1';
+  if (method !== 'GET') headers['x-drc'] = '1';
   if (body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(path, { method, credentials: 'same-origin', headers, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!response.ok) {
@@ -193,6 +193,10 @@ export const api = {
   totpVerify: (code: string) => request<{ enabled: boolean }>('POST', '/api/v0/totp/verify', { code }),
   totpDisable: () => request<void>('POST', '/api/v0/totp/disable'),
   passkeys: () => request<Passkeys>('GET', '/api/v0/passkeys'),
+  /** DELETE /api/v0/passkeys/{id} (2026-12-06: one passkey per device, and a device that is gone is removed here):
+   *  after a single-use proof (403 proof_required until one). 404 not_found for a passkey of another account; 409
+   *  passkey_last while it is the last way to sign in. */
+  passkeyRemove: (id: number) => request<void>('DELETE', `/api/v0/passkeys/${id}`),
   invitation: (account: string) => request<Invitation>('POST', '/api/v0/invitations', { account }),
   /** POST /api/v0/invitation (no cookie): what an opened link is for. The Hub is the source of truth: the link's fragment
    *  carries no method, and the token goes in the body, never in a query string (a proxy's access log keeps those). 403

@@ -59,6 +59,8 @@ pub mod kind {
     pub const ACCOUNT_SECOND_FACTOR_RESET: &str = "account.second_factor_reset";
     pub const TOTP_ENABLED: &str = "totp.enabled";
     pub const TOTP_DISABLED: &str = "totp.disabled";
+    /// An account removed one of its passkeys (2026-12-06); the record names the passkey.
+    pub const PASSKEY_REMOVED: &str = "passkey.removed";
 
     pub const SIGN_IN_OK: &str = "sign_in.ok";
     pub const SIGN_IN_REFUSED: &str = "sign_in.refused";

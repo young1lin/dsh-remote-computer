@@ -33,6 +33,12 @@ use serde_json::{json, Value};
 use sqlx::postgres::PgPool;
 use tower::ServiceExt;
 
+/// The key the test stores seal authenticator secrets under: one key for every store of a
+/// test, as a Hub and its command line share one key file.
+fn test_key() -> dsh_remote_hub::sealed::Sealer {
+    dsh_remote_hub::sealed::Sealer::new(&[7; dsh_remote_hub::sealed::KEY_BYTES])
+}
+
 const PASSWORD: &str = "correct horse battery staple";
 const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 40000);
 /// Another address of the same session: a proof of two-step sign-in is bound to the IP that proved.
@@ -81,7 +87,7 @@ async fn rig(prefix: &str, days: u64) -> Option<Rig> {
         Arc::new(move || now.load(Ordering::SeqCst)) as dsh_remote_hub::hub::Clock
     };
     let hub = Arc::new(Hub::with_clock_and_store(clock.clone(), store));
-    let accounts = Arc::new(Accounts::new(pool, PasswordPolicy::TEST, clock));
+    let accounts = Arc::new(Accounts::new(pool, PasswordPolicy::TEST, clock).with_secrets(test_key()));
     let name = format!("{prefix}-{}-{}", std::process::id(), nanos() % 1_000_000_000);
     accounts.add(&name).await.expect("add the account");
     accounts.set_password(&name, PASSWORD).await.expect("set the password (the Hub command line's fallback)");
@@ -520,9 +526,14 @@ async fn account_add_from_the_command_line_prints_the_invitation() {
     };
     let admin = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&url).await.unwrap();
     let name = format!("cliadd-{}-{}", std::process::id(), nanos() % 1_000_000_000);
+    // The command line loads the Hub's key file (2026-12-06): it creates the one named, once,
+    // and prints nothing of it.
+    let key_file = std::env::temp_dir().join(format!("dsh-remote-hub-test-key-{}-{}", std::process::id(), nanos() % 1_000_000_000));
+    assert!(!key_file.exists());
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_dsh-remote-hub"))
         .args(["account", "add", &name])
         .env("DRC_PG_URL", &url)
+        .env("DRC_SECRETS_KEY_FILE", &key_file)
         .env("DSH_HUB_PUBLIC_ORIGIN", "http://127.0.0.1:50590")
         .stdin(std::process::Stdio::null())
         .output()
@@ -536,12 +547,22 @@ async fn account_add_from_the_command_line_prints_the_invitation() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("passkeys are off on http://127.0.0.1:50590"), "{stderr}");
     assert!(stderr.contains(&format!("account password {name}")), "{stderr}");
+    // The key file: created, 32 bytes as base64, readable by its user only, printed nowhere.
+    let key = std::fs::read_to_string(&key_file).expect("the key file is created");
+    assert_eq!(key.trim().len(), 44, "32 bytes as base64");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(key.trim()) && !stderr.contains(key.trim()), "the key is printed nowhere");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&key_file).unwrap().permissions().mode() & 0o777, 0o600, "readable by its user only");
+    }
     // A host name: passkeys are on, and a password piped on stdin is set (never on argv, never printed).
     let named = format!("{name}-h");
     let password = "correct horse battery staple";
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_dsh-remote-hub"))
         .args(["account", "add", &named])
         .env("DRC_PG_URL", &url)
+        .env("DRC_SECRETS_KEY_FILE", &key_file)
         .env("DSH_HUB_PUBLIC_ORIGIN", "http://localhost:50590")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -559,6 +580,8 @@ async fn account_add_from_the_command_line_prints_the_invitation() {
     let printed: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("the invitation JSON line: {e}: {}", String::from_utf8_lossy(&output.stdout)));
     assert_eq!(printed["passkeys"], true, "{printed}");
     assert_eq!(printed["passwordSet"], true, "{printed}");
+    assert_eq!(std::fs::read_to_string(&key_file).unwrap(), key, "an existing key file is never rewritten");
+    let _ = std::fs::remove_file(&key_file);
     assert!(!stderr.contains("passkeys are off"), "{stderr}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains(password) && !stderr.contains(password), "the password is never printed");
     let hashed: Option<String> = sqlx::query_scalar("SELECT password_hash FROM accounts WHERE name = $1").bind(&named).fetch_one(&admin).await.unwrap();
@@ -934,29 +957,61 @@ async fn a_fresh_code_proves_a_second_factor_and_a_replayed_one_counts_on_the_la
     rig.cleanup().await;
 }
 
-/// `account totp <name>` of the Hub command line over the store (no password work).
+/// The Hub command line's `account totp <name>` over the store: the state of the factor and
+/// nothing of the secret (the owner's decision of 2026-12-06), and `--clear`, the reset. The
+/// column holds the sealed secret only: a database alone has nothing that verifies a code, a
+/// store with another key opens no secret (the sign-in is refused, not waved through), a store
+/// without a key neither seals nor opens one, and what an earlier Hub left in clear is sealed
+/// once.
 #[tokio::test]
-async fn the_command_line_s_totp_commands_share_the_store() {
+async fn the_command_line_s_totp_commands_see_the_state_and_never_the_secret() {
     let Some(rig) = rig("totp-store", 1000).await else { return };
-    assert_eq!(rig.accounts.totp_of("nobody-signed-in-here").await.unwrap_err(), AccountError::NotFound);
-    // No secret: a pending one is created and printed once; asking again keeps it.
-    let first = rig.accounts.totp_of(&rig.name).await.unwrap();
-    assert!(!first.enabled && first.pending, "{first:?}");
-    assert_eq!(first.secret.len(), 32);
-    assert_eq!(first.uri, format!("otpauth://totp/DSH-Hub:{}?secret={}&issuer=DSH-Hub", rig.name, first.secret));
-    assert_eq!(rig.accounts.totp_of(&rig.name).await.unwrap(), first, "a pending secret is kept");
-    // --code with a wrong value: refused, still pending. With the right one: on.
-    let (right, wrong) = codes(&first.secret, rig.now_ms());
-    assert_eq!(rig.accounts.totp_verify_for(&rig.name, &wrong).await.unwrap_err(), AccountError::TotpWrong);
-    assert_eq!(rig.accounts.totp_status(rig.account_id().await).await.unwrap().pending, true);
-    assert_eq!(rig.accounts.totp_verify_for(&rig.name, &right).await.unwrap(), dsh_remote_hub::accounts::TotpStatus { enabled: true, pending: false });
-    assert_eq!(rig.accounts.totp_verify_for(&rig.name, &right).await.unwrap_err(), AccountError::TotpEnabled, "already on");
-    let on = rig.accounts.totp_of(&rig.name).await.unwrap();
-    assert!(on.enabled && !on.pending && on.secret == first.secret, "the same secret, now on: {on:?}");
-    // --clear forgets the secret and the step; --code without a pending secret is refused.
+    assert_eq!(rig.accounts.totp_status_of("nobody-signed-in-here").await.unwrap_err(), AccountError::NotFound);
+    assert_eq!(rig.accounts.totp_status_of(&rig.name).await.unwrap(), dsh_remote_hub::accounts::TotpStatus { enabled: false, pending: false });
+    // The account sets a secret up (the web's route): the column keeps it sealed.
+    let setup = rig.accounts.totp_setup(rig.account_id().await).await.expect("a pending secret");
+    assert_eq!(setup.secret.len(), 32);
+    assert_eq!(setup.uri, format!("otpauth://totp/DSH-Hub:{}?secret={}&issuer=DSH-Hub", rig.name, setup.secret));
+    let stored: String = sqlx::query_scalar("SELECT totp_secret FROM accounts WHERE id = $1").bind(rig.account_id().await).fetch_one(&rig.admin).await.unwrap();
+    assert!(stored.starts_with("v1."), "{stored}");
+    assert!(!stored.contains(&setup.secret), "the secret is not in the database");
+    assert_eq!(rig.accounts.totp_status_of(&rig.name).await.unwrap(), dsh_remote_hub::accounts::TotpStatus { enabled: false, pending: true });
+    // A wrong code is refused and leaves it pending; the right one turns the factor on.
+    let (right, wrong) = codes(&setup.secret, rig.now_ms());
+    assert_eq!(rig.accounts.totp_verify(rig.account_id().await, &wrong).await.unwrap_err(), AccountError::TotpWrong);
+    assert_eq!(rig.accounts.totp_verify(rig.account_id().await, &right).await.unwrap(), dsh_remote_hub::accounts::TotpStatus { enabled: true, pending: false });
+    assert_eq!(rig.accounts.totp_verify(rig.account_id().await, &right).await.unwrap_err(), AccountError::TotpEnabled, "already on");
+    assert_eq!(rig.accounts.totp_status_of(&rig.name).await.unwrap(), dsh_remote_hub::accounts::TotpStatus { enabled: true, pending: false });
+    // Another key opens nothing: the sign-in with the right password and the right code is
+    // refused, a proof with the right code too, and the start's count names the row as one this
+    // key does not open. The state stays readable: it is what an administrator needs to see, to
+    // reset the factor.
+    let wrong_key = || dsh_remote_hub::sealed::Sealer::new(&[9; dsh_remote_hub::sealed::KEY_BYTES]);
+    let other = Accounts::new(rig.accounts.pool().clone(), PasswordPolicy::TEST, Arc::new(|| 0)).with_secrets(wrong_key());
+    let on = dsh_remote_hub::accounts::TotpStatus { enabled: true, pending: false };
+    assert_eq!(other.totp_status_of(&rig.name).await.unwrap(), on, "the state needs no secret");
+    assert!(matches!(other.totp_prove(PEER.ip(), rig.account_id().await, &right).await, Err(AccountError::Database(_))), "a proof is refused");
+    assert!(matches!(other.login(PEER.ip(), &rig.name, PASSWORD, Some(&right), false, None).await, Err(AccountError::Database(_))), "the sign-in is refused");
+    assert_eq!(dsh_remote_hub::sealed::survey(rig.accounts.pool(), &wrong_key(), Some(rig.account_id().await)).await.unwrap(), dsh_remote_hub::sealed::Survey { sealed: 1, unopenable: 1 }, "the start counts the row");
+    assert_eq!(dsh_remote_hub::sealed::survey(rig.accounts.pool(), &test_key(), Some(rig.account_id().await)).await.unwrap(), dsh_remote_hub::sealed::Survey { sealed: 1, unopenable: 0 }, "under the right key");
+    // A store without a key neither seals nor opens one; the state is still told.
+    let bare = Accounts::new(rig.accounts.pool().clone(), PasswordPolicy::TEST, Arc::new(|| 0));
+    assert!(matches!(bare.totp_setup(rig.account_id().await).await, Err(AccountError::Database(_))));
+    assert_eq!(bare.totp_status(rig.account_id().await).await.unwrap(), on);
+    // --clear forgets the secret and the step; a code without a pending secret is refused.
     assert_eq!(rig.accounts.totp_disable_for(&rig.name).await.unwrap(), dsh_remote_hub::accounts::TotpStatus { enabled: false, pending: false });
-    assert_eq!(rig.accounts.totp_verify_for(&rig.name, &right).await.unwrap_err(), AccountError::Invalid("No secret is waiting: set one up first".to_owned()));
+    assert_eq!(rig.accounts.totp_verify(rig.account_id().await, &right).await.unwrap_err(), AccountError::Invalid("No secret is waiting: set one up first".to_owned()));
     assert_eq!(rig.account_state("totp_secret, totp_enabled, totp_last_step").await, json!({ "totp_secret": null, "totp_enabled": false, "totp_last_step": null }));
+    // What a Hub before 2026-12-06 left in clear is sealed at start, once.
+    let legacy = "JBSWY3DPEHPK3PXP";
+    sqlx::query("UPDATE accounts SET totp_secret = $2 WHERE id = $1").bind(rig.account_id().await).bind(legacy).execute(&rig.admin).await.unwrap();
+    assert_eq!(dsh_remote_hub::sealed::seal_clear_totp(rig.accounts.pool(), &test_key(), Some(rig.account_id().await)).await.unwrap(), 1);
+    assert_eq!(dsh_remote_hub::sealed::seal_clear_totp(rig.accounts.pool(), &test_key(), Some(rig.account_id().await)).await.unwrap(), 0, "once");
+    let sealed: String = sqlx::query_scalar("SELECT totp_secret FROM accounts WHERE id = $1").bind(rig.account_id().await).fetch_one(&rig.admin).await.unwrap();
+    assert!(sealed.starts_with("v1.") && !sealed.contains(legacy), "{sealed}");
+    assert_eq!(rig.accounts.totp_status_of(&rig.name).await.unwrap().pending, true, "the legacy secret is the pending one");
+    let (code, _) = codes(legacy, rig.now_ms());
+    assert!(rig.accounts.totp_verify(rig.account_id().await, &code).await.expect("the legacy secret still verifies").enabled);
     rig.cleanup().await;
 }
 

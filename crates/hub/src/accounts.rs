@@ -230,15 +230,6 @@ pub struct TotpSetup {
     pub enabled: bool,
 }
 
-/// The TOTP state with its secret, for the Hub command line.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct TotpInfo {
-    pub secret: String,
-    pub uri: String,
-    pub enabled: bool,
-    pub pending: bool,
-}
-
 /// The lock state after a failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LockState {
@@ -449,6 +440,10 @@ pub struct Accounts {
     /// The WebAuthn relying party of the Hub's public origin; `None` when the origin cannot
     /// be one (an IP literal) or the caller did not attach it - the passkey routes answer 503.
     passkeys: Option<RelyingParty>,
+    /// The key that seals the authenticator secrets of the accounts (2026-12-06, [`crate::sealed`]):
+    /// `None` until the Hub binary attaches it, and then no secret can be sealed or opened -
+    /// the TOTP routes refuse instead of keeping a secret in clear.
+    secrets: Option<crate::sealed::Sealer>,
     /// The fresh proofs of signed-in sessions (the owner's rules of 2026-12-03 20:05, 20:37 and
     /// 20:45): in memory, by session hash; see [`proofs`].
     proofs: proofs::Proofs,
@@ -462,7 +457,20 @@ pub struct Accounts {
 
 impl Accounts {
     pub fn new(pool: PgPool, policy: PasswordPolicy, now: Clock) -> Self {
-        Accounts { pool, policy, now, argon2: Arc::new(Semaphore::new(ARGON2_PERMITS)), limiter: LoginLimiter::default(), dummy: Arc::new(OnceLock::new()), passkeys: None, proofs: proofs::Proofs::default(), hub: OnceLock::new() }
+        Accounts { pool, policy, now, argon2: Arc::new(Semaphore::new(ARGON2_PERMITS)), limiter: LoginLimiter::default(), dummy: Arc::new(OnceLock::new()), passkeys: None, secrets: None, proofs: proofs::Proofs::default(), hub: OnceLock::new() }
+    }
+
+    /// Attach the key the Hub seals authenticator secrets under ([¤crate::sealed::Sealer¤]). The Hub
+    /// binary sets it before it serves and in each subcommand; a test that touches a secret
+    /// sets a test key.
+    pub fn with_secrets(mut self, sealer: crate::sealed::Sealer) -> Self {
+        self.secrets = Some(sealer);
+        self
+    }
+
+    /// The sealing key, or the refusal of a store that has none: never a secret in clear.
+    fn secrets(&self) -> Result<&crate::sealed::Sealer, AccountError> {
+        self.secrets.as_ref().ok_or_else(|| AccountError::Database(format!("no secrets key ({}): an authenticator secret cannot be sealed or opened", crate::sealed::KEY_FILE_VARIABLE)))
     }
 
     /// The Hub whose sockets of a session this store ends are closed (1008
@@ -592,13 +600,15 @@ impl Accounts {
         }
         // The second factor. Only an enabled secret asks for a code: a pending one (set, not
         // yet verified) changes nothing at login.
-        let (secret, totp_on, last_step) = self.totp_row(row.id).await?;
+        let (stored, totp_on, last_step) = self.totp_row(row.id).await?;
         if totp_on {
             let Some(code) = totp else {
                 log_info!("login refused reason=totp_required account_id={}", row.id);
                 return Err(AccountError::TotpRequired);
             };
-            let Some(secret) = secret else { return Err(AccountError::Database("totp_enabled without a secret".to_owned())) };
+            let Some(stored) = stored else { return Err(AccountError::Database("totp_enabled without a secret".to_owned())) };
+            // Opened for this check alone: a key that does not open it refuses the code.
+            let secret = self.open_totp(row.id, &stored)?;
             // The accepted step is stored under a condition that makes a replay lose, two
             // requests racing with one code included.
             let accepted = match crate::totp::verify(&secret, code, now, last_step) {
@@ -647,21 +657,31 @@ impl Accounts {
         }
     }
 
-    /// The TOTP columns of an account: the secret (base32; `None` when none is set), whether
-    /// it is on, and the last step the Hub accepted.
+    /// The TOTP columns of an account: what the column holds for the secret (the sealed form
+    /// of [`crate::sealed`]; `None` when none is set), whether it is on, and the last step the
+    /// Hub accepted. Nothing is opened here: a caller that checks a code calls
+    /// [`Self::open_totp`], so the state of a factor stays readable under a key that opens
+    /// nothing - which is when an administrator needs to see it, to reset it.
     async fn totp_row(&self, account_id: i64) -> Result<(Option<String>, bool, Option<i64>), AccountError> {
-        sqlx::query_as::<_, (Option<String>, bool, Option<i64>)>("SELECT totp_secret, totp_enabled, totp_last_step FROM accounts WHERE id = $1")
+        Ok(sqlx::query_as::<_, (Option<String>, bool, Option<i64>)>("SELECT totp_secret, totp_enabled, totp_last_step FROM accounts WHERE id = $1")
             .bind(account_id)
             .fetch_optional(&self.pool)
             .await
             .map_err(|e| AccountError::Database(e.to_string()))?
-            .ok_or(AccountError::NotFound)
+            .ok_or(AccountError::NotFound)?)
+    }
+
+    /// Open the sealed secret of an account; it lives on the stack of the call. A key that does
+    /// not open it is a database error: the check that needed the secret is refused, and nothing
+    /// falls back to clear.
+    fn open_totp(&self, account_id: i64, stored: &str) -> Result<String, AccountError> {
+        self.secrets()?.open(account_id, stored).map_err(|error| AccountError::Database(format!("totp_secret {error}")))
     }
 
     /// Whether TOTP is on for the account, and whether a secret waits for its first code.
     pub async fn totp_status(&self, account_id: i64) -> Result<TotpStatus, AccountError> {
-        let (secret, enabled, _) = self.totp_row(account_id).await?;
-        Ok(TotpStatus { enabled, pending: !enabled && secret.is_some() })
+        let (stored, enabled, _) = self.totp_row(account_id).await?;
+        Ok(TotpStatus { enabled, pending: !enabled && stored.is_some() })
     }
 
     /// Set a fresh pending secret for the account (replacing a pending one) and return it with
@@ -669,9 +689,11 @@ impl Accounts {
     /// An enabled secret is 409 `totp_enabled` (disable first).
     pub async fn totp_setup(&self, account_id: i64) -> Result<TotpSetup, AccountError> {
         let secret = crate::totp::generate_secret();
+        // The column keeps the sealed secret only; the clear one goes to the account, once.
+        let sealed = self.secrets()?.seal(account_id, &secret);
         let changed = sqlx::query("UPDATE accounts SET totp_secret = $2, totp_enabled = FALSE, totp_last_step = NULL WHERE id = $1 AND totp_enabled = FALSE")
             .bind(account_id)
-            .bind(&secret)
+            .bind(&sealed)
             .execute(&self.pool)
             .await
             .map_err(|e| AccountError::Database(e.to_string()))?
@@ -687,11 +709,12 @@ impl Accounts {
     /// Verify `code` against the pending secret and turn TOTP on; the step is stored, so the
     /// code that turned it on is not accepted again.
     pub async fn totp_verify(&self, account_id: i64, code: &str) -> Result<TotpStatus, AccountError> {
-        let (secret, enabled, last_step) = self.totp_row(account_id).await?;
+        let (stored, enabled, last_step) = self.totp_row(account_id).await?;
         if enabled {
             return Err(AccountError::TotpEnabled);
         }
-        let Some(secret) = secret else { return Err(AccountError::Invalid("No secret is waiting: set one up first".into())) };
+        let Some(stored) = stored else { return Err(AccountError::Invalid("No secret is waiting: set one up first".into())) };
+        let secret = self.open_totp(account_id, &stored)?;
         let step = match crate::totp::verify(&secret, code, self.now_ms(), last_step) {
             Err(crate::totp::TotpError::InvalidSecret) => return Err(AccountError::Database("totp_secret is not base32".to_owned())),
             Err(crate::totp::TotpError::WrongCode) => return Err(AccountError::TotpWrong),
@@ -727,11 +750,12 @@ impl Accounts {
             log_info!("totp prove refused reason=locked account_id={account_id}");
             return Err(AccountError::Locked { retry_after_ms: until as u64 - now });
         }
-        let (secret, enabled, last_step) = self.totp_row(account_id).await?;
+        let (stored, enabled, last_step) = self.totp_row(account_id).await?;
         if !enabled {
             return Err(AccountError::TotpOff);
         }
-        let Some(secret) = secret else { return Err(AccountError::Database("totp_enabled without a secret".to_owned())) };
+        let Some(stored) = stored else { return Err(AccountError::Database("totp_enabled without a secret".to_owned())) };
+        let secret = self.open_totp(account_id, &stored)?;
         // The accepted step is stored under a condition that makes a replay lose, two requests
         // racing with one code included (the login's rule).
         let accepted = match crate::totp::verify(&secret, code, now, last_step) {
@@ -764,28 +788,16 @@ impl Accounts {
         Ok(TotpStatus { enabled: false, pending: false })
     }
 
-    /// The Hub command line's view (`account totp <name>`): the secret and URI of a pending or
-    /// enabled secret, creating a pending one when the account has none. The command prints
-    /// it once.
-    pub async fn totp_of(&self, name: &str) -> Result<TotpInfo, AccountError> {
+    /// The Hub command line's `account totp <name>`: the state of the factor and nothing
+    /// else. The secret is its account's alone (the owner's decision of 2026-12-06): the
+    /// command line shows it to nobody and creates none; the account sets it up on the
+    /// Sign-in security page.
+    pub async fn totp_status_of(&self, name: &str) -> Result<TotpStatus, AccountError> {
         let row = self.by_name(name).await?.ok_or(AccountError::NotFound)?;
-        let (secret, enabled, _) = self.totp_row(row.id).await?;
-        match secret {
-            Some(secret) => Ok(TotpInfo { uri: crate::totp::uri(&row.name, &secret), secret, enabled, pending: !enabled }),
-            None => {
-                let setup = self.totp_setup(row.id).await?;
-                Ok(TotpInfo { uri: setup.uri, secret: setup.secret, enabled: false, pending: true })
-            }
-        }
+        self.totp_status(row.id).await
     }
 
-    /// The Hub command line's `account totp <name> --code CODE`: verify and turn on.
-    pub async fn totp_verify_for(&self, name: &str, code: &str) -> Result<TotpStatus, AccountError> {
-        let row = self.by_name(name).await?.ok_or(AccountError::NotFound)?;
-        self.totp_verify(row.id, code).await
-    }
-
-    /// The Hub command line's `account totp <name> --clear`: turn off.
+    /// The Hub command line's `account totp <name> --clear`: reset the factor.
     pub async fn totp_disable_for(&self, name: &str) -> Result<TotpStatus, AccountError> {
         let row = self.by_name(name).await?.ok_or(AccountError::NotFound)?;
         self.totp_disable(row.id).await
@@ -1377,6 +1389,34 @@ impl Accounts {
         self.record_assertion(account_id, &stored, result, "proof").await?;
         log_info!("passkey proof ok account_id={account_id} passkey_id={}", stored.id);
         Ok(())
+    }
+
+    /// Remove one of the account's passkeys: the account itself, after a single-use proof
+    /// (`DELETE /api/v0/passkeys/{id}`), for a device it no longer holds. The last way to sign
+    /// in stays - an account keeps a passkey, or its password with the authenticator app on -
+    /// else 409 `passkey_last`. Answers the passkey's name, for the audit record.
+    pub async fn remove_passkey(&self, account_id: i64, id: i64) -> Result<String, AccountError> {
+        let db = |e: sqlx::Error| AccountError::Database(e.to_string());
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        // The account's row is locked, so two removals at once judge the same list.
+        sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE").bind(account_id).execute(&mut *tx).await.map_err(db)?;
+        let removed: Option<String> = sqlx::query_scalar("DELETE FROM passkeys WHERE id = $1 AND account_id = $2 RETURNING name").bind(id).bind(account_id).fetch_optional(&mut *tx).await.map_err(db)?;
+        let Some(name) = removed else {
+            tx.rollback().await.map_err(db)?;
+            return Err(AccountError::Passkey(PasskeyError::NotFound));
+        };
+        let keeps_a_way: bool = sqlx::query_scalar("SELECT (SELECT count(*) FROM passkeys WHERE account_id = $1) > 0 OR (password_hash IS NOT NULL AND totp_enabled) FROM accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+        if !keeps_a_way {
+            tx.rollback().await.map_err(db)?;
+            return Err(AccountError::Passkey(PasskeyError::LastPasskey));
+        }
+        tx.commit().await.map_err(db)?;
+        log_info!("passkey removed account_id={account_id} passkey_id={id}");
+        Ok(name)
     }
 
     /// The passkeys of the signed-in account (the Sign-in security page lists them).

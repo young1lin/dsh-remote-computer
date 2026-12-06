@@ -23,6 +23,10 @@ export const security = {
   /** What the page says after the authenticator app was turned on or off. */
   notice_totp_on: 'Two-step sign-in is on: the next password sign-in asks for a code.',
   notice_totp_off: 'Two-step sign-in is off: the password alone signs in again.',
+  /** Removing a passkey (2026-12-06): one per device, and a device that is gone is removed here. */
+  remove_passkey: 'Remove',
+  remove_passkey_named: 'Remove the passkey {name}',
+  notice_passkey_removed: 'The passkey {name} is removed.',
   passkeys_title: 'Passkeys',
   /** On an IP origin the Hub has no passkeys: the reason and the way to turn them on. */
   passkeys_off_ip: 'Passkeys are off on this Hub: it is reached at an IP address ({host}), and browsers create a passkey for a domain name only.',
@@ -52,6 +56,7 @@ export const security = {
   subject_totp_off: 'Turning two-step sign-in off',
   subject_invite: 'Creating an invitation link',
   subject_password: 'Changing your password',
+  subject_passkey_remove: 'Removing a passkey',
   /** Why this page cannot offer passkeys (src/webauthn.ts, passkeySupport), in the order it asks. */
   support_ip_literal: 'Passkeys need the Hub opened by name, not by IP address: this page is at {host}, and browsers refuse an IP address as a WebAuthn relying party id. Open the Hub at http://localhost:<port> (or its https name) instead.',
   support_insecure: 'Passkeys need a secure context. Open the Hub over https (http://localhost also counts on a developer machine).',

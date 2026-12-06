@@ -26,7 +26,7 @@ to the client address. The Hub and every machine page share one origin. Nothing 
 
 | Component | Runs | Holds | Role and trust |
 | --- | --- | --- | --- |
-| Hub, `dsh-remote-hub` (`crates/hub`) | one process on the owner's server | password hashes, TOTP secrets, passkeys, sessions, the device allowlist, grants, tickets, the live tunnels | Accounts, access and the relay; it reads the relayed page traffic in clear and holds owner control of every joined machine (below) |
+| Hub, `dsh-remote-hub` (`crates/hub`) | one process on the owner's server | password hashes, authenticator secrets sealed under the Hub's key (outside the database), passkeys, sessions, the device allowlist, grants, tickets, the live tunnels | Accounts, access and the relay; it reads the relayed page traffic in clear and holds owner control of every joined machine (below) |
 | Web app (`apps/web`) | the browser, from the Hub's origin | the session cookie (HttpOnly) | Same-origin with the Hub by construction; the Hub sends a CSP of `'self'` only |
 | PostgreSQL | the Hub host | the tables of section 10 | Storage |
 | Plugin (`packages/dsh-plugin`) | inside the DSH Host process on the machine | the device key, the Hub pin, the pending link, the private header value | Inside the DSH trust boundary: its private header, or DSH's own cookie minted from the token the connection service hands out, admits the gate as the owner on the loopback listener |
@@ -83,7 +83,8 @@ accounts created at once on an empty Hub make one administrator. An administrato
 (the Users page, the table below); the flag decides who manages accounts, never what an account may do on a machine
 (section 6 has no levels). On the Hub host the same is `dsh-remote-hub account add <name> [passkey|password]`, which prints a
 one-time invitation URL (15 minutes) at which the browser registers a passkey or the person sets the account's password, and
-`account password`, `account totp`,
+`account password`, `account totp <name> [--clear]` (the two-step state as JSON, never the secret; `--clear`
+resets it),
 `account admin <name> [--off]` and `account delete <name>` (JSON on stdout; passwords from the terminal or stdin).
 The command line runs in its own process: in the transaction of a deletion, a disable or a session revoke it NOTIFYs
 the PostgreSQL channel `hub_events`, and the running Hub ends those sessions' streams and machine cookies and closes
@@ -108,8 +109,8 @@ keeps query strings). The schema keeps the method in
 
 | Flow | Route | Rule |
 | --- | --- | --- |
-| Password with TOTP | `POST /api/v0/login { account, password, totp?, keepSignedIn? }`, body at most 4 KiB; a `client` other than `web` is 400 `invalid_request`, and the answer sets the cookie and carries no token | Argon2id (64 MiB, t = 3, p = 1), at most 4 computations at once, 10 attempts per minute per address, lockout after 5 failures, a password of at least 12 characters. TOTP on and no code: 401 `totp_required`, not counted; a wrong or replayed code: 401 `totp_wrong`, counted. TOTP is RFC 6238 (HMAC-SHA1, 30-second steps, 6 digits, one step either side, no replay): `POST /api/v0/totp/setup` answers a 20-byte base32 secret and its `otpauth://` URI once, `/api/v0/totp/verify` turns it on with the first code, `/api/v0/totp/disable` turns it off |
-| Passkey | `GET /api/v0/webauthn/options`, `POST /api/v0/webauthn/verify` | A sign-in with no code. Discoverable credentials, a resident key and user verification are required. Registration goes through an invitation of the passkey method (`POST /api/v0/invitations` for the signed-in account, the administrator's `/api/v0/admin/accounts/<name>/invitation { method?: "passkey" }`, then `/api/v0/webauthn/register/options` and `/register`). On an IP origin the routes answer 503 (above) |
+| Password with TOTP | `POST /api/v0/login { account, password, totp?, keepSignedIn? }`, body at most 4 KiB; a `client` other than `web` is 400 `invalid_request`, and the answer sets the cookie and carries no token | Argon2id (64 MiB, t = 3, p = 1), at most 4 computations at once, 10 attempts per minute per address, lockout after 5 failures, a password of at least 12 characters. TOTP on and no code: 401 `totp_required`, not counted; a wrong or replayed code: 401 `totp_wrong`, counted. TOTP is RFC 6238 (HMAC-SHA1, 30-second steps, 6 digits, one step either side, no replay): `POST /api/v0/totp/setup` answers a 20-byte base32 secret and its `otpauth://` URI once, `/api/v0/totp/verify` turns it on with the first code, `/api/v0/totp/disable` turns it off. The secret reaches the owner once, here, and is sealed before it is stored (section 10) |
+| Passkey | `GET /api/v0/webauthn/options`, `POST /api/v0/webauthn/verify` | A sign-in with no code. Discoverable credentials, a resident key and user verification are required. Registration goes through an invitation of the passkey method (`POST /api/v0/invitations` for the signed-in account, the administrator's `/api/v0/admin/accounts/<name>/invitation { method?: "passkey" }`, then `/api/v0/webauthn/register/options` and `/register`). `DELETE /api/v0/passkeys/{id}` removes one of the signed-in account's own passkeys after a single-use proof (403 `proof_required`): 404 `not_found` for a passkey of another account, 409 `passkey_last` while it is the last way to sign in (no other passkey, and not the password with two-step sign-in on; 2026-12-06). On an IP origin the WebAuthn routes answer 503 (above) |
 | Password invitation | `POST /api/v0/invitation { account, invitation }` and `POST /api/v0/invitation/password { account, invitation, password }`, bodies at most 4 KiB, the Origin checked | No cookie: the invitation is the credential, sent in a body (never in a query string, which a proxy's access log keeps). The first answers `{ method, expiresAt }` for a live link of either method. The second: a live password invitation of that account answers once - the Argon2id hash replaces the password (the policy of the login row), the lockout resets, every live session of the account ends, and the invitation is consumed in the same transaction. Otherwise 403 `invitation_invalid`: unknown, spent, expired, another account's, a passkey link, or an unknown or disabled account (nothing tells which names exist) |
 | Own password | `POST /api/v0/account/password { password }` | A single-use proof; at least 12 characters. The lockout resets and every other session of the account ends (its machine pages and streams close); this one stays. Answers `{ otherSessionsEnded }` |
 | Administrator | `GET /api/v0/admin/accounts`; `POST /api/v0/admin/accounts { account, password?, invitation? }`; `POST /api/v0/admin/accounts/<name>/password`, `/second-factor/reset`, `/invitation { method? }`, `/admin { admin }`, `/delete` | A member gets 403 `admin_required`. The request is checked first (400 `invalid_request`, 409 `account_exists`, 404 `account_not_found`, 409 `own_account`: the administrator's own account is changed on Sign-in security), then a single-use proof. A new account gets an invitation of the asked method (a password one by default without passkeys) and the password when one is given. Overwriting a password and resetting the second factor (two-step sign-in off, every passkey deleted) end the account's sessions. Deleting an account ends its sessions and removes the machines only it reaches (their allowlist rows, accesses and join tickets; their tunnels close), while a machine another account holds stays; the deletion holds the lock of every machine it reaches, the one a grant and a join take, so an access granted to another account at the same moment keeps the machine (2026-12-05). The Hub keeps at least one administrator, a disabled one counted: 409 `last_admin` |
@@ -122,7 +123,7 @@ SameSite = Strict, Secure on https; 256 bits, of which only the SHA-256 is store
   everywhere but `whoami`, `logout`, `login`, the `totp` routes and the passkey sign-in: the machine enter, the ticket
   and the relay refuse alike. Whoever logs in first after an account is created enrolls its TOTP.
 - **Fresh proof.** Opening a machine, renewing or giving up an access, revoking a machine, issuing a passkey
-  invitation, turning two-step sign-in off, setting up an authenticator while a passkey is the account's factor,
+  invitation, removing a passkey, turning two-step sign-in off, setting up an authenticator while a passkey is the account's factor,
   changing the account's own password and every administrator change ask for the second factor again, from the same
   address (the invitation and the factor changes since 2026-12-04, R1 of
   [the flow review](designs/gateway-flow-2026-12-04/2026-12-04-gateway-flow-findings.md)): `POST /api/v0/prove { code }` or `{ assertion }` (the challenge
@@ -344,7 +345,7 @@ Two gates implement the machine side: the Rust binary `dsh-gate` (`crates/gate`)
 With `DRC_PG_URL` the Hub applies its migrations under `crates/hub/migrations/` (one baseline, `0001_init.sql`, then `0002`, which
 gives an invitation its method; a database remembers their checksums, so a binary older than an applied migration does not start
 against it), and uses:
-`accounts` (the Argon2id hash, the lockout state, the TOTP secret, the administrator flag, the credential epoch);
+`accounts` (the Argon2id hash, the lockout state, the authenticator secret, sealed, the administrator flag, the credential epoch);
 `account_sessions` (web cookie sessions); `passkeys` and `account_invitations` (with each invitation's method); `device_allowlist`;
 `machine_grants` (an access with its expiry) and `machine_join_tickets`; `devices`
 and `device_keys`, written through one bounded queue (1024 entries; a full queue drops the write and counts it on
@@ -352,6 +353,18 @@ and `device_keys`, written through one bounded queue (1024 entries; a full queue
 by the action that caused each event, never updated, its names copied in so a record outlives its account and
 machine, a failed write counted on `/healthz` as `auditWritesFailed`, read in full by an administrator and in part by
 each account.
+
+An authenticator secret is never stored in clear (2026-12-06, [the record](implement/totp-sealed-2026-12-06.md)).
+The Hub seals it with AES-256-GCM under a 32-byte key that lives in the file `DRC_SECRETS_KEY_FILE`, outside
+the database: a random 96-bit nonce per sealing, the account's row id as additional data (a sealed value opens
+for its own row only), the column holding `v1.` and the nonce and ciphertext as base64url. The key file is
+created by the Hub when it does not exist and never rewritten; with PostgreSQL and no key file named the Hub
+refuses to start; with another key it opens no secret, refuses every sign-in with a code (nothing falls back to
+clear), keeps the state of a factor readable, and its start-up line counts the sealed rows the key does not open
+(`unopenable=`);
+the rows an earlier Hub left in clear are sealed once at start, each by a compare-and-swap. A database or a
+dump of it therefore holds nothing that computes a code; who holds both the key file and a dump does, as who
+holds the password hashes can guess a password.
 
 The schema holds those tables and nothing else: the first version starts from one baseline (2026-12-06,
 [the record](implement/schema-baseline-2026-12-06.md)). From 0.1.0 on a change to the schema is a new migration
@@ -365,7 +378,8 @@ Tunnels, streams, machine sessions, enter tickets, proofs and WebAuthn challenge
 
 | Setting | Meaning |
 | --- | --- |
-| `DRC_PG_URL` | A `postgresql://` URL, from the environment or `.env` in the working directory (the Hub reads that key alone and exports nothing else). Enables persistence and accounts. Never printed |
+| `DRC_PG_URL` | A `postgresql://` URL, from the environment or `.env` in the working directory (the Hub reads the keys it names there, one by one, and exports nothing). Enables persistence and accounts. Never printed |
+| `DRC_SECRETS_KEY_FILE` | The file holding the key the Hub seals each authenticator secret under (section 10): 32 bytes as base64, read from the environment or `.env` the same way. Required with `DRC_PG_URL`; created with mode 0600 when it does not exist, never rewritten. Keep it with the database backups |
 | `HUB_ADMISSION` | `open` or `closed` (the default), section 4; closed needs `DRC_PG_URL` |
 | `DRC_PG_RETENTION_DAYS` | Session rows are pruned after this many days (default 30) |
 | `DRC_AUDIT_RETENTION_DAYS` | Audit records are pruned after this many days (default 365; 0 keeps them) |

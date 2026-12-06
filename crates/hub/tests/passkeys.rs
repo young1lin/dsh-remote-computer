@@ -9,7 +9,9 @@
 //! expiring; a second registration under the same name refused (409); client web with a password
 //! refused; an invitation does what it was issued for and nothing else (2026-12-06): a password
 //! one sets the account's password at the link and registers no passkey, a passkey one sets no
-//! password, and the page that opens a link is told which it is.
+//! password, and the page that opens a link is told which it is. An account with several passkeys
+//! (one per device) removes one itself after a single-use proof (2026-12-06); the last way to sign
+//! in stays.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -40,6 +42,12 @@ use sqlx::postgres::PgPool;
 use tower::ServiceExt;
 use webauthn_authenticator_rs::{softpasskey::SoftPasskey, AuthenticatorBackendHashedClientData};
 use webauthn_rs_core::proto::{CreationChallengeResponse, PublicKeyCredentialCreationOptions, PublicKeyCredentialRequestOptions, RegisterPublicKeyCredential, RequestChallengeResponse};
+
+/// The key the test stores seal authenticator secrets under: one key for every store of a
+/// test, as a Hub and its command line share one key file.
+fn test_key() -> dsh_remote_hub::sealed::Sealer {
+    dsh_remote_hub::sealed::Sealer::new(&[7; dsh_remote_hub::sealed::KEY_BYTES])
+}
 
 const PASSWORD: &str = "correct horse battery staple";
 const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 21)), 40000);
@@ -86,7 +94,7 @@ async fn rig(tag: &str, days: u64) -> Option<Rig> {
     let hub = Arc::new(Hub::with_clock_and_store(clock.clone(), store));
     hub.set_admission(Admission::Closed);
     let rp = dsh_remote_hub::webauthn::RelyingParty::new(ORIGIN, PasskeyPolicy::SOFT_AUTHENTICATOR_TESTS, clock.clone()).expect("the relying party");
-    let accounts = Arc::new(Accounts::new(pool, PasswordPolicy::TEST, clock).with_passkeys(Some(rp)));
+    let accounts = Arc::new(Accounts::new(pool, PasswordPolicy::TEST, clock).with_passkeys(Some(rp)).with_secrets(test_key()));
     let name = format!("{tag}-{}-{}", std::process::id(), nanos() % 1_000_000_000);
     let state = AppState { hub: hub.clone(), conn: ConnConfig::default(), origin: PublicOrigin::parse(ORIGIN).unwrap(), accounts: Some(accounts.clone()), tunnel: dsh_remote_hub::tunnel::TunnelState::default() };
     let app = router(state);
@@ -489,7 +497,7 @@ async fn a_replayed_assertion_a_wrong_origin_and_an_unknown_challenge_are_refuse
     let (status, _, body) = rig.verify(&unknown, false).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("passkey_refused")), "{body}");
     // ... and without a relying party attached, the routes answer 503.
-    let bare = Accounts::new(rig.accounts.pool().clone(), PasswordPolicy::TEST, Arc::new(|| 0));
+    let bare = Accounts::new(rig.accounts.pool().clone(), PasswordPolicy::TEST, Arc::new(|| 0)).with_secrets(test_key());
     assert_eq!(bare.sign_in_options().await.unwrap_err().status(), 503);
     rig.cleanup().await;
 }
@@ -650,5 +658,65 @@ async fn a_passkey_proves_the_signed_in_session_once_per_challenge() {
         sqlx::query(&format!("DELETE FROM {table} WHERE account_id = $1")).bind(other_id).execute(&rig.admin).await.unwrap();
     }
     sqlx::query("DELETE FROM accounts WHERE id = $1").bind(other_id).execute(&rig.admin).await.unwrap();
+    rig.cleanup().await;
+}
+
+/// An account removes one of its passkeys itself (2026-12-06: several devices mean several
+/// passkeys, and a device that is gone must be revocable): `DELETE /api/v0/passkeys/{id}` asks
+/// for a single-use proof, answers 404 for a passkey of another account, keeps the last way to
+/// sign in (409 `passkey_last` while neither another passkey nor the password with the
+/// authenticator app is left), and names the passkey in the audit trail.
+#[tokio::test]
+async fn an_account_removes_one_of_its_passkeys_after_a_proof() {
+    let Some(rig) = rig("passkey-remove", 2100).await else { return };
+    let created = rig.accounts.add(&rig.name).await.expect("add the account");
+    let first = rig.create(&rig.register_options(&created.invitation.token).await, ORIGIN);
+    assert_eq!(rig.register(&created.invitation.token, "Soft passkey", &first).await.0, StatusCode::NO_CONTENT);
+    let second_token = rig.accounts.invite_with(&rig.name, "test", passkeys::InvitationMethod::Passkey).await.expect("a second invitation").invitation.token;
+    let second = rig.create(&rig.register_options(&second_token).await, ORIGIN);
+    assert_eq!(rig.register(&second_token, "Second", &second).await.0, StatusCode::NO_CONTENT);
+    // Signed in with a passkey, the account sees both.
+    let options = rig.sign_in_options().await;
+    let (status, headers, body) = rig.verify(&rig.assert_credential(&options, ORIGIN), false).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let cookie = cookie_value(&headers);
+    let (_, _, list) = rig.call("GET", "/api/v0/passkeys", &rig.cookie_header(&cookie), None).await;
+    let names: Vec<&str> = list["passkeys"].as_array().expect("the list").iter().map(|passkey| passkey["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Soft passkey", "Second"], "{list}");
+    let ids: Vec<i64> = list["passkeys"].as_array().unwrap().iter().map(|passkey| passkey["id"].as_i64().unwrap()).collect();
+    let mut signed = rig.csrf();
+    signed.extend(rig.cookie_header(&cookie));
+    // Without a proof nothing goes.
+    let (status, _, body) = rig.call("DELETE", &format!("/api/v0/passkeys/{}", ids[1]), &signed, None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("proof_required")), "{body}");
+    assert_eq!(rig.passkey_rows().await.len(), 2);
+    // With one: gone, and the audit trail names the passkey.
+    rig.prove_with_passkey(&cookie).await;
+    let (status, _, body) = rig.call("DELETE", &format!("/api/v0/passkeys/{}", ids[1]), &signed, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(rig.passkey_rows().await.iter().map(|(name, _, _)| name.as_str()).collect::<Vec<_>>(), ["Soft passkey"]);
+    let audited: Vec<(String, Value)> = sqlx::query_as("SELECT kind, detail FROM audit_events WHERE subject_account_id = (SELECT id FROM accounts WHERE name = $1) AND kind = 'passkey.removed'").bind(&rig.name).fetch_all(&rig.admin).await.unwrap();
+    assert_eq!(audited, [("passkey.removed".to_owned(), json!({ "passkey": "Second" }))]);
+    // A passkey of another account is not found (the proof is spent all the same).
+    rig.prove_with_passkey(&cookie).await;
+    let (status, _, body) = rig.call("DELETE", "/api/v0/passkeys/9223372036854775807", &signed, None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::NOT_FOUND, Some("not_found")), "{body}");
+    // The last passkey stays while the account has no other way in, with or without a password...
+    rig.prove_with_passkey(&cookie).await;
+    let (status, _, body) = rig.call("DELETE", &format!("/api/v0/passkeys/{}", ids[0]), &signed, None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("passkey_last")), "{body}");
+    rig.accounts.set_password(&rig.name, PASSWORD).await.expect("the password");
+    rig.prove_with_passkey(&cookie).await;
+    let (status, _, body) = rig.call("DELETE", &format!("/api/v0/passkeys/{}", ids[0]), &signed, None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("passkey_last")), "a password alone is no second factor: {body}");
+    assert_eq!(rig.passkey_rows().await.len(), 1);
+    // ... and goes once the authenticator app is on with the password.
+    rig.totp_on().await;
+    rig.prove_with_passkey(&cookie).await;
+    let (status, _, body) = rig.call("DELETE", &format!("/api/v0/passkeys/{}", ids[0]), &signed, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(rig.passkey_rows().await.is_empty());
+    let (_, _, whoami) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&cookie), None).await;
+    assert_eq!((whoami["passkeys"].as_u64(), whoami["secondFactorOn"].as_bool()), (Some(0), Some(true)), "the authenticator app keeps the account unlocked: {whoami}");
     rig.cleanup().await;
 }

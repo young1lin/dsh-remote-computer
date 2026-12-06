@@ -2,7 +2,8 @@
 
 The browser client the Rust Hub serves from its own origin: the sign-in and registration pages,
 the machines and the add-a-machine page, Sign-in security (`/security`: the authenticator app,
-the passkeys, the account's own password and its recent activity) and, for an administrator, Users
+the passkeys, each removable by the account after a proof, the account's own password and its recent
+activity) and, for an administrator, Users
 (`/users`: create an account with its invitation link, delete, overwrite a password, reset a second
 factor, issue a link of either kind, make administrator)
 and Activity (`/activity`: the Hub's whole audit trail, by group, account or machine). Vite + React +
@@ -22,7 +23,8 @@ create form asks for no password: the person sets it at the link (`src/register-
   the Hub. Without `dist/` the Hub embeds a placeholder page.
 - `pnpm dev`: Vite's dev server with `/api` relayed to the Hub on `http://127.0.0.1:50590`.
 - `pnpm test`: the pure helpers (`src/*.test.ts`) under `node --test`: the dictionaries' key and
-  placeholder parity, the locale store, the theme store and the pre-paint script among them.
+  placeholder parity, the locale store, the theme store, the pre-paint script and the requests `api` makes
+  (`api.test.ts`: the removal of a passkey by its id, the header of every mutating request) among them.
 - `pnpm typecheck`: `tsc` over the sources.
 
 ## Language and theme
