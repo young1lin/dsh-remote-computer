@@ -1,8 +1,8 @@
 // What the gate remembers between runs, next to the device key. machine.json is a document the
 // plugin and the gate share: the gate sets `name` only while the plugin has not set one; the
 // plugin owns `name` (the runtime name) and `hub` (the /tunnel URL the machine joined). Every
-// write merges into the document as it is on disk and never replaces it, so a key of an earlier
-// release (its `room`, unused since the Hub dropped Rooms on 2026-12-05) stays untouched.
+// write merges into the document as it is on disk and never replaces it, so a key neither of
+// them writes stays untouched.
 // hub-pin.json is the /tunnel URL of the Hub this machine joined: a later start that resolves to
 // another Hub is 'hub-changed' and connects nowhere (the Hub's welcome is unsigned today;
 // pin.hubKeyId is reserved for a signed one).

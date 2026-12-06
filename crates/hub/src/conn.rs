@@ -307,8 +307,8 @@ pub async fn admit(hub: &Hub, session: &mut Session, pending: PendingHello) -> O
     let Some(proof) = credential.as_ref() else {
         return admission_refusal(conn_id, &hello, ADMISSION_REFUSED.to_owned(), CLOSE_ADMISSION);
     };
-    // The allowlist: the same device id under exactly the allowlisted key. The Hub has no Rooms
-    // (2026-12-05): the hello's `room` entered the signature verified above and nothing else.
+    // The allowlist: the same device id under exactly the allowlisted key. The hello's `room`
+    // entered the signature verified above and nothing else.
     match allowlist::resolve(pool, &hello.device_id, &proof.key).await {
         Err(e) => store_unavailable(conn_id, &hello, e),
         Ok(allowlist::Resolved::Admit(row)) => {
@@ -432,7 +432,7 @@ mod tests {
         assert_eq!(first["t"], "welcome");
         let again = r.session.on_frame(&r.hub, &hello("host")).reply.expect("error");
         assert_eq!(again["code"], "already_hello");
-        // The identity did not change: a frame type of the retired relay is answered as unknown.
+        // The identity did not change: a frame type this Hub does not handle is answered as unknown.
         let snapshot = r.session.on_frame(&r.hub, &json!({"t":"snapshot","sessions":[]}).to_string());
         let err = snapshot.reply.expect("an unknown frame is answered");
         assert_eq!(err["code"], "bad_message");

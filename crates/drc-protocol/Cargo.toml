@@ -1,6 +1,6 @@
 [package]
 name = "drc-protocol"
-description = "The hello, roster, heartbeat and error frames of the DSH Remote Computer gateway: one schema for the Hub, the Rust gate and its client core"
+description = "The hello, welcome, heartbeat and error frames of the DSH Remote Computer page tunnel: one schema for the Hub, the Rust gate and its client core; the TypeScript gate signs the same statement"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

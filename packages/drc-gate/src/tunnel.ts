@@ -53,10 +53,9 @@ export const globalSocketFactory: SocketFactory = (url) => {
   return new ctor(url)
 }
 
-/** The `room` member of every hello. The Hub has no Rooms since 2026-12-05
- * (docs/implement/hub-rooms-removed-2026-12-05.md) and only verifies the member inside the
- * signature, but page-tunnel/0 still requires it, so the gate sends this one value (the Rust
- * gate sends the same). */
+/** The `room` member of every hello: page-tunnel/0 requires it and signs it, the Hub verifies it
+ * inside the signature and reads it nowhere else, so the gate sends this one value (the Rust gate
+ * sends the same). */
 export const HELLO_ROOM = 'Home'
 
 export interface TunnelDevice {

@@ -296,14 +296,14 @@ mod tests {
     #[test]
     fn the_signer_never_repeats_a_nonce_and_labels_the_key_not_the_credential() {
         let signer = signer();
-        let a = signer.credential("home", "dev_cli_x", Role::Ctrl);
-        let b = signer.credential("home", "dev_cli_x", Role::Ctrl);
+        let a = signer.credential("Home", "dsh-0123456789ab", Role::Ctrl);
+        let b = signer.credential("Home", "dsh-0123456789ab", Role::Ctrl);
         assert_ne!(a.nonce, b.nonce, "a nonce is used once per connection");
         assert_eq!(a.nonce.len(), 43);
         assert_eq!(a.key_id, signer.key_id());
         assert_eq!(a.public_key, EXPECTED_PUB);
         // Both verify for their own timestamp.
-        let hello = |auth: &HelloAuth| Hello { role: Role::Ctrl, device_id: "dev_cli_x".into(), name: "cli".into(), room: "home".into(), auth: Some(auth.clone()), caps: Vec::new() };
+        let hello = |auth: &HelloAuth| Hello { role: Role::Ctrl, device_id: "dsh-0123456789ab".into(), name: "gate".into(), room: "Home".into(), auth: Some(auth.clone()), caps: Vec::new() };
         assert!(verify(&hello(&a), &a, a.ts).is_ok());
         assert!(verify(&hello(&b), &b, b.ts).is_ok());
     }

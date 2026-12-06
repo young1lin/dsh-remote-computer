@@ -107,10 +107,6 @@ DSH Remote Computer Hub: the web client, the account login and admission
 /// The admission setting; closed by default (owner decision 2026-12-02).
 const ADMISSION_ENV: &str = "HUB_ADMISSION";
 
-/// What `--room`, an option of earlier builds, now answers: the Hub has no Rooms
-/// (docs/implement/hub-rooms-removed-2026-12-05.md).
-const ROOM_GONE: &str = "--room is gone: the Hub has no Rooms since 2026-12-05";
-
 #[tokio::main]
 async fn main() -> ExitCode {
     let command = match parse_args() {
@@ -467,14 +463,13 @@ fn parse_args() -> Result<Command, ConfigError> {
 }
 
 /// The word after an account command's name: the invitation's method, when given (`passkey` or
-/// `password`). `--room`, gone since 2026-12-05, keeps its reason; anything else is a usage
-/// error, and so is a second word: the command takes a name and at most one method.
+/// `password`). Anything else is a usage error, and so is a second word: the command takes a
+/// name and at most one method.
 fn invitation_method(args: &mut impl Iterator<Item = String>) -> Result<Option<InvitationMethod>, ConfigError> {
     let method = match args.next().as_deref() {
         None => None,
         Some("passkey") => Some(InvitationMethod::Passkey),
         Some("password") => Some(InvitationMethod::Password),
-        Some("--room") => return Err(ConfigError::Invalid(format!("account: {ROOM_GONE}"))),
         Some(other) => return Err(ConfigError::Invalid(format!("account: {other} is not an invitation's method: passkey or password"))),
     };
     match args.next() {
@@ -552,7 +547,6 @@ impl DeviceArgs {
         let mut parsed = DeviceArgs { key: None, label: String::new(), by: None };
         while let Some(arg) = args.next() {
             match arg.as_str() {
-                "--room" => return Err(invalid(ROOM_GONE)),
                 "--key" => parsed.key = Some(args.next().ok_or_else(|| invalid("--key requires a value"))?),
                 "--label" => parsed.label = args.next().ok_or_else(|| invalid("--label requires a value"))?,
                 "--by" => parsed.by = Some(args.next().ok_or_else(|| invalid("--by requires a value"))?),
@@ -939,8 +933,8 @@ fn read_new_password() -> Result<String, String> {
 mod tests {
     use super::*;
 
-    /// `account add <name>` takes the name and, optionally, the invitation's method; the `--room`
-    /// of earlier builds is refused with the reason (2026-12-05: the Hub has no Rooms).
+    /// `account add <name>` takes the name and, optionally, the invitation's method; anything
+    /// else is a usage error.
     #[test]
     fn account_add_takes_a_name_and_the_invitation_method() {
         let parse = |args: &[&str]| parse_account(&mut args.iter().copied().map(str::to_owned));
@@ -952,11 +946,7 @@ mod tests {
         assert_eq!((name, method), ("liam".to_owned(), Some(InvitationMethod::Passkey)));
         assert!(parse(&["add", "liam", "passcode"]).is_err(), "the method is passkey or password");
         assert!(parse(&["add", "liam", "password", "extra"]).is_err(), "a name and at most one method");
-        assert!(parse(&["invite", "liam", "password", "--room", "Office"]).is_err(), "--room after the method is refused too");
-        match parse(&["add", "liam", "--room", "Office"]) {
-            Err(ConfigError::Invalid(message)) => assert!(message.contains(ROOM_GONE), "{message}"),
-            _ => panic!("--room is refused"),
-        }
+        assert!(parse(&["add", "liam", "--other", "Office"]).is_err(), "an unknown option is a usage error");
     }
 
     /// `account totp` shows (and creates) a secret, `--code` verifies one, `--clear` turns the
@@ -975,7 +965,7 @@ mod tests {
         assert!(parse_account(&mut ["totp".to_owned(), "liam".to_owned(), "--code".to_owned(), "1".to_owned(), "--clear".to_owned()].into_iter()).is_err(), "the options are alternatives");
     }
 
-    /// `device allow` and `device revoke` name a device id only; `--room` is refused.
+    /// `device allow` and `device revoke` name a device id only; an unknown option is a usage error.
     #[test]
     fn device_commands_name_the_device_only() {
         let parsed = parse_device(&mut ["allow".to_owned(), "dsh-a".to_owned(), "--key".to_owned(), "k".to_owned()].into_iter());
@@ -984,10 +974,10 @@ mod tests {
         let parsed = parse_device(&mut ["revoke".to_owned(), "dsh-a".to_owned()].into_iter());
         let Ok(Command::Device(DeviceCommand::Revoke { device_id })) = parsed else { panic!("device revoke parses") };
         assert_eq!(device_id, "dsh-a");
-        for args in [&["revoke", "dsh-a", "--room", "Home"][..], &["list", "--room", "Home"][..]] {
+        for args in [&["revoke", "dsh-a", "--other", "Home"][..], &["list", "--other", "Home"][..]] {
             match parse_device(&mut args.iter().copied().map(str::to_owned)) {
-                Err(ConfigError::Invalid(message)) => assert!(message.contains(ROOM_GONE), "{message}"),
-                _ => panic!("--room is refused: {args:?}"),
+                Err(ConfigError::Invalid(message)) => assert!(message.contains("unknown argument"), "{message}"),
+                _ => panic!("an unknown option is a usage error: {args:?}"),
             }
         }
     }

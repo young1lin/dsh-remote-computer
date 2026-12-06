@@ -12,7 +12,7 @@ import { loadModule, recordingLogger } from "./bundle.mjs";
 
 const { mountRoutes, sameOriginCall, StatusModel, PluginFiles } = await loadModule("tests/doubles/routes-entry.ts");
 const { STATUS_PATH, JOIN_PATH, NAME_PATH, LEAVE_PATH, CLIENT_HEADER } = await loadModule("src/shared/status.ts");
-const LINK = "https://hub.example/add#ticket=ticket_1-A&room=Home&hub=key-7"; // an earlier release's link: its room is not kept
+const LINK = "https://hub.example/add#ticket=ticket_1-A&hub=key-7";
 const dirs = [];
 after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
 
@@ -110,7 +110,6 @@ test("POST join: garbage is 400 with the library's reason; a link is 409 naming 
   assert.equal(JSON.stringify(ok.json).includes("ticket_1-A"), false, "the ticket is not in the answer");
   const pending = JSON.parse(readFileSync(path.join(h.dir, "pending-join.json"), "utf8"));
   assert.equal(pending.ticket, "ticket_1-A");
-  assert.equal(pending.room, undefined, "the link's room is not kept: the Hub has no Rooms");
   assert.equal(typeof pending.savedAt, "number");
   assert.deepEqual(h.gate.configured, [{ hubUrl: "", machineName: "Desk-config" }]);
   for (const line of h.lines.info) assert.equal(line.includes("ticket_1-A"), false, "the ticket is not in the log either: " + line);
@@ -149,7 +148,7 @@ test("POST join with a configured Hub: a link for another Hub is 400 and saves n
 
 test("POST name: a bad name is 400; a good one lands in machine.json (merged) and is re-announced", async () => {
   const h = harness();
-  writeFileSync(path.join(h.dir, "machine.json"), JSON.stringify({ room: "Home" })); // an earlier release's key, kept by the merge
+  writeFileSync(path.join(h.dir, "machine.json"), JSON.stringify({ extra: "kept" })); // a key of neither writer, kept by the merge
   const bad = await call(h.web, "POST", NAME_PATH, h.marker, JSON.stringify({ name: "x".repeat(61) }));
   assert.equal(bad.status, 400);
   const notString = await call(h.web, "POST", NAME_PATH, h.marker, JSON.stringify({ name: 7 }));
@@ -157,7 +156,7 @@ test("POST name: a bad name is 400; a good one lands in machine.json (merged) an
   assert.match(notString.json.error, /1-60 characters/, "the route's own reason, not the body reader's");
   const ok = await call(h.web, "POST", NAME_PATH, h.marker, JSON.stringify({ name: "  Desk  " }));
   assert.equal(ok.status, 200);
-  assert.deepEqual(JSON.parse(readFileSync(path.join(h.dir, "machine.json"), "utf8")), { room: "Home", name: "Desk" });
+  assert.deepEqual(JSON.parse(readFileSync(path.join(h.dir, "machine.json"), "utf8")), { extra: "kept", name: "Desk" });
   assert.deepEqual(h.gate.configured, [{ hubUrl: "", machineName: "Desk-config" }]);
   h.dispose();
 });
@@ -166,7 +165,7 @@ test("POST leave: the Hub is told through the gate (leave, with the configured H
   const h = harness();
   h.files.writePendingJoin({ ticket: "t", savedAt: 1 });
   h.files.writeHubPin({ hubWs: "wss://hub.example/tunnel", origin: "https://hub.example" });
-  writeFileSync(path.join(h.dir, "machine.json"), JSON.stringify({ name: "Desk", room: "Home", hub: "wss://hub.example/tunnel" }));
+  writeFileSync(path.join(h.dir, "machine.json"), JSON.stringify({ name: "Desk", hub: "wss://hub.example/tunnel" }));
   h.status.set({ state: "joined", machineId: "dsh-0123456789ab", matchCode: "123456", pinnedHubWs: "wss://hub.example/tunnel" });
   const ok = await call(h.web, "POST", LEAVE_PATH, h.marker, "{}");
   assert.equal(ok.status, 200);

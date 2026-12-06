@@ -15,15 +15,13 @@ test("parseJoin: the add-machine link gives the ticket, the Hub (as the plugin n
   const parsed = gate.parseJoin(LINK);
   assert.equal(parsed.ticket, "ticket_1-A");
   assert.equal(parsed.hubKeyId, "key-7");
-  assert.equal("room" in parsed, false, "the machine joins under the ticket's account; the Hub has no Rooms");
   assert.equal(gate.tunnelOf(parsed.hubWs), "wss://hub.example/tunnel", "whatever form the library names the Hub in, the plugin resolves the same /tunnel URL");
   assert.deepEqual(gate.parseJoin("  " + LINK + "\n"), parsed, "surrounding whitespace is nothing");
   const pasted = "Join this machine:\n" + LINK + "\n(the link works once)";
   assert.equal(gate.parseJoin(pasted).ticket, "ticket_1-A");
-  // A link of an earlier release still names a Room: it is ignored.
-  const local = gate.parseJoin("http://127.0.0.1:50591/add#ticket=abc&room=Lab");
+  // A link with another parameter: it is ignored.
+  const local = gate.parseJoin("http://127.0.0.1:50591/add#ticket=abc&note=Lab");
   assert.equal(local.ticket, "abc");
-  assert.equal("room" in local, false);
   assert.equal(gate.tunnelOf(local.hubWs), "ws://127.0.0.1:50591/tunnel");
 });
 

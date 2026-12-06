@@ -13,17 +13,17 @@ test('a bare code', () => {
   assert.deepEqual(api.parseJoin('  abc123  \n'), { ticket: 'abc123' })
 })
 
-test('the Hub add-machine url: ticket, key id and the ws url of its origin; the Room of an earlier link is ignored', () => {
+test('the Hub add-machine url: ticket, key id and the ws url of its origin; other parameters are ignored', () => {
   assert.deepEqual(api.parseJoin('https://hub.example.com/add#ticket=t1'), { ticket: 't1', hubWs: 'wss://hub.example.com' })
-  assert.deepEqual(api.parseJoin('http://localhost:50591/add#ticket=abc123&room=Office&hub=deadbeef'), { ticket: 'abc123', hubWs: 'ws://localhost:50591', hubKeyId: 'deadbeef' })
+  assert.deepEqual(api.parseJoin('http://localhost:50591/add#ticket=abc123&hub=deadbeef&note=Office'), { ticket: 'abc123', hubWs: 'ws://localhost:50591', hubKeyId: 'deadbeef' })
   assert.equal(api.parseJoin('wss://hub.example.com:8443/tunnel#ticket=t2').hubWs, 'wss://hub.example.com:8443')
 })
 
 test('pasted text with prose and whitespace around the link', () => {
-  const pasted = 'Join this machine from the Hub:\n\n  https://hub.example.com/add#ticket=t9&room=Work&hub=k1\n  (valid for ten minutes)'
+  const pasted = 'Join this machine from the Hub:\n\n  https://hub.example.com/add#ticket=t9&note=Work&hub=k1\n  (valid for ten minutes)'
   assert.deepEqual(api.parseJoin(pasted), { ticket: 't9', hubWs: 'wss://hub.example.com', hubKeyId: 'k1' })
-  assert.deepEqual(api.parseJoin('ticket=t7&room=Lab'), { ticket: 't7' })
-  assert.deepEqual(api.parseJoin('https://hub.example.com/add?ticket=t5&room=Q#'), { ticket: 't5', hubWs: 'wss://hub.example.com' })
+  assert.deepEqual(api.parseJoin('ticket=t7&note=Lab'), { ticket: 't7' })
+  assert.deepEqual(api.parseJoin('https://hub.example.com/add?ticket=t5&note=Q#'), { ticket: 't5', hubWs: 'wss://hub.example.com' })
 })
 
 test('a Hub on another machine is reached over TLS only: its http:// link is refused without the ticket, a loopback Hub keeps http', () => {
@@ -36,7 +36,7 @@ test('a Hub on another machine is reached over TLS only: its http:// link is ref
 })
 
 test('garbage throws TypeError', () => {
-  for (const garbage of ['', '   ', 'not a link at all', 'ticket=', 'https://hub.example.com/add#room=Only']) {
+  for (const garbage of ['', '   ', 'not a link at all', 'ticket=', 'https://hub.example.com/add#note=Only']) {
     assert.throws(() => api.parseJoin(garbage), TypeError, JSON.stringify(garbage))
   }
   assert.throws(() => api.parseJoin(42 as unknown as string), TypeError)

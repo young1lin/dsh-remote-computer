@@ -10,7 +10,7 @@
 //! A tunnel gate's hello is the Hub's standard hello, so the hello credential and admission
 //! rules are the Hub's; it relays nothing but the page tunnel.
 //! - [`proto`]: the `drc-protocol` crate re-exported (the hello, its credential, the error codes).
-//! - [`hub`]: the peer table, the hello credential rules and the roster (pure, lock-only,
+//! - [`hub`]: the peer table and the hello credential rules (pure, lock-only,
 //!   unit-tested), and the page tunnel registry the connection tasks share.
 //! - [`conn`]: the hello handshake and admission of one connection (no business frames).
 //! - [`dotenv`]: reads `DRC_PG_URL` from `.env` (nothing else is taken from the file).

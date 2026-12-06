@@ -19,14 +19,13 @@ function tempDir(): string {
 test('machine.json is merged into: the plugin-written name and hub survive a gate write', () => {
   const dir = tempDir()
   try {
-    writeFileSync(join(dir, 'machine.json'), JSON.stringify({ name: 'Kitchen PC', hub: 'ws://hub.example.com/tunnel', room: 'Old Room', extra: 'kept' }, null, 2))
+    writeFileSync(join(dir, 'machine.json'), JSON.stringify({ name: 'Kitchen PC', hub: 'ws://hub.example.com/tunnel', extra: 'kept' }, null, 2))
     const after = store.writeMachine(dir, { name: 'gate name' })
     assert.equal(after.name, 'Kitchen PC', 'the plugin owns name')
     assert.equal(after.hub, 'ws://hub.example.com/tunnel', 'the plugin owns hub')
-    assert.equal(after['room'], 'Old Room', 'the room of an earlier release is kept, unread')
     assert.equal(after['extra'], 'kept')
     const onDisk = JSON.parse(readFileSync(join(dir, 'machine.json'), 'utf8'))
-    assert.deepEqual(onDisk, { name: 'Kitchen PC', hub: 'ws://hub.example.com/tunnel', room: 'Old Room', extra: 'kept' })
+    assert.deepEqual(onDisk, { name: 'Kitchen PC', hub: 'ws://hub.example.com/tunnel', extra: 'kept' })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -39,7 +38,7 @@ test('machine.json is created when missing and takes the gate name only while th
     assert.deepEqual(first, { name: 'gate name' })
     writeFileSync(join(dir, 'machine.json'), JSON.stringify({ name: 'Renamed by plugin' }))
     const second = store.writeMachine(dir, { name: 'gate name' })
-    assert.deepEqual(second, { name: 'Renamed by plugin' }, 'the gate writes no room')
+    assert.deepEqual(second, { name: 'Renamed by plugin' }, 'the plugin owns name')
     writeFileSync(join(dir, 'machine.json'), JSON.stringify({ hub: 'ws://h/tunnel' }))
     assert.deepEqual(store.readMachine(dir), { hub: 'ws://h/tunnel' })
     assert.equal(store.readMachine(join(dir, 'nowhere')), undefined)

@@ -185,10 +185,9 @@ impl TunnelLimits {
     }
 }
 
-/// The `room` member of the gate's hello. The Hub has no Rooms since 2026-12-05
-/// (docs/implement/hub-rooms-removed-2026-12-05.md) and only verifies the member inside the
-/// signature, but the wire keeps it (page-tunnel/0 and drc-protocol refuse a hello without it),
-/// so every gate sends this one value.
+/// The `room` member of the gate's hello: page-tunnel/0 and drc-protocol refuse a hello without
+/// it, the Hub verifies the member inside the signature and reads it nowhere else, so every gate
+/// sends this one value.
 pub const HELLO_ROOM: &str = "Home";
 
 /// The device of a stored identity as the plugin Host presents it: role `host`, the hello
@@ -457,9 +456,7 @@ impl TunnelClient {
         if sink.send(Message::text(serde_json::to_string(&machine).expect("a machine announcement serializes"))).await.is_err() {
             return SessionEnd::Failed("the Hub closed the tunnel before the machine announcement was sent".to_owned());
         }
-        // A text that is not of the connection phase is skipped here, a bounded number of times:
-        // a Hub of an earlier build wrote its room roster before tunnel-ready on a reconnect into
-        // a room with another machine (the simulation of 2026-12-03); the Hub writes none now.
+        // A text that is not of the connection phase is skipped here, a bounded number of times.
         let mut skipped = 0u32;
         let limits = loop {
             let ready = match next_text(&mut stream, HANDSHAKE_TIMEOUT).await {
@@ -541,7 +538,7 @@ impl TunnelClient {
                         break LoopEnd::Ended(format!("the Hub closed the tunnel: {text}"));
                     },
                     // The connection phase after tunnel-ready (`access-revoked`, `machine-confirmed`),
-                    // a text-level ping, or an earlier Hub's broadcast: nothing here changes the stream table.
+                    // a text-level ping, or a text the gate does not act on: nothing here changes the stream table.
                     Some(Ok(Message::Text(text))) => {
                         if let Ok(answer) = serde_json::from_str::<Value>(text.as_str())
                             && answer.get("t").and_then(Value::as_str) == Some("ping")

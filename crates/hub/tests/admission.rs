@@ -1,15 +1,13 @@
 //! Hub admission (`docs/implement/hub-admission-2026-12-02.md`, narrowed on 2026-12-05 in
 //! `docs/implement/hub-admin-2026-12-05.md`) against real PostgreSQL, run only when `DRC_PG_URL`
-//! is set (environment or `../../.env`): the login takes the web client only (a plugin or cli
-//! login is a bad request, and the device routes are gone); a hello whose `auth.session` carries
-//! an account session is refused and pins nothing; an allowlisted key joins without an account
-//! until its row is revoked, whatever `room` its hello names (the Hub has no Rooms since
-//! 2026-12-05, `docs/implement/hub-rooms-removed-2026-12-05.md`; the member only enters the
-//! signed statement); an id
-//! claimed under another key, a replayed nonce and a changed key are refused and write nothing;
-//! an account without a second factor signs in but its routes stay locked until a factor is on,
-//! while device-key admission is untouched. The Hub's own router runs on a loopback port of this
-//! process; every account and allowlist row is deleted at the end.
+//! is set (environment or `../../.env`): the login takes the web client only (a plugin or a cli
+//! login is a bad request), and the account device routes are no API; a hello whose `auth.session`
+//! carries an account session is refused and pins nothing; an allowlisted key joins without an
+//! account until its row is revoked, whatever `room` its hello names (the member only enters the
+//! signed statement); an id claimed under another key, a replayed nonce and a changed key are
+//! refused and write nothing; an account without a second factor signs in, but its routes stay
+//! locked until a factor is on, while device-key admission is untouched. The Hub's own router runs
+//! on a loopback port of this process; every account and allowlist row is deleted at the end.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -306,7 +304,7 @@ async fn the_login_takes_the_web_client_only_and_the_device_routes_are_gone() {
 }
 
 /// A hello whose `auth.session` carries an account session is refused in closed mode
-/// (2026-12-05): the signature verifies, but nothing is pinned and the roster stays empty; the
+/// (2026-12-05): the signature verifies, but nothing is pinned and the peer table stays empty; the
 /// same key without the session, allowlisted, joins.
 #[tokio::test]
 async fn a_hello_that_carries_an_account_session_is_refused_and_pins_nothing() {
@@ -321,7 +319,7 @@ async fn a_hello_that_carries_an_account_session_is_refused_and_pins_nothing() {
     assert_eq!((frames[0]["code"].as_str(), frames[0]["message"].as_str()), (Some("unauthorized"), Some(SESSION_HELLO_REFUSED)), "{}", frames[0]);
     assert_eq!(close, Some((1008, CLOSE_ADMISSION.to_owned())));
     assert!(!rig.hub.is_pinned("dev-session"), "nothing pinned");
-    assert_eq!(rig.hub.peer_counts(), PeerCounts::default(), "the roster stays empty");
+    assert_eq!(rig.hub.peer_counts(), PeerCounts::default(), "the peer table stays empty");
     // Allowlisted, the same session in the hello is still refused: an allowlisted key does not
     // launder a session.
     allowlist::allow(rig.accounts.pool(), "dev-session", &key.public_bytes(), "lead-1", Some("the operator")).await.expect("allow the key");
@@ -371,10 +369,10 @@ async fn an_allowlisted_key_joins_without_an_account_until_its_row_is_revoked() 
     rig.cleanup(&["dev-cli"]).await;
 }
 
-/// The Hub has no Rooms (2026-12-05): the `room` a hello names only enters its signed
-/// statement. An allowlisted key is admitted whatever it names and pinned for the device id;
-/// another key under the id is a changed key whatever it names, and a key the allowlist row
-/// does not hold changes nothing for the admitted gate.
+/// The `room` a hello names only enters its signed statement. An allowlisted key is admitted
+/// whatever it names and pinned for the device id; another key under the id is a changed key
+/// whatever it names, and a key the allowlist row does not hold changes nothing for the admitted
+/// gate.
 #[tokio::test]
 async fn an_allowlisted_key_joins_whatever_room_its_hello_names() {
     let Some(rig) = rig("any-room", 1300, Admission::Closed).await else { return };

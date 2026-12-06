@@ -19,8 +19,6 @@ import { MACHINE_NAME_MAX, normalizeMachineName, plainTextHub, tunnelOf } from '
  * So the switch takes effect without a restart and the gate's tunnel stays up. `hubUrl` and
  * `machineName` are not volatile: DSH 0.2.2-rc.5 has no form for them, they are edited in the
  * profile's cordis.patch.yml.
- * The Hub has no Rooms since 2026-12-05: a join link binds the machine to the account that
- * issued it, and nothing here names a Room.
  */
 export const Config = Schema.object({
   enabled: Schema.boolean().default(true).description('Load the plugin on this Host'),

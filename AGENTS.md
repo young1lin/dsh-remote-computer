@@ -64,7 +64,8 @@ evidence and adjust the adaptation design.
   [the audit trail and who may read it](docs/implement/hub-audit-2026-12-06.md),
   [the schema as one baseline migration](docs/implement/schema-baseline-2026-12-06.md),
    [the language and theme of the web app and the plugin page](docs/implement/ui-language-theme-2026-12-06.md),
-   [what an invitation does: a passkey or a password](docs/implement/invitation-method-2026-12-06.md).
+   [what an invitation does: a passkey or a password](docs/implement/invitation-method-2026-12-06.md),
+   [what the retired line left behind, removed](docs/implement/retired-leftovers-2026-12-06.md).
 
 ## Project Skills
 

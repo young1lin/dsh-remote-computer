@@ -20,8 +20,8 @@ Rust codec (`crates/page-tunnel`); the protocol is
 | `GateState` | `'idle' \| 'connecting' \| 'joined' \| 'bad-ticket' \| 'hub-changed' \| 'revoked' \| 'offline' \| 'stopped'` |
 | `GateEvents` | `state(s, detail?)`, `joined({ machineId, name, matchCode })`, `confirmed({ grantExpiresAtMs })` (the Hub's `machine-confirmed` text frame: epoch ms or `null` for never; ignored without a join ticket), `accessRevoked?({ account, name })` (the Hub's `access-revoked`: that account lost its access), `log(line)` (never the ticket, the token or the cookie) |
 | `GateOptions` | `hub`, `hubWs?`, `deviceKeyDir`, `name`, `join?`, `upstream`, `loopback`, `pin?`, `log?` (see `src/gate.ts` for each field) |
-| `parseJoin(input): { ticket; hubWs?; hubKeyId? }` | A bare code, the Hub's add-machine url (`<origin>/add#ticket=<t>`, an optional `&hub=<key id>`; the `&room=` of an earlier release is ignored), or pasted text around either; `TypeError` on garbage. |
-| `HELLO_ROOM` | `'Home'`: the `room` member every hello sends and signs. The Hub has no Rooms since 2026-12-05 ([the record](../../docs/implement/hub-rooms-removed-2026-12-05.md)) and only verifies the member inside the signature; the wire keeps it. |
+| `parseJoin(input): { ticket; hubWs?; hubKeyId? }` | A bare code, the Hub's add-machine url (`<origin>/add#ticket=<t>`, an optional `&hub=<key id>`; other parameters are ignored), or pasted text around either; `TypeError` on garbage. |
+| `HELLO_ROOM` | `'Home'`: the `room` member every hello sends and signs. The Hub verifies the member inside the signature and reads it nowhere else. |
 | `matchCode(ticket, publicKey): string` | Six digits binding the ticket and the 32-byte Ed25519 public key of the device that took it: the first three bytes of sha256("drc-match-code/1" ‖ sha256(ticket) ‖ publicKey) as a big-endian integer, modulo 1e6, zero-padded. The Hub and the Rust gate compute the same (`page_tunnel::match_code`); [the vectors](../../crates/page-tunnel/vectors/match-code-v0.json) are tested on all three. `TypeError` on a key that is not 32 bytes. The `joined` event carries the code of this device's key. |
 | `loopbackAuth` | `token(source, upstream, fetchImpl?)`: the official cookie minted with `GET /?token=`, re-minted once after a 401, a 403 or a 303 to a login page. `header(name, value)`: the plugin's private header, always set fresh, never forwarded from the browser's headers. |
 | `LoopbackAuth` | `{ decorate(headers): Promise<void>; retried: boolean }`: the gate calls `decorate` before every upstream request and sets `retried` after a stale answer (one retry per stream). |
@@ -41,7 +41,7 @@ they are what the user must act on.
 | File | Owner | Content |
 | --- | --- | --- |
 | `identity.json` | the gate; the plugin only deletes it on leave (`packages/dsh-plugin/src/host/state-files.ts`) | the device id (`dsh-<12 hex>`) and the signing key of the hello; created when missing, keys added to an older file |
-| `machine.json` | shared | the gate sets `name` only while the plugin has not; the plugin owns `name` and `hub`; every write merges into the document on disk, so the `room` an earlier release wrote stays there, read by nobody |
+| `machine.json` | shared | the gate sets `name` only while the plugin has not; the plugin owns `name` and `hub`; every write merges into the document on disk |
 | `hub-pin.json` | the gate | `{ hubWs }`: the `/tunnel` url of the Hub this machine joined, written after a join (and after the first connection of a machine with no pin); `pin.hubKeyId` is reserved for a signed welcome and unchecked today |
 
 ## Layout

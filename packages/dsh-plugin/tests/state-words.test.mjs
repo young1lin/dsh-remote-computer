@@ -76,7 +76,7 @@ test("the Hub's /tunnel URL and page origin from every address form; a bare tick
   assert.equal(shared.originOf("https://Hub.Example:443"), "https://hub.example");
   assert.equal(shared.tunnelOf("ws://127.0.0.1:50591/tunnel"), "ws://127.0.0.1:50591/tunnel");
   assert.equal(shared.originOf("ws://127.0.0.1:50591/tunnel"), "http://127.0.0.1:50591");
-  const link = "http://[::1]:50591/add#ticket=abc&room=Home&hub=k1";
+  const link = "http://[::1]:50591/add#ticket=abc&note=Home&hub=k1";
   assert.equal(shared.tunnelOf(link), "ws://[::1]:50591/tunnel");
   assert.equal(shared.originOf(link), "http://[::1]:50591");
   assert.equal(shared.tunnelOf("  WSS://hub.example  "), "wss://hub.example/tunnel");
@@ -93,8 +93,8 @@ test("the pin: no pin joins anywhere; the same /tunnel URL passes; another Host 
   assert.equal(shared.pinVerdict(undefined, "wss://other.example/tunnel"), "none");
   assert.equal(shared.pinVerdict(pin, "https://hub.example"), "ok");
   assert.equal(shared.pinVerdict(pin, "wss://hub.example:443/tunnel"), "ok");
-  assert.equal(shared.pinVerdict(pin, "https://hub.example/add#ticket=t&room=Home"), "ok");
-  assert.equal(shared.pinVerdict(pin, "http://hub.example/add#ticket=t&room=Home"), "changed");
+  assert.equal(shared.pinVerdict(pin, "https://hub.example/add#ticket=t&note=Home"), "ok");
+  assert.equal(shared.pinVerdict(pin, "http://hub.example/add#ticket=t&note=Home"), "changed");
   assert.equal(shared.pinVerdict(pin, "wss://other.example/tunnel"), "changed");
   assert.equal(shared.pinVerdict(pin, "wss://hub.example:8443/tunnel"), "changed");
   assert.equal(shared.pinVerdict(pin, "ws://hub.example/tunnel"), "changed");

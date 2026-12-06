@@ -161,9 +161,7 @@ export function startGate(opts: GateOptions, events: GateEvents): GateHandle {
   const device = loadOrCreateDeviceKey(dir)
   log.info(`device ${device.deviceId} (key file ${device.file})`)
 
-  // The gate's name goes into machine.json only while the plugin has set none. A `room` that an
-  // earlier release wrote there stays as it is and is read by nobody: the Hub has no Rooms since
-  // 2026-12-05, and every hello names the fixed HELLO_ROOM.
+  // The gate's name goes into machine.json only while the plugin has set none.
   if (remembered?.name === undefined) writeMachine(dir, { name: opts.name })
 
   // The pin: the /tunnel url of the Hub this machine joined. Another Hub is a changed Hub: the

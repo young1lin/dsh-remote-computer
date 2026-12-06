@@ -1,8 +1,8 @@
 # page-tunnel/0: the official DSH page relayed through the Hub (2026-12-03)
 
-Status: proposed contract for the first release (owner decision 2026-12-03: the Hub relays the
-official page over its own WebSocket tunnel; the overlay stays an optional direct path). The codec
-lives in `crates/page-tunnel`; the machine side in `crates/gate`; the Hub side in `crates/hub`.
+Status: the contract release 0.1.0 speaks (owner decision 2026-12-03: the Hub relays the official
+page over its own WebSocket tunnel). The codec lives in `crates/page-tunnel`; the machine side in
+`crates/gate`; the Hub side in `crates/hub`.
 
 ## What travels
 
@@ -23,9 +23,9 @@ browser --HTTP/WS--> Hub (public, account auth) --page-tunnel/0 WS--> gate (mach
   plugin's Host half sends it (`t: "hello"`, `role: "host"`, `deviceId`, `name`, `room`, `auth`,
   `caps`), with `caps` listing the tunnel capability `drc.pagetunnel.v0`. It is verified by the same
   admission as a plugin Host (`crates/hub/src/auth.rs`, `allowlist.rs`): under closed admission
-  only an allowlisted device key joins. `room` stays a required, signed member of the hello, but
-  the Hub has no Rooms since 2026-12-05: both gates send `Home`, and the Hub reads the member only
-  inside the signature, so a device id pins one key whatever `room` it names. A hello that carries
+  only an allowlisted device key joins. `room` is a required, signed member of the hello: both
+  gates send the fixed `Home`, and the Hub reads the member only inside the signature, so a device
+  id pins one key whatever value it names. A hello that carries
   an account session (`auth.session`) is refused in both admission modes with `unauthorized` and
   1008, before a join ticket in it is looked at: accounts sign in on the web only.
 - The Hub answers its standard `welcome` (`{"t":"welcome","connId":N}` and nothing else), then
@@ -57,9 +57,6 @@ browser --HTTP/WS--> Hub (public, account auth) --page-tunnel/0 WS--> gate (mach
   terminal (no reconnect) and exits 1. A store that does not answer is 1013 `store_unavailable`
   instead (above), never `bad_join_ticket`.
   A device key that is already a registered machine ignores the ticket.
-- The add-machine URL names no Room (2026-12-05): the Hub has none, and the ticket registers the
-  key under the account that issued it. A `&room=<Room>` of an earlier link is ignored by both
-  gates.
 - Confirmation by matching code (owner decision of 2026-12-03 21:10: the server relays only
   after the two sides have been paired on the code). The take registers the machine and its
   allowlist row but grants nothing yet; the machine is listed for the ticket's account as
@@ -71,8 +68,8 @@ browser --HTTP/WS--> Hub (public, account auth) --page-tunnel/0 WS--> gate (mach
   definition (`page_tunnel::match_code`, `@dsh-remote-computer/gate` `matchCode`) and are tested
   against [the vectors](../crates/page-tunnel/vectors/match-code-v0.json). The code exists only
   once a device has taken the ticket, so the issue answer and the add-machine link carry none:
-  the link is `<origin>/add#ticket=<ticket>`, a `code=` of a first-release link is
-  ignored, and the issue answer is `{ ticket, url, expiresAt, joinId }`. `joinId` (16 hex
+  the link is `<origin>/add#ticket=<ticket>`, a gate ignores its other parameters, and the issue
+  answer is `{ ticket, url, expiresAt, joinId }`. `joinId` (16 hex
   digits of SHA-256 of the ticket, not a secret) names the pending row of that ticket, which the
   machine list shows with the same `joinId` and its `matchCode`; a pending row whose device key
   is no longer on the allowlist shows `matchCode: null` and can only be rejected. A device that
@@ -139,8 +136,7 @@ browser --HTTP/WS--> Hub (public, account auth) --page-tunnel/0 WS--> gate (mach
     frame: it answers the Hub's 1008 by ending the connection.
   - A gate may receive any connection-phase text (`machine-confirmed`, `access-revoked`) at
     any time after tunnel-ready, and logs the ones it does not act on. Before `tunnel-ready` the
-    Rust gate skips a bounded number of texts that are not of the connection phase (a Hub of an
-    earlier build wrote its room roster there; the Hub sends none), and takes a
+    Rust gate skips a bounded number of texts that are not of the connection phase, and takes a
     connection-phase text before `tunnel-ready` as a failed handshake.
 - Both text frames share `page_tunnel::ConnectionMessage` with `machine` and `tunnel-ready`;
   a gate that does not know `machine-confirmed` ignores it.
@@ -300,3 +296,6 @@ time; the version string `page-tunnel/0` in `hello` and `welcome` changes with i
   changed in the same night: the enter ticket is bound to the Hub session that asked for it; a
   stream revoked under way answers 403 `access_revoked`; the gate skips the Hub's room roster
   before `tunnel-ready`; the gate exits immediately. No frame change.
+- 2026-12-06: editorial. The text above states the contract as it stands and stops narrating what
+  earlier builds sent or left out; the dated entries of this log are history and stay as written.
+  No frame change: a hello still names `room`, and both gates still send `Home`.

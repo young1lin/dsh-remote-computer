@@ -29,9 +29,7 @@ export interface PendingJoin {
 /**
  * machine.json as the two writers leave it (packages/drc-gate/src/machine.ts merges the same way):
  * the plugin owns `name` (the runtime name) and `hub` (the /tunnel URL this machine joined, so
- * the gate can resolve a bare ticket later); the gate sets `name` only while it is missing. The
- * `room` an earlier release wrote stays in the file and is read by nobody (the Hub has no Rooms
- * since 2026-12-05).
+ * the gate can resolve a bare ticket later); the gate sets `name` only while it is missing.
  */
 export interface MachineRecord {
   name?: string
@@ -82,8 +80,6 @@ export class PluginFiles {
     const value = readJson(this.at(PENDING_JOIN_FILE))
     if (!isObject(value) || typeof value['ticket'] !== 'string' || !value['ticket']) return undefined
     const hubWs = typeof value['hubWs'] === 'string' && value['hubWs'] ? value['hubWs'] : undefined
-    // A file of an earlier release may also carry `room`: the Hub has no Rooms since
-    // 2026-12-05, so it is not read.
     return { ticket: value['ticket'], ...(hubWs === undefined ? {} : { hubWs }), savedAt: typeof value['savedAt'] === 'number' ? value['savedAt'] : 0 }
   }
 
@@ -108,13 +104,12 @@ export class PluginFiles {
   /**
    * Merge the given keys into machine.json, keeping every key the other writer owns; a null
    * value removes its key. The gate library writes the same file (a missing name), so a
-   * replace here would lose one side's facts. `room` can only be removed: it is the key an
-   * earlier release wrote, and leave takes it away with the Hub.
+   * replace here would lose one side's facts.
    */
-  updateMachine(patch: { name?: string | null; hub?: string | null; room?: null }): MachineRecord {
+  updateMachine(patch: { name?: string | null; hub?: string | null }): MachineRecord {
     const current = readJson(this.at(MACHINE_FILE))
     const next: Record<string, unknown> = { ...(isObject(current) ? current : {}) }
-    for (const key of ['name', 'hub', 'room'] as const) {
+    for (const key of ['name', 'hub'] as const) {
       const value = patch[key]
       if (value === null) delete next[key]
       else if (typeof value === 'string' && value) next[key] = value
@@ -152,13 +147,13 @@ export class PluginFiles {
 
   /**
    * Leave: the device key, the Hub pin and the pending link go (the next join makes a new
-   * key and may name another Hub); the Hub goes with it, and so does the `room` an earlier
-   * release wrote; the name stays, it is the user's preference for this machine.
+   * key and may name another Hub); the Hub goes with it; the name stays, it is the user's
+   * preference for this machine.
    */
   leave(): void {
     remove(this.at(DEVICE_KEY_FILE))
     remove(this.at(HUB_PIN_FILE))
     remove(this.at(PENDING_JOIN_FILE))
-    this.updateMachine({ hub: null, room: null })
+    this.updateMachine({ hub: null })
   }
 }

@@ -61,9 +61,9 @@ mod tests {
     fn device() -> Device {
         Device {
             role: Role::Host,
-            device_id: "dev_cli_test".into(),
+            device_id: "dsh-0123456789ab".into(),
             name: "gate".into(),
-            room: "home".into(),
+            room: "Home".into(),
             dsh_version: None,
             plugin_version: None,
             hello_auth: Some(HelloSigner::from_seed(&SEED)),
@@ -83,7 +83,7 @@ mod tests {
     }
 
     fn hello_of(frame: &Value) -> Hello {
-        Hello { role: Role::Host, device_id: "dev_cli_test".into(), name: "gate".into(), room: "home".into(), auth: Some(auth_of(frame)), caps: Vec::new() }
+        Hello { role: Role::Host, device_id: "dsh-0123456789ab".into(), name: "gate".into(), room: "Home".into(), auth: Some(auth_of(frame)), caps: Vec::new() }
     }
 
     #[test]

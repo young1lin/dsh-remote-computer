@@ -303,8 +303,8 @@ pub(super) async fn admit_session(state: &AppState, machine_id: &str, value: &st
 }
 
 /// A second factor, then the grant, then the machine online: the checks after the session, in
-/// this order, for the enter route and a relayed request alike. There are no Rooms (2026-12-05):
-/// the grant alone says which account may open which machine.
+/// this order, for the enter route and a relayed request alike: the grant alone says which account
+/// may open which machine.
 async fn admit_owner(state: &AppState, machine_id: &str, owner: StreamOwner, live: sessions::LiveSession) -> Result<Admitted, Response> {
     second_factor_gate(machine_id, owner.account_id, live.second_factor_on())?;
     let live_account = owner.account_id;

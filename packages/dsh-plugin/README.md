@@ -28,8 +28,7 @@ every request.
    day the grant ends. Open the Hub's `<hub origin>/machines` page on the other device and
    pick this machine.
 
-The machine joins under the account that issued the ticket: the Hub has no Rooms since
-2026-12-05, and the `&room=` of an earlier release's link is ignored. The Hub's side of
+The machine joins under the account that issued the ticket. The Hub's side of
 steps 3 and 4 (sending `machine-confirmed` once the account confirms the code, and answering
 `machine-leave` with the close 1008 `machine_left`) is part of the same contract,
 [protocol/page-tunnel-v0.md](../../protocol/page-tunnel-v0.md).
@@ -188,8 +187,8 @@ In the plugin's own directory in the DSH home: `<DSH home>/drc/` (the profile's 
 | --- | --- | --- |
 | `identity.json` | gate | The device key. |
 | `hub-pin.json` | plugin | `{ hubWs, origin, pinnedAt }`: the Hub this machine joined. |
-| `pending-join.json` | plugin | `{ ticket, hubWs?, savedAt }`: the link not yet spent (a `room` an earlier release wrote is not read). |
-| `machine.json` | both, merged | The plugin's `name` and `hub` (the gate sets a missing `name`); a `room` an earlier release wrote stays, read by nobody. |
+| `pending-join.json` | plugin | `{ ticket, hubWs?, savedAt }`: the link not yet spent. |
+| `machine.json` | both, merged | The plugin's `name` and `hub` (the gate sets a missing `name`). |
 
 ## Development
 

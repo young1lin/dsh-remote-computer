@@ -52,7 +52,6 @@ test("a first start with a pasted link: the library gets the tunnel URL, the tic
   assert.equal(opts.name, hostname());
   assert.equal(opts.upstream, "http://127.0.0.1:3080");
   assert.equal(typeof opts.loopback.decorate, "function");
-  assert.equal(opts.room, undefined, "no Room option: the Hub has none");
   const doc = t.service.status.snapshot();
   assert.equal(doc.state, "connecting");
   assert.equal(doc.hubUrl, "wss://hub.example/tunnel");

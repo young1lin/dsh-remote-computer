@@ -133,8 +133,8 @@ mod tests {
         assert_eq!(link.ticket, "kM7xQ2vN9pL4rT8wY3zA6bC1dE5fG0hJ2kL9mN3oP7u");
         assert_eq!(link.hub.as_deref(), Some("wss://localhost:8443"));
         assert_eq!(link.origin.as_deref(), Some("https://localhost:8443"));
-        // A link of an earlier release: its `room=` and `code=` are ignored.
-        let link = parse_join_link("https://localhost:8443/add#ticket=kM7xQ2vN9pL4rT8wY3zA6bC1dE5fG0hJ2kL9mN3oP7u&room=Home&code=123456").unwrap();
+        // Other parameters of the link are ignored.
+        let link = parse_join_link("https://localhost:8443/add#ticket=kM7xQ2vN9pL4rT8wY3zA6bC1dE5fG0hJ2kL9mN3oP7u&note=Home&code=123456").unwrap();
         assert_eq!(link.ticket, "kM7xQ2vN9pL4rT8wY3zA6bC1dE5fG0hJ2kL9mN3oP7u");
         // A plain query, an http Hub.
         let link = parse_join_link("http://127.0.0.1:50590/add?ticket=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").unwrap();
@@ -145,7 +145,7 @@ mod tests {
         assert_eq!((link.hub, link.origin), (None, None));
         assert!(parse_join_link("short").is_err());
         assert!(parse_join_link("ftp://hub/add#ticket=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").is_err());
-        assert!(parse_join_link("https://hub/add#room=Home").is_err(), "no ticket");
+        assert!(parse_join_link("https://hub/add#note=Home").is_err(), "no ticket");
     }
 
     #[test]
@@ -200,8 +200,7 @@ struct JoinLink {
 }
 
 /// A join argument is the link the Hub printed (`https://<hub>/add#ticket=<ticket>`), or the
-/// ticket value alone (43 characters of base64url). Other fields are ignored (links of earlier
-/// releases also carried `&room=`, gone with the Hub's Rooms on 2026-12-05, and `&code=`).
+/// ticket value alone (43 characters of base64url). Other parameters of the link are ignored.
 fn parse_join_link(argument: &str) -> Result<JoinLink, String> {
     let argument = argument.trim();
     let Some((scheme, rest)) = argument.split_once("://") else {
@@ -474,7 +473,7 @@ async fn proxy(args: ProxyArgs) -> Result<u8, String> {
 fn load_device_key(path: &Path) -> Result<Identity, String> {
     if path.is_dir() {
         let store = IdentityStore::open(path).map_err(|e| format!("cannot open the device key store at {}: {e}", path.display()))?;
-        store.load_or_create("dsh-gate", "", "").map_err(|e| format!("cannot load the device identity in {}: {e}", path.display()))
+        store.load_or_create().map_err(|e| format!("cannot load the device identity in {}: {e}", path.display()))
     } else {
         let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read the device key {}: {e}", path.display()))?;
         serde_json::from_str::<Identity>(&text).map_err(|e| format!("{} is not a drc identity.json: {e}", path.display()))

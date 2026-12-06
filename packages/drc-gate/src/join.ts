@@ -1,8 +1,7 @@
 // The join link (the contract, "Joining with a ticket"): what a person pastes after the Hub
 // issued a ticket to a signed-in account. The Hub's add-machine URL is <origin>/add#ticket=<t>
-// (an optional &hub=<key id> is read; the &room= of an earlier release is ignored: the Hub has
-// no Rooms since 2026-12-05). A bare code or pasted text with
-// whitespace and prose around the link is accepted too. The Hub is derived from the URL's
+// (an optional &hub=<key id> is read; other parameters are ignored). A bare code, or pasted
+// text with whitespace and prose around the link, is accepted too. The Hub is derived from the URL's
 // origin (http becomes ws, https wss) unless given. A Hub on another machine is reached over TLS
 // only (2026-12-05): an http:// or ws:// link or url of a host other than this machine is refused.
 import type { Result } from './codec/result.js'

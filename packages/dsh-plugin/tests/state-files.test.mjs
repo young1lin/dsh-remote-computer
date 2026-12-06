@@ -20,8 +20,8 @@ test("a pending join round-trips and is cleared once spent", () => {
   assert.equal(files.readPendingJoin(), undefined);
   files.writePendingJoin({ ticket: "abc_-123", hubWs: "wss://hub.example/tunnel", savedAt: 7 });
   assert.deepEqual(files.readPendingJoin(), { ticket: "abc_-123", hubWs: "wss://hub.example/tunnel", savedAt: 7 });
-  // A file of an earlier release names a Room: it is not read back.
-  writeFileSync(path.join(files.dir, "pending-join.json"), JSON.stringify({ ticket: "old", room: "Lab", savedAt: 6 }));
+  // A file with a key this release does not read back.
+  writeFileSync(path.join(files.dir, "pending-join.json"), JSON.stringify({ ticket: "old", extra: "x", savedAt: 6 }));
   assert.deepEqual(files.readPendingJoin(), { ticket: "old", savedAt: 6 });
   files.writePendingJoin({ ticket: "bare", savedAt: 8 });
   assert.deepEqual(files.readPendingJoin(), { ticket: "bare", savedAt: 8 });
@@ -40,13 +40,13 @@ test("a pending join without a ticket, or an unreadable file, reads as absent", 
   assert.deepEqual(files.readPendingJoin(), { ticket: "t", savedAt: 0 });
 });
 
-test("machine.json: the runtime name merges into the gate's document; an earlier release's room is kept, not read", () => {
+test("machine.json: the runtime name merges into the gate's document; a key of neither writer is kept, not read", () => {
   const files = fresh();
-  writeFileSync(path.join(files.dir, MACHINE_FILE), JSON.stringify({ room: "Home", name: "from-gate", extra: 1 }));
-  assert.deepEqual(files.readMachine(), { name: "from-gate" }, "the Hub has no Rooms since 2026-12-05");
+  writeFileSync(path.join(files.dir, MACHINE_FILE), JSON.stringify({ name: "from-gate", extra: 1 }));
+  assert.deepEqual(files.readMachine(), { name: "from-gate" }, "only the two owned keys are read");
   files.updateMachine({ name: "Desk" });
   const doc = read(files, MACHINE_FILE);
-  assert.deepEqual(doc, { room: "Home", name: "Desk", extra: 1 });
+  assert.deepEqual(doc, { name: "Desk", extra: 1 });
   files.updateMachine({ hub: "wss://hub.example/tunnel" });
   assert.deepEqual(files.readMachine(), { name: "Desk", hub: "wss://hub.example/tunnel" });
   files.updateMachine({ hub: null });
@@ -73,12 +73,12 @@ test("the Hub pin: written with the /tunnel URL and the origin, read back, clear
   assert.equal(files.readHubPin(), undefined);
 });
 
-test("leave deletes the device key, the pin and the pending link; the name stays, the Hub and an earlier release's room go", () => {
+test("leave deletes the device key, the pin and the pending link; the name stays, the Hub goes", () => {
   const files = fresh();
   files.writePendingJoin({ ticket: "t", savedAt: 1 });
   files.writeHubPin({ hubWs: "wss://hub.example/tunnel", origin: "https://hub.example" });
   writeFileSync(path.join(files.dir, DEVICE_KEY_FILE), JSON.stringify({ deviceId: "dsh-0123456789ab" }));
-  writeFileSync(path.join(files.dir, MACHINE_FILE), JSON.stringify({ name: "Desk", room: "Home", hub: "wss://hub.example/tunnel" }));
+  writeFileSync(path.join(files.dir, MACHINE_FILE), JSON.stringify({ name: "Desk", hub: "wss://hub.example/tunnel" }));
   files.leave();
   for (const name of [DEVICE_KEY_FILE, HUB_PIN_FILE, PENDING_JOIN_FILE]) assert.equal(existsSync(path.join(files.dir, name)), false, name);
   assert.deepEqual(read(files, MACHINE_FILE), { name: "Desk" });

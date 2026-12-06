@@ -63,7 +63,7 @@ export interface Machines {
 }
 
 /** POST /api/v0/machines/join: a join ticket for a machine, shown once. The url is for the Remote Computer plugin
- *  on that machine (/add#ticket=...); the machine joins under this account (the Hub has no Rooms). It carries no
+ *  on that machine (/add#ticket=...); the machine joins under this account. It carries no
  *  code: the matching code binds the ticket and the key of the device that takes it, so it exists only once a
  *  machine has joined, on the pending row with this joinId. */
 export interface JoinTicket {

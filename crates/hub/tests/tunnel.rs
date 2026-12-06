@@ -76,7 +76,7 @@ const PEER2: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10
 const ORIGIN: &str = "http://127.0.0.1:50590";
 const WAIT: Duration = Duration::from_secs(10);
 /// The `room` member a gate's hello carries: a fixed value the Hub only verifies inside the
-/// signature (the member stays on the wire, page-tunnel/0; the Hub has no Rooms since 2026-12-05).
+/// signature (page-tunnel/0).
 const HELLO_ROOM: &str = "Home";
 /// The most a test body may hold (the credit case uploads more than one stream credit).
 const MOST: usize = 8 << 20;
@@ -561,7 +561,7 @@ async fn connect(addr: SocketAddr, path: &str, headers: &[(&'static str, String)
     }
 }
 
-/// The next text frame whose `t` is `t`; skips the roster frames the peer table pushes.
+/// The next text frame whose `t` is `t`; other text frames are skipped.
 async fn text_frame(stream: &mut WsStream, t: &str) -> Value {
     loop {
         match tokio::time::timeout(WAIT, stream.next()).await.expect("the Hub answers within the wait") {
@@ -669,7 +669,7 @@ async fn gate_loop(mut stream: WsStream, sink: WsSink, dsh: Router, dsh_ws: Stri
                 Some(Ok(WsMessage::Close(frame))) => break frame.map(|frame| (u16::from(frame.code), frame.reason.to_string())),
                 // The connection phase after tunnel-ready: the Hub's text frames are kept.
                 Some(Ok(WsMessage::Text(text))) => log.texts.lock().unwrap().push(text.to_string()),
-                // The roster and ops of the peer table, and WebSocket-level ping/pong.
+                // WebSocket-level ping/pong and raw frames.
                 Some(Ok(WsMessage::Ping(_))) | Some(Ok(WsMessage::Pong(_))) | Some(Ok(WsMessage::Frame(_))) => {}
                 Some(Ok(WsMessage::Binary(data))) => match page_tunnel::decode(&data) {
                     Ok(Frame::Ping) => {
@@ -1855,7 +1855,6 @@ async fn the_machines_route_lists_the_granted_machines_with_their_tunnel() {
     assert_eq!(machines[0]["online"], true);
     assert_eq!(machines[0]["name"], "The fake gate's machine");
     assert_eq!(machines[0]["capabilities"]["dsh"], "test");
-    assert!(machines[0].get("room").is_none(), "no Rooms (2026-12-05)");
     let (status, _) = list("not-a-session").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     rig.cleanup().await;
@@ -2014,8 +2013,7 @@ async fn a_join_ticket_registers_a_new_machine_and_the_confirmation_grants_the_a
     assert_eq!(status, StatusCode::OK, "{json}");
     let ticket = json["ticket"].as_str().expect("the ticket").to_owned();
     assert!(sessions::looks_like_cookie_value(&ticket), "32 random bytes, base64url: {ticket}");
-    assert_eq!(json["url"], format!("{ORIGIN}/add#ticket={ticket}"), "the link carries the ticket only: no Room (gone since 2026-12-05) and no matching code (Q5)");
-    assert!(json.get("room").is_none(), "{json}");
+    assert_eq!(json["url"], format!("{ORIGIN}/add#ticket={ticket}"), "the link carries the ticket only, and no matching code (Q5)");
     assert!(json.get("matchCode").is_none(), "no code before a key took the ticket: {json}");
     let join_id = machine_join::join_id(&sessions::token_hash(&ticket));
     assert_eq!(json["joinId"], join_id, "the name the pending row repeats");
@@ -2047,7 +2045,7 @@ async fn a_join_ticket_registers_a_new_machine_and_the_confirmation_grants_the_a
     assert!(used.is_some(), "the ticket is spent");
     // The code binds the ticket and the key that took it (Q5): the list shows that one; the
     // code another key would have made (the owner's plugin, when a stranger took the link) is
-    // refused, as is the ticket-only code of the first release.
+    // refused, as is a code computed from the ticket alone.
     let code = machine_join::match_code(&sessions::token_hash(&ticket), &key.bytes());
     let (_, listed) = rig.hub_get("/api/v0/machines", &hub_cookie).await;
     assert_eq!((listed["machines"][0]["pending"].as_bool(), listed["machines"][0]["matchCode"].as_str(), listed["machines"][0]["enter"].as_str()), (Some(true), Some(code.as_str()), None), "{listed}");

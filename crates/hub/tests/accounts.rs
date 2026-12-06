@@ -509,18 +509,17 @@ async fn the_web_app_is_served_with_the_csp_and_nothing_else_is() {
 }
 
 /// The Hub binary's `account add <name>`, run as the operator runs it against the same PostgreSQL as the
-/// rig: it prints the account and its invitation and writes no Room membership (the Hub has no Rooms since
-/// 2026-12-05, docs/implement/hub-rooms-removed-2026-12-05.md). With empty stdin no password is set, and on
+/// rig: it prints the account and its invitation. With empty stdin no password is set, and on
 /// the IP origin it says that passkeys are off and that the account still needs its password (R12 of the
 /// 2026-12-04 flow review); on a host name passkeys are on and a password piped on stdin is set.
 #[tokio::test]
-async fn account_add_from_the_command_line_prints_the_invitation_and_no_room() {
+async fn account_add_from_the_command_line_prints_the_invitation() {
     let Some(url) = dotenv::lookup("DRC_PG_URL").ok().flatten() else {
         eprintln!("skipped: DRC_PG_URL is not set (in-memory Hub)");
         return;
     };
     let admin = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&url).await.unwrap();
-    let name = format!("defroom-{}-{}", std::process::id(), nanos() % 1_000_000_000);
+    let name = format!("cliadd-{}-{}", std::process::id(), nanos() % 1_000_000_000);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_dsh-remote-hub"))
         .args(["account", "add", &name])
         .env("DRC_PG_URL", &url)
@@ -531,7 +530,6 @@ async fn account_add_from_the_command_line_prints_the_invitation_and_no_room() {
     assert!(output.status.success(), "account add {name}: {}", String::from_utf8_lossy(&output.stderr));
     let printed: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("the invitation JSON line: {e}: {}", String::from_utf8_lossy(&output.stdout)));
     assert_eq!(printed["account"]["name"], name, "{printed}");
-    assert!(printed["account"].get("roomId").is_none(), "no Room: {printed}");
     // The IP origin: the invitation cannot register a passkey, and the output says what to do instead.
     assert_eq!(printed["passkeys"], false, "{printed}");
     assert_eq!(printed["passwordSet"], false, "{printed}");

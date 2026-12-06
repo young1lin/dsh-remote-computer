@@ -445,7 +445,7 @@ mod tests {
         let bad_role = parse_hello(&json!({"role":"admin","deviceId":"d1","room":"r1"})).unwrap_err();
         assert_eq!(bad_role.code, ErrorCode::BadMessage);
         assert_eq!(bad_role.message, "hello.role must be \"host\", \"ctrl\" or \"both\"");
-        // "both" is a host and a controller at once, and serialises as such in rosters.
+        // "both" is a host and a controller at once.
         let both = parse_hello(&json!({"t":"hello","role":"both","deviceId":"d1","room":"r1"})).unwrap();
         assert_eq!(both.role, Role::Both);
         assert!(Role::Both.is_host() && Role::Both.is_ctrl());

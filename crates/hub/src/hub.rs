@@ -157,8 +157,8 @@ impl JoinRefused {
 }
 
 /// The key pinned for a device (trust on first use: the first authenticated hello of a
-/// `deviceId` pins its key; a later hello under another key is refused). The Hub has no Rooms
-/// (2026-12-05): the hello's `room` only enters the signed statement, so a device id pins one key.
+/// `deviceId` pins its key; a later hello under another key is refused). The hello's `room` only
+/// enters the signed statement, so a device id pins one key whatever value it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceKey {
     pub key: [u8; 32],
@@ -609,8 +609,8 @@ mod tests {
         assert_eq!(close_reason(&mut auth_rx), (1008, CLOSE_REPLACED.to_owned()));
         assert!(second_rx.try_recv().is_err());
         assert_eq!(pinned(&hub, "dev-a"), Some(DeviceKey { key: [7; 32], key_id: "key-7".into() }), "a pin is never rewritten");
-        // The pin is per device id (2026-12-05: no Rooms): another key under the id is refused,
-        // whatever Room its hello named.
+        // The pin is per device id: another key under the id is refused, whatever `room` its hello
+        // named.
         assert!(authenticated(&hub, Role::Host, "dev-a", credential(9, 1, 1_700_000_000_000)).is_err(), "one key per device id");
         assert_eq!(pinned(&hub, "dev-a"), Some(DeviceKey { key: [7; 32], key_id: "key-7".into() }));
     }

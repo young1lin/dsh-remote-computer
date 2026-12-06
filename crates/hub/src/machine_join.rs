@@ -18,10 +18,8 @@
 //! presenting the same ticket at once get exactly one registration between them.
 //!
 //! The add-machine URL is `<origin>/add#ticket=<ticket>` (2026-12-05, owner decision:
-//! `docs/implement/hub-admin-2026-12-05.md`). The ticket names the account; the Hub has no Rooms
-//! (`docs/implement/hub-rooms-removed-2026-12-05.md`), so a machine is its device id and the
-//! access the confirmation writes. A `room=` in a link of an earlier build is ignored by the
-//! gates. The six-digit matching code both
+//! `docs/implement/hub-admin-2026-12-05.md`). The ticket names the account; a machine is its
+//! device id and the access the confirmation writes. The six-digit matching code both
 //! sides show after the join binds the ticket and the device key that took it
 //! ([`page_tunnel::match_code`], Q5 of the 2026-12-04 flow review): the Hub computes it from the
 //! ticket hash it keeps and the key the take registered on the allowlist, the gate from the ticket

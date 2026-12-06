@@ -144,12 +144,13 @@ The first frame of a `/tunnel` WebSocket is the signed hello of `crates/drc-prot
 signature over the canonical statement of `deviceId`, `nonce`, `role`, `room` and `ts` (and `session`, when present:
 the statement keeps it, but a hello that carries `auth.session` is refused in both admission modes, `unauthorized`
 with 1008, since accounts sign in on the web only; the refusal comes before a join ticket in the same hello is
-looked at, so it spends none). `room` stays on the wire and in the statement, but the Hub has no Rooms since
-2026-12-05 ([the record](implement/hub-rooms-removed-2026-12-05.md)): both gates send `Home`, and the Hub reads the
-member nowhere but in the signature.
+looked at, so it spends none). Both gates send the fixed `Home` as `room`, and the Hub reads the
+member nowhere but in the signature: a device id pins one key whatever value it names.
 Rust (`crates/drc-client-core`) and TypeScript (`packages/drc-client-ts`) sign the same statement, checked against
-the fixed vectors under `crates/drc-protocol/tests/vectors/`. The device key is `identity.json` in the plugin's
-directory of the DSH data dir: a `dsh-<12 hex>` device id and its Ed25519 signing seed.
+the fixed vectors under `crates/drc-protocol/tests/vectors/`. The device key is `identity.json`: in the plugin's directory of
+the DSH data dir the gate library writes it, and the Rust gate writes its own in its device key directory, with the same
+`dsh-<12 hex>` device id and Ed25519 signing seed under other member names (`device_id`, `sign_seed`); neither gate reads the
+other's file.
 
 The Hub (`crates/hub/src/auth.rs`, `conn.rs`, `hub.rs`) checks:
 
@@ -171,7 +172,7 @@ Hub tells a connection of no other connection.
 
 1. On the Hub's `/add` page a signed-in account with a second factor issues a join ticket (`POST /api/v0/machines/join`):
    32 random bytes, 15 minutes, one use, stored hashed, bound to the account. The link is
-   `<origin>/add#ticket=<t>` (the `&room=` of an earlier link is ignored by both gates); the answer adds a `joinId`
+   `<origin>/add#ticket=<t>` (a gate ignores the link's other parameters); the answer adds a `joinId`
    that names the pending row of this ticket.
    The link carries no code: the matching code binds the ticket and the key of the device that takes it (step 4).
 2. The user pastes the link on the plugin's page. A Hub on another machine is reached over TLS only (2026-12-05):
@@ -296,7 +297,7 @@ Two gates implement the machine side: the Rust binary `dsh-gate` (`crates/gate`)
 (`packages/drc-gate`) that the DSH plugin bundles, a port of the first on the same codec vectors.
 
 - `dsh-gate start --name <n> --hub <url> --device-key <dir or identity.json> [-- DSH and its arguments]`
-  (the `--room` of earlier builds is gone; the hello names the fixed `Home`) launches DSH, mints the official
+  launches DSH, mints the official
   cookie from its launch line and serves the tunnel until DSH exits (`--upstream <addr> --token-file <file>`
   attaches to a running DSH). `dsh-gate join <link or ticket> ...` is `start` with a join
   ticket; `dsh-gate proxy` serves the loopback reverse proxy alone. Diagnostics go to stderr; the launch token reaches
@@ -306,8 +307,7 @@ Two gates implement the machine side: the Rust binary `dsh-gate` (`crates/gate`)
   answers `/api/dsh-remote-computer/status`, `/join`, `/name` and `/leave` on this DSH's web server, each behind the
   marker header `x-dsh-remote-computer: 1` and the server's own Origin. `/join` answers 409 with the Hub's origin
   (`confirmHub`) until the call carries it back as `hubOrigin`, and 400 for a link of another Hub than `hubUrl`. Its files in `<DSH home>/drc/`:
-  `identity.json`, `hub-pin.json`, `pending-join.json` (a link not yet spent), `machine.json` (the name and the Hub;
-  a `room` an earlier release wrote stays unread until Leave removes it).
+  `identity.json`, `hub-pin.json`, `pending-join.json` (a link not yet spent), `machine.json` (the name and the Hub).
 - The page shows the state in plain words (`idle`, `connecting`, `joined`, `bad-ticket`, `hub-changed`, `revoked`,
   `offline`, `stopped`, `no-web-server`), the matching code until the Hub confirms, the accounts whose access the
   Hub removed (`access-revoked`), the name field and **Leave this Hub**. The plugin's lifecycle is the DSH Host's:
@@ -394,14 +394,15 @@ These are budgets written in code, not measured results: no load test has been r
 **Covered by tests** (`node scripts/verify-all.mjs`): the Hub's unit tests and, with `DRC_PG_URL`, its PostgreSQL-backed
 integration tests (`crates/hub/tests/`); the codecs against their golden vectors (`crates/page-tunnel/vectors/v0.json`,
 `crates/drc-protocol/tests/vectors/hello.json`); the Rust gate; the TypeScript gate library against an in-process fake
-Hub and a fake DSH; the plugin's 93 cases, among them its page's words (English without the locale service, one
+Hub and a fake DSH; the plugin's 94 cases, among them its page's words (English without the locale service, one
 registration, a language change at once, a service that appears after the plugin started, disposal with the plugin);
-the web app's pure helpers, with the key and placeholder parity of its two dictionaries and the theme store. The administrator, the own password, the
-removal of account devices and token sessions and the join link without a Room (2026-12-05) are covered by the
-Hub's integration tests on a scratch database, the Rust gate's tests and the TypeScript suites
-([the record](implement/hub-admin-2026-12-05.md)); so are the removal of Rooms and the five findings of the
-independent review fixed with it ([the record](implement/hub-rooms-removed-2026-12-05.md)), and the audit trail of
-2026-12-06 with who may read it ([the record](implement/hub-audit-2026-12-06.md)).
+the web app's pure helpers, with the key and placeholder parity of its two dictionaries and the theme store.
+The administrator, the own password, the end of account devices and token sessions and the join link
+(2026-12-05) are covered by the Hub's integration tests on a scratch database, the Rust gate's tests and
+the TypeScript suites ([the record](implement/hub-admin-2026-12-05.md)); so are the one allowlist row, one
+pinned key and one connection per device id, with the five findings of the independent review fixed at the
+same time ([the record](implement/hub-rooms-removed-2026-12-05.md)), and the audit trail of 2026-12-06 with
+who may read it ([the record](implement/hub-audit-2026-12-06.md)).
 
 **Verified by the local production simulation** ([the record](implement/gateway-local-sim-2026-12-03.md), 25 checks
 passed on 2026-12-04): the Hub and the Rust gate behind nginx with a self-signed certificate on `https://localhost:8443`,

@@ -3,7 +3,7 @@
 //!
 //! A machine's join writes its row ([`crate::machine_join::join`]), and so does the Hub binary
 //! (`dsh-remote-hub device allow|revoke`, the operator's path, like `authorized_keys`). A live row
-//! is unique per device id (the Hub has no Rooms since 2026-12-05); a hello is admitted as a
+//! is unique per device id; a hello is admitted as a
 //! device when its credential verified under exactly the row's key (same id, same key); a
 //! different key under an allowlisted id is refused as a changed key ([`resolve`]).
 

@@ -34,7 +34,7 @@ pub struct DeviceRow {
 }
 
 /// The key pinned for a device (`device_keys`): the Ed25519 verifying key of the first
-/// authenticated hello of its device id (the Hub has no Rooms: a device id pins one key).
+/// authenticated hello of its device id (a device id pins one key).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceKeyRow {
     pub device_id: String,

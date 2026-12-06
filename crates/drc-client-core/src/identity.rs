@@ -12,44 +12,20 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use x25519_dalek::StaticSecret;
 
-pub const KEY_STORE: &str = "file-mode";
-pub const CLIENT_KIND: &str = "cli";
 pub const SCHEMA_VERSION: u64 = 1;
 
-/// A host this device was paired with and pins.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TrustedHost {
-    pub host_id: String,
-    pub alias: String,
-    /// Ed25519 verifying key of the host (base64, 32 bytes).
-    pub sign_pk: String,
-    /// X25519 public key of the host (base64, 32 bytes).
-    pub dh_pk: String,
-    pub scopes: Vec<String>,
-    /// RFC 3339 or null (the dev Hub issues no leases).
-    pub expires_at: Option<String>,
-    /// active | expired | revoked
-    pub state: String,
-    pub safety_number: String,
-    /// Session key of the pairing handshake (base64, 32 bytes); the key for sealed frames.
-    pub session_key: String,
-    pub paired_at: String,
-}
-
+/// A device identity as `identity.json` stores it: a `dsh-<12 hex>` device id, the Ed25519 seed
+/// its hello credential is signed with, and an X25519 secret minted beside it (unused by this line).
+/// A minted id derives from the seed; the id a stored file names is kept as it is. Nothing here
+/// rewrites a stored identity, so whatever else an existing key file holds stays in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
     pub schema_version: u64,
     pub device_id: String,
-    pub alias: String,
-    pub client_kind: String,
-    pub hub_url: String,
-    /// The Room of an earlier build: kept in the file, unused by the Hub since 2026-12-05.
-    pub room: String,
     /// Ed25519 seed (base64, 32 bytes).
     pub sign_seed: String,
     /// X25519 static secret (base64, 32 bytes).
     pub dh_secret: String,
-    pub trusted_hosts: Vec<TrustedHost>,
     pub created_at: String,
 }
 
@@ -167,22 +143,17 @@ impl IdentityStore {
     /// Create a fresh device identity (new keys, a new device id). Refuses to replace an identity
     /// already on disk: the Hub pins the first key of a `deviceId`, a device that presented
     /// another key would be refused 1008 "device key changed", and a re-mint under a new id would
-    /// silently lose everything paired with the old one.
-    pub fn create(&self, alias: &str, hub_url: &str, room: &str) -> Result<Identity> {
+    /// silently lose everything the old one was granted.
+    pub fn create(&self) -> Result<Identity> {
         let mut sign_seed = [0u8; 32];
         let mut dh = [0u8; 32];
         rand::rngs::OsRng.fill_bytes(&mut sign_seed);
         rand::rngs::OsRng.fill_bytes(&mut dh);
         let id = Identity {
             schema_version: SCHEMA_VERSION,
-            device_id: format!("dev_cli_{}", hex(&Sha256::digest(sign_seed)[..8])),
-            alias: alias.to_owned(),
-            client_kind: CLIENT_KIND.to_owned(),
-            hub_url: hub_url.to_owned(),
-            room: room.to_owned(),
+            device_id: format!("dsh-{}", hex(&Sha256::digest(sign_seed)[..6])),
             sign_seed: b64_encode(&sign_seed),
             dh_secret: b64_encode(&dh),
-            trusted_hosts: Vec::new(),
             created_at: now_rfc3339(),
         };
         self.save_new(&id)?;
@@ -190,10 +161,10 @@ impl IdentityStore {
     }
 
     /// Load, or create when absent.
-    pub fn load_or_create(&self, alias: &str, hub_url: &str, room: &str) -> Result<Identity> {
+    pub fn load_or_create(&self) -> Result<Identity> {
         match self.load()? {
             Some(id) => Ok(id),
-            None => self.create(alias, hub_url, room),
+            None => self.create(),
         }
     }
 
@@ -222,18 +193,6 @@ impl IdentityStore {
         }
         Ok(())
     }
-
-    pub fn save(&self, id: &Identity) -> Result<()> {
-        let path = self.path();
-        let text = serde_json::to_string_pretty(id).map_err(|e| ClientError::Io(e.to_string()))?;
-        std::fs::write(&path, text)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        }
-        Ok(())
-    }
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -249,9 +208,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = IdentityStore::open(dir.path()).unwrap();
         assert!(store.load().unwrap().is_none());
-        let id = store.load_or_create("codex-cli", "ws://127.0.0.1:50590/ws", "home").unwrap();
-        assert_eq!(id.client_kind, "cli");
-        assert!(id.device_id.starts_with("dev_cli_") && id.device_id.len() == 8 + 16);
+        let id = store.load_or_create().unwrap();
+        assert_eq!(id.schema_version, SCHEMA_VERSION);
+        assert!(id.device_id.starts_with("dsh-") && id.device_id.len() == 16 && id.device_id[4..].bytes().all(|b| b.is_ascii_hexdigit()), "{}", id.device_id);
         let again = store.load().unwrap().unwrap();
         assert_eq!(id, again, "the second call loads, it does not regenerate");
         let key = id.signing_key().unwrap();
@@ -263,27 +222,47 @@ mod tests {
             let mode = std::fs::metadata(store.home().join("identity.json")).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+        // The file holds the identity and nothing else: no Hub address, no alias, no other devices.
+        let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(store.home().join("identity.json")).unwrap()).unwrap();
+        let mut keys: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["created_at", "device_id", "dh_secret", "schema_version", "sign_seed"]);
+    }
+
+    #[test]
+    fn a_key_file_of_an_earlier_format_loads_with_its_key_and_its_device_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(dir.path()).unwrap();
+        let text = format!(
+            r#"{{"schema_version":1,"device_id":"dev_cli_0123456789abcdef","alias":"cli","client_kind":"cli","hub_url":"","room":"home","sign_seed":"{}","dh_secret":"{}","trusted_hosts":[],"created_at":"2026-12-02T00:00:00.000Z"}}"#,
+            b64_encode(&[7u8; 32]),
+            b64_encode(&[9u8; 32]),
+        );
+        std::fs::write(dir.path().join("identity.json"), &text).unwrap();
+        let id = store.load_or_create().unwrap();
+        assert_eq!(id.device_id, "dev_cli_0123456789abcdef", "a stored id is kept, whatever its shape");
+        assert_eq!(id.signing_key().unwrap().to_bytes(), [7u8; 32]);
+        assert_eq!(id.dh_secret().unwrap().to_bytes(), [9u8; 32]);
+        assert_eq!(id.created_at, "2026-12-02T00:00:00.000Z");
+        assert_eq!(std::fs::read_to_string(dir.path().join("identity.json")).unwrap(), text, "loading rewrites nothing");
     }
 
     #[test]
     fn a_device_identity_is_minted_once_and_its_key_never_changes() {
         let dir = tempfile::tempdir().unwrap();
         let store = IdentityStore::open(dir.path()).unwrap();
-        let first = store.load_or_create("cli", "ws://127.0.0.1:50590/ws", "home").unwrap();
+        let first = store.load_or_create().unwrap();
         // Another process opening the same home reuses the stored key and device id.
-        let second = IdentityStore::open(dir.path()).unwrap().load_or_create("cli", "ws://elsewhere/ws", "office").unwrap();
-        assert_eq!(first.device_id, second.device_id);
-        assert_eq!(first.sign_seed, second.sign_seed);
-        assert_eq!(first.signing_key().unwrap().verifying_key().to_bytes(), second.signing_key().unwrap().verifying_key().to_bytes());
-        assert_eq!(first.dh_secret, second.dh_secret);
+        let second = IdentityStore::open(dir.path()).unwrap().load_or_create().unwrap();
+        assert_eq!(first, second);
         // A second mint against the same home is refused and leaves the file byte for byte: the Hub
         // pins the first key of the device id, so a new key must never appear under it.
         let path = store.home().join("identity.json");
         let before = std::fs::read_to_string(&path).unwrap();
-        let err = store.create("cli", "ws://127.0.0.1:50590/ws", "home").unwrap_err();
+        let err = store.create().unwrap_err();
         assert!(err.message().contains("minted once"), "{}", err.message());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "the stored key is never replaced");
-        assert_eq!(store.load().unwrap().unwrap().sign_seed, first.sign_seed);
+        assert_eq!(store.load().unwrap().unwrap(), first);
     }
 
     #[test]

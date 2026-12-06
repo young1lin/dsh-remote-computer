@@ -164,7 +164,7 @@ test('join by link: hello shape, signature, machine, tunnel-ready, joined, pin a
     assert.equal(hello.role, 'host')
     assert.equal(hello.deviceId, identity.deviceId)
     assert.equal(hello.name, 'office pc')
-    assert.equal(hello.room, api.HELLO_ROOM, 'every hello names the fixed room (the Hub has no Rooms)')
+    assert.equal(hello.room, api.HELLO_ROOM, 'every hello names the fixed room')
     assert.equal(typeof hello.pluginVersion, 'string')
     assert.deepEqual(hello.caps, ['drc.pagetunnel.v0'])
     assert.deepEqual(hello.join, { ticket: 'ticket-abc_1' })
@@ -177,8 +177,7 @@ test('join by link: hello shape, signature, machine, tunnel-ready, joined, pin a
     // The code binds the ticket and the key the hello carried (Q5): the Hub computes the same one at the take.
     assert.deepEqual(events.joinEvents[0], { machineId: identity.deviceId, name: 'office pc', matchCode: api.matchCode('ticket-abc_1', Buffer.from(hello.auth.pub, 'base64url')) })
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'hub-pin.json'), 'utf8')).hubWs, hub.url, 'the pin is the /tunnel url')
-    const machine = JSON.parse(readFileSync(join(dir, 'machine.json'), 'utf8')) as { room?: string; name: string }
-    assert.equal(machine.room, undefined, 'the gate writes no room')
+    const machine = JSON.parse(readFileSync(join(dir, 'machine.json'), 'utf8')) as { name: string }
     assert.equal(machine.name, 'office pc')
     assertNoSecrets(events.logs, 'ticket-abc_1')
   })
@@ -190,11 +189,10 @@ test('join by a bare ticket with hubWs, and no ticket; both name the fixed room'
     assert.deepEqual(hub.hellos[0].hello.join, { ticket: 'bare-ticket-2' })
     assert.equal(events.joinEvents[0].matchCode, api.matchCode('bare-ticket-2', Buffer.from(hub.hellos[0].hello.auth.pub, 'base64url')))
   })
-  await scenario({}, async ({ hub, events, dir }) => {
+  await scenario({}, async ({ hub, events }) => {
     assert.equal(hub.hellos[0].hello.join, undefined, 'no join without a ticket')
     assert.equal(hub.hellos[0].hello.room, api.HELLO_ROOM)
     assert.deepEqual(events.joinEvents[0], { machineId: hub.hellos[0].hello.deviceId, name: 'office pc', matchCode: '' })
-    assert.equal((JSON.parse(readFileSync(join(dir, 'machine.json'), 'utf8')) as { room?: string }).room, undefined)
   })
 })
 
@@ -520,7 +518,7 @@ test('a refused hello ends offline without a reconnect, and stop() reports stopp
   })
 })
 
-test('the pin: another Hub than the pinned one is hub-changed with no connection; the room of an earlier release is kept and not sent', async () => {
+test('the pin: another Hub than the pinned one is hub-changed with no connection; a key the gate does not write is kept', async () => {
   const hub = new FakeHub({})
   await hub.start()
   const dsh = new FakeDsh()
@@ -528,8 +526,8 @@ test('the pin: another Hub than the pinned one is hub-changed with no connection
   const dir = newDir()
   const loopback = api.loopbackAuth.token({ token: async () => dsh.token }, dsh.origin)
   try {
-    // A machine.json of a release before 2026-12-05 remembered a Room.
-    writeFileSync(join(dir, 'machine.json'), JSON.stringify({ room: 'Garage' }))
+    // A key neither the gate nor the plugin writes.
+    writeFileSync(join(dir, 'machine.json'), JSON.stringify({ extra: 'kept' }))
     const first = new Events()
     const gate1 = api.startGate({ hub: hub.url, deviceKeyDir: dir, name: 'office pc', upstream: dsh.origin, loopback, log: (line: string) => first.log(line) }, first)
     await first.waitFor('joined')
@@ -540,8 +538,9 @@ test('the pin: another Hub than the pinned one is hub-changed with no connection
     const second = new Events()
     const gate2 = api.startGate({ hub: hub.url, deviceKeyDir: dir, name: 'office pc', upstream: dsh.origin, loopback, log: (line: string) => second.log(line) }, second)
     await second.waitFor('joined')
-    assert.deepEqual(hub.hellos.map((h: any) => h.hello.room), [api.HELLO_ROOM, api.HELLO_ROOM], 'the remembered room is not sent')
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'machine.json'), 'utf8')), { room: 'Garage', name: 'office pc' }, 'the unknown key stays')
+    assert.deepEqual(hub.hellos.map((h: any) => h.hello.room), [api.HELLO_ROOM, api.HELLO_ROOM], 'every hello names the fixed room')
+    assert.ok(hub.hellos.every((h: any) => !('extra' in h.hello)), 'a key of machine.json is not sent')
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'machine.json'), 'utf8')), { extra: 'kept', name: 'office pc' }, 'the unknown key stays')
     assert.equal(hub.hellos[0].hello.deviceId, hub.hellos[1].hello.deviceId, 'the device key is created once')
     await gate2.stop()
 

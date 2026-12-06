@@ -46,7 +46,7 @@ async fn start_gate(hub: &FakeHub, dsh: &FakeDsh) -> Gate {
 /// A gate whose control channel is `control` (what the binary's stdin lines become).
 async fn start_gate_with(hub: &FakeHub, dsh: &FakeDsh, control: Option<mpsc::UnboundedReceiver<String>>) -> Gate {
     let dir = tempfile::tempdir().expect("a temp home");
-    let identity = IdentityStore::open(dir.path()).expect("an identity store").load_or_create("dsh-gate", "", "").expect("an identity");
+    let identity = IdentityStore::open(dir.path()).expect("an identity store").load_or_create().expect("an identity");
     let cfg = TunnelConfig {
         hub_url: TunnelConfig::tunnel_url(&hub.url()).expect("a tunnel url"),
         device: device_from_identity(&identity, "office-pc").expect("a device"),

@@ -291,7 +291,6 @@ async fn an_administrator_manages_the_accounts_on_the_web() {
     assert_eq!((status, list["passkeysAvailable"].as_bool()), (StatusCode::OK, Some(false)), "{list}");
     let first = &list["accounts"][0];
     assert_eq!((first["name"].as_str(), first["admin"].as_bool(), first["totpEnabled"].as_bool(), first["hasPassword"].as_bool()), (Some("boss"), Some(true), Some(true), Some(true)), "{list}");
-    assert!(first.get("roomId").is_none(), "no Rooms (2026-12-05): {list}");
     assert!(first.get("password_hash").is_none() && !list.to_string().contains("$argon2id$"), "{list}");
     assert_eq!(rig.listed(&boss).await, [("boss".to_owned(), true, json!([])), ("member".to_owned(), false, json!([]))]);
 

@@ -109,9 +109,8 @@ async fn join_carries_the_ticket_pins_the_hub_and_start_then_refuses_another_hub
     let home = tempfile::tempdir().expect("a temp home");
     let ticket = "kM7xQ2vN9pL4rT8wY3zA6bC1dE5fG0hJ2kL9mN3oP7u";
     // The link names the public origin; the gate dials the Hub on loopback through --hub. The
-    // `room=` and `code=` of an earlier release's link are ignored: the hello names the fixed
-    // `room` every gate sends (the Hub has no Rooms since 2026-12-05).
-    let link = format!("https://localhost:8443/add#ticket={ticket}&room=Elsewhere&code=123456");
+    // link's other parameters are ignored; the hello names the fixed `room` every gate sends.
+    let link = format!("https://localhost:8443/add#ticket={ticket}&note=Elsewhere&code=123456");
     let mut args: Vec<String> = vec![
         "join".into(),
         link,
@@ -130,7 +129,7 @@ async fn join_carries_the_ticket_pins_the_hub_and_start_then_refuses_another_hub
     assert!(out.stderr.contains("pinned to the Hub at https://localhost:8443"), "{}", out.stderr);
     let tunnel = hub.next_tunnel().await;
     assert_eq!(tunnel.hello["join"]["ticket"].as_str(), Some(ticket), "the hello carries the join ticket: {}", tunnel.hello);
-    assert_eq!(tunnel.hello["room"].as_str(), Some(dsh_gate::tunnel::HELLO_ROOM), "the link's room is not taken: {}", tunnel.hello);
+    assert_eq!(tunnel.hello["room"].as_str(), Some(dsh_gate::tunnel::HELLO_ROOM), "every hello names the fixed room: {}", tunnel.hello);
     // The gate prints the matching code of the ticket and the key its hello carries (Q5).
     let key: [u8; 32] = base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, tunnel.hello["auth"]["pub"].as_str().expect("the hello's key")).expect("base64url").try_into().expect("32 bytes");
     let code = page_tunnel::match_code(&page_tunnel::ticket_hash(ticket), &key);
