@@ -40,7 +40,9 @@ Status: implemented and verified locally; the design is [hub-traffic-2026-12-07]
   with the wire total; a request without a session is refused. The member refusal (403 admin_required)
   is the shared `admin_session` gate, covered by the accounts tests.
 - The web app typechecks and builds (`pnpm --dir apps/web run build`, 129 modules).
-- The full `dsh-remote-hub` suite (PostgreSQL-backed) and the TypeScript gates: see the delivery note.
+- The full `dsh-remote-hub` suite (PostgreSQL-backed): 116 lib tests and 85 integration tests, 0
+  failed. The TypeScript gates: client-ts typecheck, gate 68 tests, plugin check, web 30 tests and
+  build — all green; the docs gate 433 links / 0 broken / 0 CJK.
 
 ## Limitations
 
