@@ -112,10 +112,9 @@ export function GatePage({ settingsForm, words }: { settingsForm?: () => LiveCon
 
   const view = status === undefined ? undefined : stateView(status, t)
   const tone = view?.tone ?? 'idle'
-  const nameLocked = status !== undefined && status.machineName !== ''
   const currentName = status?.name ?? ''
   const draftName = draft ?? currentName
-  const canSaveName = !busy && !nameLocked && draftName.trim() !== '' && draftName.trim() !== currentName
+  const canSaveName = !busy && draftName.trim() !== '' && draftName.trim() !== currentName
   const saveName = (): void => {
     const name = draftName.trim()
     void run(() => postAction(NAME_PATH, { name }), t('machine.saved', { name }))
@@ -290,7 +289,7 @@ export function GatePage({ settingsForm, words }: { settingsForm?: () => LiveCon
                   <label className="drc-row-title" htmlFor="drc-name">
                     {t('machine.name')}
                   </label>
-                  <p className="drc-row-desc">{nameLocked ? t('machine.name_locked') : t('machine.name_desc')}</p>
+                  <p className="drc-row-desc">{t('machine.name_desc')}</p>
                 </div>
                 <form
                   className="drc-row-end"
@@ -299,7 +298,7 @@ export function GatePage({ settingsForm, words }: { settingsForm?: () => LiveCon
                     if (canSaveName) saveName()
                   }}
                 >
-                  <Input id="drc-name" className="drc-name-input" data-testid="drc-name-input" value={draftName} maxLength={60} autoComplete="off" disabled={busy || nameLocked} onChange={(event) => setDraft(event.target.value)} />
+                  <Input id="drc-name" className="drc-name-input" data-testid="drc-name-input" value={draftName} maxLength={60} autoComplete="off" disabled={busy} onChange={(event) => setDraft(event.target.value)} />
                   <Button type="submit" variant="outline" size="sm" data-testid="drc-name-save" disabled={!canSaveName}>
                     {t('machine.save')}
                   </Button>

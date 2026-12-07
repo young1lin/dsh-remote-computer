@@ -72,9 +72,10 @@ export class GateService {
     this.secrets.push(secret)
   }
 
-  /** The name announced to the Hub: the configured one, else the saved runtime name, else the host name. */
+  /** The name announced to the Hub: the saved runtime name (the page rename), else the configured
+   * default, else the host name. The page owns the name; the config is only a default. */
   effectiveName(machineName: string): string {
-    return machineName || this.options.files.readMachine().name || hostname()
+    return this.options.files.readMachine().name || machineName || hostname()
   }
 
   /** The Hub address a start uses now: a pending link's Hub, else the configured address, else the Hub this machine joined ('' when none). */

@@ -72,7 +72,6 @@ export const en = {
   'revoked.line': 'Account {account} can no longer open this machine since {time}.',
   'machine.title': 'This machine',
   'machine.name': 'Name in the Hub',
-  'machine.name_locked': "Set in the plugin row's configuration in this profile's cordis.patch.yml. Clear it there to rename here.",
   'machine.name_desc': 'How the Hub lists this machine.',
   'machine.save': 'Save',
   'machine.saved': 'Saved. The Hub now shows this machine as {name}.',

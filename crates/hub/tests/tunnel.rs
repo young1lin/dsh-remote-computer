@@ -574,6 +574,7 @@ impl Rig {
 
     async fn cleanup(&self) {
         sqlx::query("DELETE FROM machine_grants WHERE machine_id = $1").bind(&self.machine).execute(&self.admin).await.unwrap();
+        sqlx::query("DELETE FROM machines WHERE machine_id = $1").bind(&self.machine).execute(&self.admin).await.unwrap();
         // Every device id of a rig starts with its account name (its machine, the join tests'
         // other keys): the allowlist rows and the key pins are keyed by device id alone.
         let devices = format!("{}-%", self.name);
@@ -2163,6 +2164,38 @@ async fn the_machines_route_lists_the_granted_machines_with_their_tunnel() {
     assert_eq!(machines[0]["capabilities"]["dsh"], "test");
     let (status, _) = list("not-a-session").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    rig.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_machine_name_persists_past_the_hubs_memory() {
+    let Some(rig) = rig("tunnel-name", TunnelConfig::default()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let hub_cookie = rig.cookie().await;
+    rig.grant().await;
+    // The register upserted the announced name into the machines table.
+    let stored: String = sqlx::query_scalar("SELECT name FROM machines WHERE machine_id = $1")
+        .bind(&rig.machine)
+        .fetch_one(&rig.admin)
+        .await
+        .expect("the name is persisted");
+    assert_eq!(stored, "The fake gate's machine");
+    let (status, body) = rig.hub_get("/api/v0/machines", &hub_cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let machines = body["machines"].as_array().expect("an array");
+    let row = machines.iter().find(|m| m["id"].as_str() == Some(rig.machine.as_str())).expect("the granted machine is listed");
+    assert_eq!(row["name"], "The fake gate's machine");
+    assert_eq!(row["online"], true);
+    // The Hub's memory loses the machine (a restart, or the machine removed): the persisted
+    // name still shows, not the raw id.
+    let _ = rig.hub.tunnels().forget_machine(&rig.machine);
+    let (status, body) = rig.hub_get("/api/v0/machines", &hub_cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let machines = body["machines"].as_array().expect("an array");
+    let row = machines.iter().find(|m| m["id"].as_str() == Some(rig.machine.as_str())).expect("the granted machine is listed");
+    assert_eq!(row["name"], "The fake gate's machine", "the persisted name survives the Hub's memory");
+    assert_eq!(row["online"], false);
+    drop(gate);
     rig.cleanup().await;
 }
 

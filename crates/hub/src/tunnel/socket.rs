@@ -48,6 +48,7 @@ use page_tunnel::{ConnectionMessage, DecodeError, Frame, StreamId};
 use super::registry::{NewMachine, StreamEvent, ToGate, CLOSE_MACHINE_LEFT, GATE_QUEUE};
 use crate::audit::{self, kind, Actor, Event};
 use crate::machine_grants;
+use crate::machine_names;
 use super::{capabilities_fit, frames, TunnelConfig, CAPABILITY};
 use crate::conn::{self, ConnConfig, Heartbeat, HeartbeatAction, Outcome, Session};
 use crate::hub::{close_frame, message_bytes, Hub, Outbound, CLOSE_ADMISSION, CLOSE_STORE_UNAVAILABLE, OUTBOUND_QUEUE};
@@ -335,6 +336,13 @@ async fn on_text(hub: &Hub, tunnels: &super::registry::Tunnels, session: &mut Se
         return Step::Refuse(HubError::unauthorized(CLOSE_MACHINE_ID).to_frame(), CLOSE_MACHINE_ID);
     }
     tunnels.register(session.conn_id(), NewMachine { id: &id, name: &name, capabilities }, gate_tx.clone(), hub.now_ms());
+    // Persist the announced name so it survives a Hub restart and shows for an offline machine
+    // (docs/designs/hub-machine-name-2026-12-07.md); best-effort, the register still succeeds.
+    if let Some(pool) = hub.store().pool() {
+        if let Err(e) = machine_names::remember_name(pool, &id, &name, hub.now_ms()).await {
+            log_warn!("tunnel machine name not persisted machine={id} error=\"{e}\"");
+        }
+    }
     *machine = Some(id.clone());
     log_info!("tunnel ready conn={} machine={id} heartbeat_ms={}", session.conn_id(), cfg.heartbeat.as_millis());
     record(hub, Event::new(kind::MACHINE_ONLINE, Actor::Machine(id.clone())).ip(ip).detail(serde_json::json!({ "name": name }))).await;

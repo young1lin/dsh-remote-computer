@@ -66,7 +66,6 @@ export const zh: Record<Key, string> = {
   'revoked.line': '账号 {account} 自 {time} 起无法再打开这台机器。',
   'machine.title': '这台机器',
   'machine.name': '在 Hub 中的名称',
-  'machine.name_locked': '已在当前配置文件的插件行（cordis.patch.yml）中设置。请在那里清除后才能在这里重命名。',
   'machine.name_desc': 'Hub 列出这台机器时显示的名称。',
   'machine.save': '保存',
   'machine.saved': '已保存。Hub 现在把这台机器显示为 {name}。',

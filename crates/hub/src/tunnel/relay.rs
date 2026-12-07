@@ -947,10 +947,20 @@ pub async fn machines(State(state): State<AppState>, headers: HeaderMap) -> Resp
         Err(e) => return refused(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string()),
     };
     let known = state.hub.tunnels().machines();
+    // The persisted names (machines table): a machine the in-memory registry does not hold -
+    // offline, or a Hub that just restarted - keeps its announced name instead of the raw id.
+    let persisted = crate::machine_names::names(accounts.pool()).await.unwrap_or_else(|e| {
+        log_warn!("machines names not loaded error=\"{e}\"");
+        std::collections::HashMap::new()
+    });
     let view = |id: &str| -> (String, bool, serde_json::Value, Option<u64>) {
         let info = known.iter().find(|machine| machine.id.eq_ignore_ascii_case(id));
+        let name = info
+            .map(|machine| machine.name.clone())
+            .or_else(|| persisted.get(id).cloned())
+            .unwrap_or_else(|| id.to_owned());
         (
-            info.map_or(id.to_owned(), |machine| machine.name.clone()),
+            name,
             info.is_some_and(|machine| machine.online),
             info.map(|machine| machine.capabilities.clone()).unwrap_or(serde_json::Value::Null),
             info.map(|machine| machine.last_seen_at_ms),

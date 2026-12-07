@@ -97,6 +97,7 @@ pub mod hub_events;
 pub mod logging;
 pub mod machine_grants;
 pub mod machine_join;
+pub mod machine_names;
 pub mod proofs;
 pub mod passkeys;
 pub mod proto;

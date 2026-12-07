@@ -232,18 +232,20 @@ test("no Hub address at all: idle, not configured", async () => {
   assert.deepEqual(t.service.status.snapshot(), { state: "idle", hubUrl: "", name: hostname(), machineName: "" });
 });
 
-test("the names: the configured one wins, else the saved runtime name, else the host name", async () => {
+test("the names: the saved runtime name wins, else the configured default, else the host name", async () => {
   const t = fresh();
   t.pin.set({ hubWs: "wss://hub.example/tunnel", origin: "https://hub.example", pinnedAt: 1 });
   await t.service.configure({ hubUrl: "", machineName: "" });
   assert.equal(calls.starts[0].name, hostname());
-  t.machine.set({ name: "Desk" });
-  await t.service.configure({ hubUrl: "", machineName: "" });
-  assert.equal(calls.starts[1].name, "Desk");
-  assert.equal(t.service.status.snapshot().name, "Desk");
+  // The configured name is a default, used while no runtime name is saved.
   await t.service.configure({ hubUrl: "", machineName: "Configured" });
-  assert.equal(calls.starts[2].name, "Configured");
+  assert.equal(calls.starts[1].name, "Configured");
   assert.equal(t.service.status.snapshot().machineName, "Configured");
+  // A page rename (the saved runtime name) overrides the configured default.
+  t.machine.set({ name: "Desk" });
+  await t.service.configure({ hubUrl: "", machineName: "Configured" });
+  assert.equal(calls.starts[2].name, "Desk");
+  assert.equal(t.service.status.snapshot().name, "Desk");
 });
 
 test("a Hub address that names no Hub is idle with the reason; a library that throws starting is idle with its message", async () => {
