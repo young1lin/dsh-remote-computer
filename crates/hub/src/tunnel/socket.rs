@@ -264,6 +264,7 @@ pub async fn handle(mut socket: WebSocket, hub: Arc<Hub>, conn: ConnConfig, cfg:
         let since = online_since_ms.unwrap_or(now_ms);
         let detail = serde_json::json!({ "reason": reason, "durationMs": now_ms.saturating_sub(since) });
         record(&hub, Event::new(kind::MACHINE_OFFLINE, Actor::Machine(id.to_owned())).ip(ip).detail(detail)).await;
+        tunnels.publish_presence(hub.store().pool(), id, serde_json::json!({ "t": "machine.offline", "machineId": id, "at": now_ms })).await;
     }
     // Ask the session, not leave(): after hub.shutdown() the table is already empty.
     let was_joined = session.is_joined();
@@ -345,6 +346,7 @@ async fn on_text(hub: &Hub, tunnels: &super::registry::Tunnels, session: &mut Se
     }
     *machine = Some(id.clone());
     log_info!("tunnel ready conn={} machine={id} heartbeat_ms={}", session.conn_id(), cfg.heartbeat.as_millis());
+    tunnels.publish_presence(hub.store().pool(), &id, serde_json::json!({ "t": "machine.online", "machineId": id, "name": name.clone(), "at": hub.now_ms() })).await;
     record(hub, Event::new(kind::MACHINE_ONLINE, Actor::Machine(id.clone())).ip(ip).detail(serde_json::json!({ "name": name }))).await;
     Step::Reply(serde_json::to_value(cfg.tunnel_ready()).expect("tunnel-ready serializes"))
 }
@@ -391,6 +393,8 @@ async fn join_before_admission(hub: &Hub, conn_id: proto::ConnId, frame: &Value,
     };
     log_info!("machine joined machine={device_id} account={} pending confirmation", taken.account_id);
     record(hub, Event::new(kind::MACHINE_JOINED, Actor::Machine(device_id.to_owned())).subject(taken.account_id).ip(ip)).await;
+    let join_id = machine_join::join_id(&crate::sessions::token_hash(ticket));
+    hub.tunnels().publish_presence_to(&[taken.account_id], serde_json::json!({ "t": "machine.joined", "machineId": device_id, "joinId": join_id, "matchCode": taken.match_code, "name": taken.name_hint, "at": hub.now_ms() }));
     None
 }
 
@@ -411,11 +415,14 @@ async fn leave(hub: &Hub, tunnels: &super::registry::Tunnels, machine_id: &str, 
         Some(pool) => {
             // The label goes with the allowlist row: read it first, for the record.
             let label = audit::machine_label(pool, machine_id).await;
+            // The audience BEFORE the leave deletes the grants: the former holders hear of it.
+            let audience = super::registry::Tunnels::presence_audience(pool, machine_id).await;
             match machine_join::leave(pool, machine_id).await {
                 Ok(removed) => {
                     log_info!("machine left machine={machine_id} allowlist_rows={} grant_rows={}", removed.allowlist_rows, removed.grant_rows);
                     // Recorded before the registry forgets the machine, so it keeps its announced name.
                     record(hub, Event::new(kind::MACHINE_LEFT, Actor::Machine(machine_id.to_owned())).machine_labelled(machine_id, label.as_deref()).ip(ip)).await;
+                    tunnels.publish_presence_to(&audience, serde_json::json!({ "t": "machine.left", "machineId": machine_id, "at": hub.now_ms() }));
                 }
                 Err(e) => log_warn!("machine left machine={machine_id} but the store failed error=\"{e}\""),
             }
@@ -445,6 +452,7 @@ async fn revoke_access(hub: &Hub, tunnels: &super::registry::Tunnels, machine_id
         Some(pool) => match machine_grants::revoke(pool, machine_id, account_id, Some("machine")).await {
             Ok(Some(row)) => {
                 crate::router::access_revoked(tunnels, machine_id, account_id, row.account.as_deref().unwrap_or(account), "machine");
+                tunnels.revoke_presence(machine_id, account_id, hub.now_ms());
                 record(hub, Event::new(kind::ACCESS_REVOKED, Actor::Machine(machine_id.to_owned())).subject(account_id).ip(ip)).await;
             }
             Ok(None) => log_info!("tunnel revoke-access machine={machine_id} account_id={account_id} had_access=false"),
@@ -453,6 +461,7 @@ async fn revoke_access(hub: &Hub, tunnels: &super::registry::Tunnels, machine_id
         None => {
             if tunnels.revoke_memory(machine_id, account_id) {
                 crate::router::access_revoked(tunnels, machine_id, account_id, account, "machine");
+                tunnels.revoke_presence(machine_id, account_id, hub.now_ms());
             } else {
                 log_info!("tunnel revoke-access machine={machine_id} account_id={account_id} had_access=false");
             }

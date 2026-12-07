@@ -208,6 +208,17 @@ async fn serve(cfg: Config) -> ExitCode {
             if closed > 0 {
                 log_info!("machine grant change ended streams machine={} account={} revoked={} streams={closed}", change.machine_id, change.account_id, change.revoked);
             }
+            // The presence tap: a command-line revoke ends the account's presence of the machine
+            // (a web/machine revoke publishes at its own call site); a grant tells the account to
+            // refetch its machines list.
+            let now = grants_hub.now_ms();
+            if change.revoked {
+                if !matches!(change.by.as_deref(), Some("web") | Some("machine")) {
+                    grants_hub.tunnels().revoke_presence(&change.machine_id, change.account_id, now);
+                }
+            } else {
+                grants_hub.tunnels().bus().publish_text(change.account_id, serde_json::json!({ "t": "presence.invalidate", "machineId": change.machine_id, "at": now }));
+            }
         }));
         // Traffic: seed the cumulative per-account x machine totals from the table so they
         // continue across a restart, then flush counter deltas every few seconds

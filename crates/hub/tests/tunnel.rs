@@ -297,6 +297,14 @@ async fn rig(tag: &str, config: TunnelConfig) -> Option<Rig> {
     let listener_hub = hub.clone();
     tokio::spawn(machine_grants::listen(admin.clone(), move |change| {
         listener_hub.tunnels().on_grant_change(change);
+        let now = listener_hub.now_ms();
+        if change.revoked {
+            if !matches!(change.by.as_deref(), Some("web") | Some("machine")) {
+                listener_hub.tunnels().revoke_presence(&change.machine_id, change.account_id, now);
+            }
+        } else {
+            listener_hub.tunnels().bus().publish_text(change.account_id, json!({ "t": "presence.invalidate", "machineId": change.machine_id, "at": now }));
+        }
     }));
     // The event-bus wiring the running Hub spawns (the rig drives the same lib functions):
     // the live traffic sampler and the shared expiry sweep (streams + bus connections).
@@ -3559,6 +3567,137 @@ async fn bus_is_account_scoped() {
     assert_eq!(event["machineId"], json!(rig.machine), "only the own account's event arrives");
     sink.send(WsMessage::text(json!({ "t": "ping" }).to_string())).await.unwrap();
     bus_until(&mut stream, |v| v["t"] == json!("pong")).await;
+    rig.cleanup().await;
+}
+
+// ===== The presence producer (T5 of docs/designs/hub-event-bus-2026-12-07.md) =====
+
+/// Subscribe the bus presence topic and drain its snapshot, leaving the stream at the live edge.
+async fn bus_presence(rig: &Rig, cookie: &str) -> (WsSink, WsStream) {
+    let ws = bus_connect(rig, cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["presence"] }).to_string())).await.unwrap();
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end") && v["topic"] == json!("presence")).await;
+    // The clock advances past the snapshot read (as a real clock does): a producer event after
+    // this is strictly newer than the snapshot, so the snapshot dedupe passes it.
+    rig.now.fetch_add(1, Ordering::SeqCst);
+    (sink, stream)
+}
+
+/// machine.online reaches the grant holder; the audience is exactly the machines-list holders.
+#[tokio::test]
+async fn presence_online_reaches_the_grant_holder() {
+    let Some(rig) = rig("pres-online", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    rig.grant().await;
+    let account = rig.account_id().await;
+    assert_eq!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await, vec![account]);
+    let (_sink, mut stream) = bus_presence(&rig, &cookie).await;
+    let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let event = bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
+    assert_eq!(event["machineId"], json!(rig.machine));
+    assert_eq!(event["name"], json!("The fake gate's machine"), "the announced name");
+    rig.cleanup().await;
+}
+
+/// A pending join is visible only to its issuer: machine.joined carries joinId and matchCode and
+/// reaches the issuer's bus; the confirmation then publishes machine.confirmed.
+#[tokio::test]
+async fn presence_joined_pending_visible_only_to_issuer() {
+    let Some(rig) = rig("pres-joined", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    let account = rig.account_id().await;
+    let (status, body) = hub_post(&rig, "/api/v0/machines/join", &cookie, json!({ "name": "Laptop" }).to_string().into_bytes()).await;
+    assert_eq!(status, StatusCode::OK);
+    let issued: Value = serde_json::from_slice(&body).unwrap();
+    let ticket = issued["ticket"].as_str().unwrap().to_owned();
+    let join_id = issued["joinId"].as_str().unwrap().to_owned();
+    let (_sink, mut stream) = bus_presence(&rig, &cookie).await;
+    // Before the machine takes the ticket the pending row names no machine: the audience is empty.
+    assert!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await.is_empty(), "no audience before the take");
+    let key = Key::new(71);
+    let (mut gsink, mut gstream) = gate_socket(&rig, &key.gate_hello(&rig.machine, 1, rig.hub.now_ms(), Some(&ticket))).await;
+    text_frame(&mut gstream, "welcome").await;
+    gsink.send(WsMessage::text(serde_json::to_string(&ConnectionMessage::machine(rig.machine.clone(), "Laptop", json!({ "dsh": "test" }))).unwrap())).await.unwrap();
+    text_frame(&mut gstream, "tunnel-ready").await;
+    // The take names the machine: the pending audience is its issuer alone.
+    assert_eq!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await, vec![account]);
+    let joined = bus_until(&mut stream, |v| v["t"] == json!("machine.joined")).await;
+    assert_eq!(joined["machineId"], json!(rig.machine));
+    assert_eq!(joined["joinId"], json!(join_id));
+    let code = machine_join::match_code(&sessions::token_hash(&ticket), &key.bytes());
+    assert_eq!(joined["matchCode"], json!(code));
+    // The confirmation grants the account and publishes machine.confirmed.
+    rig.proved(&cookie).await;
+    let (status, body) = hub_post(&rig, "/api/v0/machines/join/confirm", &cookie, json!({ "machineId": rig.machine, "matchCode": code }).to_string().into_bytes()).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let confirmed = bus_until(&mut stream, |v| v["t"] == json!("machine.confirmed")).await;
+    assert_eq!(confirmed["machineId"], json!(rig.machine));
+    assert_eq!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await, vec![account]);
+    rig.cleanup().await;
+}
+
+/// machine.left reaches the former holder: the audience is captured BEFORE the leave deletes the
+/// grants, so the holder still hears of it though the audience is empty afterwards.
+#[tokio::test]
+async fn presence_left_reaches_the_former_holder() {
+    let Some(rig) = rig("pres-left", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    rig.grant().await;
+    let (_sink, mut stream) = bus_presence(&rig, &cookie).await;
+    let mut gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
+    gate.outbox.send(json!({ "t": "machine-leave" }).to_string()).await.expect("queued");
+    let left = bus_until(&mut stream, |v| v["t"] == json!("machine.left")).await;
+    assert_eq!(left["machineId"], json!(rig.machine));
+    let (code, _) = gate.closed().await;
+    assert_eq!(code, 1008);
+    assert!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await.is_empty(), "the grants are gone after the leave");
+    rig.cleanup().await;
+}
+
+/// machine.removed reaches the former holder when the Hub revokes the machine (the audience is
+/// captured before the leave deletes the grants).
+#[tokio::test]
+async fn presence_removed_reaches_the_former_holder() {
+    let Some(rig) = rig("pres-removed", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    rig.grant().await;
+    let (_sink, mut stream) = bus_presence(&rig, &cookie).await;
+    let mut gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
+    rig.proved(&cookie).await;
+    let path = format!("/api/v0/machines/{}/revoke", rig.machine);
+    let (status, _) = hub_post(&rig, &path, &cookie, b"{}".to_vec()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let removed = bus_until(&mut stream, |v| v["t"] == json!("machine.removed")).await;
+    assert_eq!(removed["machineId"], json!(rig.machine));
+    let (code, _) = gate.closed().await;
+    assert_eq!(code, 1008);
+    rig.cleanup().await;
+}
+
+/// An expired grant is still in the audience (the machines list shows it as expired): its holder
+/// receives the machine's presence, and the snapshot row is marked expired.
+#[tokio::test]
+async fn presence_expired_grant_still_listed() {
+    let Some(rig) = rig("pres-expired", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    let account = rig.account_id().await;
+    let now = rig.hub.now_ms();
+    machine_grants::grant(&rig.admin, &rig.machine, account, Some("test"), Some((now - 1_000) as i64)).await.unwrap();
+    assert_eq!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await, vec![account], "an expired grant is still listed");
+    let ws = bus_connect(&rig, &cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["presence"] }).to_string())).await.unwrap();
+    let row = bus_until(&mut stream, |v| v["t"] == json!("machine.row")).await;
+    assert_eq!(row["row"]["id"], json!(rig.machine));
+    assert_eq!(row["row"]["expired"], json!(true), "the snapshot row is expired");
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end")).await;
+    rig.now.fetch_add(1, Ordering::SeqCst);
+    let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let event = bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
+    assert_eq!(event["machineId"], json!(rig.machine), "the expired holder still receives presence");
     rig.cleanup().await;
 }
 

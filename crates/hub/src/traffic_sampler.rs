@@ -151,7 +151,7 @@ impl Sampler {
             let aggregate = TrafficSample { machine_id: None, ts_ms: now_ms, rates: rate(delta) };
             rings.aggregate.push(aggregate.clone());
             let mut samples = vec![aggregate];
-            for ((a, machine), d) in machine_delta.iter().filter(|((a, _), _)| *a == account) {
+            for ((_a, machine), d) in machine_delta.iter().filter(|((a, _), _)| *a == account) {
                 let sample = TrafficSample { machine_id: Some(machine.clone()), ts_ms: now_ms, rates: rate(*d) };
                 rings.machines.entry(machine.clone()).or_default().push(sample.clone());
                 samples.push(sample);

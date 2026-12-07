@@ -844,6 +844,7 @@ async fn machines_join_confirm(State(state): State<AppState>, ConnectInfo(peer):
             log_info!("machine join confirmed machine={} account_id={} expires_at_ms={} gate_told={told}", confirmed.machine_id, live.account_id, confirmed.expires_at_ms.map(|ms| ms.to_string()).unwrap_or_default());
             let event = Event::new(kind::MACHINE_CONFIRMED, Actor::Account(live.account_id)).subject(live.account_id).machine(&confirmed.machine_id).ip(peer_ip(peer, &headers));
             record(&state, event.detail(json!({ "expiresAtMs": confirmed.expires_at_ms }))).await;
+            state.hub.tunnels().publish_presence(Some(accounts.pool()), &confirmed.machine_id, json!({ "t": "machine.confirmed", "machineId": confirmed.machine_id, "expiresAtMs": confirmed.expires_at_ms, "at": now })).await;
             no_store(Json(json!({ "machineId": confirmed.machine_id, "expiresAtMs": confirmed.expires_at_ms })).into_response())
         }
         Err(machine_join::ConfirmError::NotFound) => api_error(StatusCode::NOT_FOUND, "join_not_found", "No pending join of this account for that ticket or machine", None),
@@ -904,6 +905,7 @@ async fn machines_join_reject(State(state): State<AppState>, ConnectInfo(peer): 
                 event = event.machine(machine_id).announced_name(announced);
             }
             record(&state, event).await;
+            state.hub.tunnels().publish_presence_to(&[live.account_id], json!({ "t": "machine.rejected", "machineId": removed.machine_id, "at": state.hub.now_ms() }));
             no_store(Json(json!({ "machineId": removed.machine_id })).into_response())
         }
         Err(machine_join::ConfirmError::NotFound) => api_error(StatusCode::NOT_FOUND, "join_not_found", "No pending join of this account for that ticket or machine", None),
@@ -984,6 +986,7 @@ async fn machine_renew(State(state): State<AppState>, ConnectInfo(peer): Connect
             log_info!("machine access renewed machine={machine_id} account_id={} expires_at_ms={} by=web", live.account_id, expires_at_ms.map(|ms| ms.to_string()).unwrap_or_default());
             let event = Event::new(kind::ACCESS_RENEWED, Actor::Account(live.account_id)).subject(live.account_id).machine(&machine_id).ip(peer_ip(peer, &headers));
             record(&state, event.detail(json!({ "expiresAtMs": expires_at_ms }))).await;
+            state.hub.tunnels().bus().publish_text(live.account_id, json!({ "t": "presence.invalidate", "machineId": machine_id.clone(), "at": now }));
             no_store(Json(json!({ "machineId": machine_id, "expiresAtMs": expires_at_ms })).into_response())
         }
         Ok(None) => api_error(StatusCode::NOT_FOUND, "machine_not_found", "This account holds no access on the machine", None),
@@ -1022,6 +1025,7 @@ async fn machine_grant_revoke(State(state): State<AppState>, ConnectInfo(peer): 
         Ok(Some(_)) => {
             access_revoked(state.hub.tunnels(), &machine_id, live.account_id, &live.account, "web");
             record(&state, Event::new(kind::ACCESS_REVOKED, Actor::Account(live.account_id)).subject(live.account_id).machine(&machine_id).ip(peer_ip(peer, &headers))).await;
+            state.hub.tunnels().revoke_presence(&machine_id, live.account_id, state.hub.now_ms());
             no_content(None)
         }
         Ok(None) => api_error(StatusCode::NOT_FOUND, "machine_not_found", "This account holds no access to the machine", None),
@@ -1083,6 +1087,8 @@ async fn machine_revoke(State(state): State<AppState>, ConnectInfo(peer): Connec
     // The label goes with the allowlist row and the announced name with the registry: read both first.
     let label = row.as_ref().map(|row| row.label.clone());
     let announced = state.hub.tunnels().machine(&machine_id).map(|info| info.name);
+    // The audience BEFORE the leave deletes the grants: every former holder hears of it.
+    let audience = tunnel::registry::Tunnels::presence_audience(accounts.pool(), &machine_id).await;
     match machine_join::leave(accounts.pool(), &machine_id).await {
         Ok(removed) => log_info!("machine revoked machine={machine_id} allowlist_rows={} access_rows={}", removed.allowlist_rows, removed.grant_rows),
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string(), None),
@@ -1094,6 +1100,10 @@ async fn machine_revoke(State(state): State<AppState>, ConnectInfo(peer): Connec
     log_info!("machine revoked machine={machine_id} by_account={} registrar={registrar} holder={holder}", live.account_id);
     let removed = Event::new(kind::MACHINE_REMOVED, Actor::Account(live.account_id)).machine_labelled(&machine_id, label.as_deref()).announced_name(announced);
     record(&state, removed.ip(peer_ip(peer, &headers))).await;
+    state.hub.tunnels().publish_presence_to(&audience, json!({ "t": "machine.removed", "machineId": machine_id.clone(), "at": state.hub.now_ms() }));
+    for account in &audience {
+        state.hub.tunnels().bus().revoke_machine(*account, &machine_id);
+    }
     no_content(None)
 }
 
