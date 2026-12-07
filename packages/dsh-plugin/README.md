@@ -9,6 +9,25 @@ the plugin speaks no protocol with the Hub beyond the page tunnel. What the Hub'
 this DSH's own web UI, carried over the Hub's tunnel; the DSH web server stays the authority for
 every request.
 
+## Install
+
+Install the published plugin into a DSH profile with DSH's own `plugin add` (the profile of `dsh web`
+is `web`), then switch it on on DSH's Plugins page:
+
+```sh
+dsh plugin --profile web add @young1lin/dsh-remote-computer
+```
+
+`plugin add` forwards to pnpm in the profile directory, so this installs the latest published version
+from npm. To update an existing install, add `@latest`. To install a local build, pack the tarball
+(`pnpm pack:tgz`, under `.local/dist`) and `dsh plugin --profile web add <path-to-tgz>`. When
+reinstalling a same-named `file:` tarball, delete the profile's `pnpm-lock.yaml` and the package
+directory first, or pnpm keeps the old copy in `node_modules`.
+
+Then open the **Remote Computer** page (the sidebar) and paste the Hub's add-machine link
+(`<hub origin>/add#ticket=<ticket>`); confirm the Hub it names and compare the matching code with the
+Hub's page. `hubUrl` and `machineName` are set in the profile's `cordis.patch.yml` (see Settings below).
+
 ## How it works
 
 1. On another device, the Hub's page offers an **add-machine link**:
