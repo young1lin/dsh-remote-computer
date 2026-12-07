@@ -2841,14 +2841,19 @@ struct RawBrowser {
 
 impl RawBrowser {
     async fn open(rig: &Rig, path: &str, cookie: &str, offer_deflate: bool) -> (RawBrowser, u16, HeaderMap) {
+        Self::open_offer(rig, path, cookie, offer_deflate.then_some("permessage-deflate; client_max_window_bits")).await
+    }
+
+    /// `open` with the exact `sec-websocket-extensions` offer (None offers no extension).
+    async fn open_offer(rig: &Rig, path: &str, cookie: &str, extensions: Option<&str>) -> (RawBrowser, u16, HeaderMap) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut socket = tokio::net::TcpStream::connect(rig.addr).await.expect("the Hub's listener");
         let mut request = format!(
             "GET {} HTTP/1.1\r\nhost: {}\r\ncookie: {}={}\r\norigin: {}\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: {}\r\nsec-websocket-version: 13\r\n",
             rig.page_path(path), rig.host(), MACHINE_COOKIE_NAME, cookie, ORIGIN, RAW_KEY
         );
-        if offer_deflate {
-            request.push_str("sec-websocket-extensions: permessage-deflate; client_max_window_bits\r\n");
+        if let Some(extensions) = extensions {
+            request.push_str(&format!("sec-websocket-extensions: {extensions}\r\n"));
         }
         request.push_str("\r\n");
         socket.write_all(request.as_bytes()).await.expect("the handshake writes");
@@ -2869,7 +2874,7 @@ impl RawBrowser {
                 headers.insert(HeaderName::from_bytes(name.trim().as_bytes()).expect("a header name"), value.trim().parse().expect("a header value"));
             }
         }
-        let deflate = offer_deflate && headers.contains_key("sec-websocket-extensions");
+        let deflate = headers.contains_key("sec-websocket-extensions");
         (RawBrowser { socket, buf: buf[head_end..].to_vec(), deflate }, status, headers)
     }
 
@@ -3083,5 +3088,54 @@ async fn a_browser_fault_closes_the_socket_with_its_code() {
     assert_eq!((opcode, u16::from_be_bytes([payload[0], payload[1]])), (0x8, 1009), "the inflated cap");
 
     gate.until(|log| log.closes.lock().unwrap().iter().filter(|(_, reason)| reason.message.contains("browser-protocol")).count() >= 3).await;
+    rig.cleanup().await;
+}
+/// RFC 7692 section 7.1.2.2 (the review of 2026-12-07): the simplest offer,
+/// `permessage-deflate` without `client_max_window_bits`, must be answered without that
+/// parameter — a client receiving it in the response MUST fail the connection. Browsers
+/// always send the parameter, so this bare-offer client is the one that exercises the rule.
+#[tokio::test]
+async fn a_bare_deflate_offer_is_answered_without_client_max_window_bits() {
+    let Some(rig) = rig("tunnel-ws-deflate-bare", TunnelConfig::default()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.signed_in().await;
+    let (mut browser, status, answer) = RawBrowser::open_offer(&rig, "/ws-big", &cookie, Some("permessage-deflate")).await;
+    assert_eq!(status, 101);
+    let extensions = answer.get("sec-websocket-extensions").and_then(|v| v.to_str().ok()).expect("the extension is agreed");
+    assert!(extensions.contains("permessage-deflate"), "{extensions}");
+    assert!(!extensions.contains("client_max_window_bits"), "the response must not carry it unoffered: {extensions}");
+    assert!(extensions.contains("server_max_window_bits=15"), "the server window may be carried: {extensions}");
+    assert!(browser.deflate);
+    // The socket works: the greeting arrives compressed and inflates to the exact text.
+    let (fin, rsv1, opcode, payload) = browser.frame().await;
+    assert_eq!((fin, rsv1, opcode), (true, true, 0x1));
+    assert_eq!(String::from_utf8(raw_inflate(&payload)).expect("utf8"), ascii_greeting());
+    // The fake DSH sends the greeting again as binary (uncompressed); consume it.
+    let (opcode, rsv1, bytes) = browser.message().await;
+    assert_eq!((opcode, rsv1), (0x2, false));
+    assert_eq!(bytes, ascii_greeting().into_bytes());
+    browser.send_text("small").await;
+    let (opcode, rsv1, bytes) = browser.message().await;
+    assert_eq!((opcode, rsv1, String::from_utf8(bytes).expect("utf8")), (0x1, false, "small".to_owned()));
+    browser.send_close(1000, "").await;
+    gate.until(|log| log.closes.lock().unwrap().iter().any(|(_, reason)| reason.message.contains("browser-closed"))).await;
+    rig.cleanup().await;
+}
+
+/// RFC 6455 section 5.2: the most significant bit of a 64-bit payload length MUST be 0;
+/// a frame with it set is a protocol fault (1002), not a size fault.
+#[tokio::test]
+async fn a_frame_length_with_the_high_bit_set_is_a_protocol_fault() {
+    use tokio::io::AsyncWriteExt;
+    let Some(rig) = rig("tunnel-ws-len-highbit", TunnelConfig::default()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.signed_in().await;
+    let (mut browser, status, _) = RawBrowser::open(&rig, "/ws", &cookie, false).await;
+    assert_eq!(status, 101);
+    // FIN+text, masked, 64-bit length with the high bit set (2^63), then the mask key.
+    browser.socket.write_all(&[0x81, 0xFF, 0x80, 0, 0, 0, 0, 0, 0, 0, 0x12, 0x34, 0x56, 0x78]).await.expect("the frame writes");
+    let (opcode, _, payload) = browser.message().await;
+    assert_eq!((opcode, u16::from_be_bytes([payload[0], payload[1]])), (0x8, 1002), "the high bit is a protocol fault");
+    gate.until(|log| log.closes.lock().unwrap().iter().any(|(_, reason)| reason.message.contains("browser-protocol"))).await;
     rig.cleanup().await;
 }

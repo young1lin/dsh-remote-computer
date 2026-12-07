@@ -48,8 +48,11 @@ pub struct WsConfig {
 /// window's stream.
 #[derive(Clone, Copy, Debug)]
 pub struct Deflate {
-    /// The window the browser's compressor may use (`client_max_window_bits`).
-    pub client_window: u8,
+    /// The window the browser's compressor may use (`client_max_window_bits`), when the offer
+    /// named that parameter. `None` when the offer lacked it: RFC 7692 section 7.1.2.2 then
+    /// forbids the response from carrying it. The Hub's 15-bit inflater reads any window up to
+    /// 15 either way.
+    pub client_window: Option<u8>,
 }
 
 /// One whole message or control event from the browser.
@@ -81,23 +84,32 @@ pub fn accept_key(key: &str) -> String {
 }
 
 /// The first compatible `permessage-deflate` offer, or none (the socket stays plain RFC 6455).
-/// The browser's window bits 8-15 are honoured; a smaller server window or an unknown
-/// parameter declines that offer. The response always imposes no context takeover in both
-/// directions and the Hub's fixed 15-bit server window.
+/// The browser's window bits 8-15 are honoured; a smaller server window, an unknown parameter,
+/// or a parameter name repeated within one offer (RFC 7692 section 7.1.2) declines that offer.
+/// The response always imposes no context takeover in both directions and the Hub's fixed
+/// 15-bit server window (section 7.1.2.1 allows it even unoffered); `client_max_window_bits`
+/// appears in the response only when the offer named it (section 7.1.2.2).
 pub fn negotiate(offer: Option<&str>) -> Option<Deflate> {
     for ext in offer?.split(',') {
         let mut parts = ext.split(';').map(str::trim);
         let Some(name) = parts.next() else { continue };
         if !name.eq_ignore_ascii_case("permessage-deflate") { continue; }
-        let mut deflate = Deflate { client_window: 15 };
+        let mut deflate = Deflate { client_window: None };
         let mut compatible = true;
+        let mut seen: Vec<String> = Vec::new();
         for param in parts {
-            let (key, value) = match param.split_once('=') {
+            let (raw_key, value) = match param.split_once('=') {
                 Some((key, value)) => (key.trim(), Some(value.trim())),
                 None => (param, None),
             };
+            let key = raw_key.to_ascii_lowercase();
+            if seen.iter().any(|k| k == &key) {
+                compatible = false;
+                break;
+            }
+            seen.push(key.clone());
             let window = |value: Option<&str>| value.and_then(|v| v.parse::<u8>().ok()).filter(|n| (8..=15).contains(n));
-            match key.to_ascii_lowercase().as_str() {
+            match key.as_str() {
                 "server_no_context_takeover" | "client_no_context_takeover" if value.is_none() => {}
                 // The Hub's compressor has one window size; only 15 is an offer it can keep.
                 "server_max_window_bits" => match window(value) {
@@ -105,9 +117,11 @@ pub fn negotiate(offer: Option<&str>) -> Option<Deflate> {
                     _ => { compatible = false; break; }
                 },
                 "client_max_window_bits" => match value {
-                    None => {}
+                    // A bare parameter means the client accepts one in the response; 15 is the
+                    // Hub's inflater window.
+                    None => deflate.client_window = Some(15),
                     Some(_) => match window(value) {
-                        Some(bits) => deflate.client_window = bits,
+                        Some(bits) => deflate.client_window = Some(bits),
                         None => { compatible = false; break; }
                     },
                 },
@@ -119,12 +133,15 @@ pub fn negotiate(offer: Option<&str>) -> Option<Deflate> {
     None
 }
 
-/// The `sec-websocket-extensions` value agreeing to these parameters.
+/// The `sec-websocket-extensions` value agreeing to these parameters. `client_max_window_bits`
+/// is carried only when the offer named it (RFC 7692 section 7.1.2.2); `server_max_window_bits`
+/// may be carried even unoffered (section 7.1.2.1).
 pub fn extension_response(deflate: &Deflate) -> String {
-    format!(
-        "permessage-deflate; server_no_context_takeover; client_no_context_takeover; server_max_window_bits=15; client_max_window_bits={}",
-        deflate.client_window
-    )
+    let mut response = String::from("permessage-deflate; server_no_context_takeover; client_no_context_takeover; server_max_window_bits=15");
+    if let Some(bits) = deflate.client_window {
+        response.push_str(&format!("; client_max_window_bits={bits}"));
+    }
+    response
 }
 
 /// Raw deflate of one whole message (RFC 7692): the trailing `00 00 FF FF` sync marker is
@@ -256,6 +273,9 @@ impl WsReader {
             127 => {
                 if buf.len() < 10 { return Ok(None); }
                 let len = u64::from_be_bytes(buf[2..10].try_into().expect("eight bytes"));
+                if len & (1u64 << 63) != 0 {
+                    return Err(WsError::Protocol(1002, "frame length high bit set"));
+                }
                 if len > usize::MAX as u64 {
                     return Err(WsError::Protocol(1009, "frame over the cap"));
                 }
@@ -359,7 +379,7 @@ fn parse_close(payload: &[u8]) -> Result<Option<(u16, String)>, WsError> {
         return Err(WsError::Protocol(1002, "short close payload"));
     }
     let code = u16::from_be_bytes([payload[0], payload[1]]);
-    let valid = matches!(code, 1000..=1003 | 1007..=1011 | 3000..=4999);
+    let valid = matches!(code, 1000..=1003 | 1007..=1014 | 3000..=4999);
     if !valid {
         return Err(WsError::Protocol(1002, "invalid close code"));
     }
@@ -464,9 +484,9 @@ mod tests {
     #[test]
     fn negotiation_reads_the_browser_offer() {
         let plain = negotiate(Some("permessage-deflate; client_max_window_bits")).expect("the browser offer");
-        assert_eq!(plain.client_window, 15);
+        assert_eq!(plain.client_window, Some(15));
         let small = negotiate(Some("permessage-deflate; client_max_window_bits=12")).expect("a smaller client window");
-        assert_eq!(small.client_window, 12);
+        assert_eq!(small.client_window, Some(12));
         assert!(negotiate(Some("permessage-deflate; server_max_window_bits=15; client_max_window_bits=8")).is_some());
         assert!(negotiate(Some("permessage-deflate; server_no_context_takeover; client_no_context_takeover")).is_some());
         assert!(negotiate(Some("x-webkit-deflate-frame")).is_none());
@@ -477,10 +497,35 @@ mod tests {
         assert!(negotiate(Some("permessage-deflate; client_max_window_bits=7")).is_none());
         assert!(negotiate(None).is_none());
         let second = negotiate(Some("x-webkit-deflate-frame, permessage-deflate; client_max_window_bits")).expect("the second offer");
-        assert_eq!(second.client_window, 15);
+        assert_eq!(second.client_window, Some(15));
         let response = extension_response(&plain);
         assert!(response.contains("server_no_context_takeover") && response.contains("client_no_context_takeover"));
         assert!(response.contains("server_max_window_bits=15"));
+        assert!(response.contains("client_max_window_bits=15"));
+    }
+
+    /// RFC 7692 section 7.1.2.2: an offer without `client_max_window_bits` (the simplest offer,
+    /// section 7.1.3) must be answered without it. A browser always sends the parameter, so
+    /// only a bare-offer client exercises this rule.
+    #[test]
+    fn a_bare_offer_is_answered_without_client_max_window_bits() {
+        let bare = negotiate(Some("permessage-deflate")).expect("the simplest offer is accepted");
+        assert_eq!(bare.client_window, None);
+        let response = extension_response(&bare);
+        assert!(!response.contains("client_max_window_bits"), "{response}");
+        assert!(response.contains("server_max_window_bits=15"), "the server window may be carried unoffered");
+        assert!(response.starts_with("permessage-deflate"));
+    }
+
+    /// RFC 7692 section 7.1.2: an offer repeating one parameter name is declined.
+    #[test]
+    fn an_offer_repeating_a_parameter_is_declined() {
+        assert!(negotiate(Some("permessage-deflate; client_max_window_bits; client_max_window_bits")).is_none());
+        assert!(negotiate(Some("permessage-deflate; client_max_window_bits=12; client_max_window_bits=15")).is_none());
+        assert!(negotiate(Some("permessage-deflate; server_no_context_takeover; server_no_context_takeover")).is_none());
+        assert!(negotiate(Some("permessage-deflate; server_max_window_bits=15; server_max_window_bits=15")).is_none());
+        // A repeated name in a LATER offer still declines that offer; an earlier clean one wins.
+        assert!(negotiate(Some("permessage-deflate, permessage-deflate; client_max_window_bits; client_max_window_bits")).is_some());
     }
 
     /// A compressed fixture an independent implementation produced (Node zlib, level 1,
@@ -541,5 +586,33 @@ mod tests {
         assert!(matches!(parse_close(&[0x03]), Err(WsError::Protocol(1002, _))));
         assert!(matches!(parse_close(&[0x03, 0xed]), Err(WsError::Protocol(1002, _))), "1005 never travels");
         assert!(matches!(parse_close(&[0x03, 0xe8, 0xff]), Err(WsError::Protocol(1007, _))));
+        // 1012-1014 are registered close codes (RFC 6455 IANA); 1015 is reserved.
+        for code in [1012u16, 1013, 1014] {
+            assert_eq!(parse_close(&code.to_be_bytes()).expect("registered"), Some((code, String::new())));
+        }
+        assert!(matches!(parse_close(&1015u16.to_be_bytes()), Err(WsError::Protocol(1002, _))), "1015 reserved");
+    }
+
+    /// Throughput of the synchronous compressor on a history-page-sized payload (the review's
+    /// spawn_blocking note): run with `--ignored --nocapture`. Not a pass/fail test.
+    #[test]
+    #[ignore]
+    fn bench_deflate_throughput() {
+        let unit = NODE_FIXTURE_TEXT.as_bytes();
+        for mib in [1usize, 10] {
+            let target = mib << 20;
+            let mut payload = Vec::with_capacity(target + unit.len());
+            while payload.len() < target {
+                payload.extend_from_slice(unit);
+            }
+            payload.truncate(target);
+            let start = std::time::Instant::now();
+            let out = deflate_bytes(&payload, 1).expect("compresses");
+            let elapsed = start.elapsed();
+            eprintln!(
+                "deflate level 1: {} MiB in {:?} ({:.0} MB/s), {} -> {} bytes",
+                mib, elapsed, mib as f64 / elapsed.as_secs_f64(), payload.len(), out.len()
+            );
+        }
     }
 }

@@ -210,9 +210,51 @@ Self-review (lead, code review of the diff against the drc-review checklist), 20
   the container removed afterwards. The production Hub and the owner's live DSH were never
   touched.
 
+## Independent review of 2026-12-07 (range c78fcf0..63b76d3) and dispositions
+
+An independent line-by-line review of ws.rs, the relay integration and the new tests, checked
+against RFC 7692, found one must-fix and a few smaller points. Dispositions:
+
+- **MUST FIX — `client_max_window_bits` carried unoffered (adopted, fixed).** RFC 7692
+  section 7.1.2.2: a response to an offer without `client_max_window_bits` MUST NOT include
+  it; section 7.1.3's simplest offer is bare `permessage-deflate`. `extension_response` always
+  emitted it, so a bare-offer client (not a browser — they always send the parameter) would
+  fail the handshake. Verified against the RFC text directly. Fix: `Deflate.client_window` is
+  now `Option<u8>` (None when the offer lacked the parameter), the response carries it only
+  for Some. `server_max_window_bits=15` stays unconditional — section 7.1.2.1 explicitly MAY
+  carry it unoffered. Regression tests: a unit case (bare offer -> response without the
+  parameter) and the rig case `a_bare_deflate_offer_is_answered_without_client_max_window_bits`
+  (a raw client offering bare permessage-deflate negotiates and exchanges compressed messages).
+- **MUST — duplicate parameters not declined (adopted, fixed).** Section 7.1.2: an offer
+  repeating a parameter name is declined. `negotiate` now keeps a seen-set per offer; unit
+  test `an_offer_repeating_a_parameter_is_declined`.
+- **64-bit length high bit (adopted, fixed).** RFC 6455 section 5.2: the MSB MUST be 0; now a
+  1002 protocol fault rather than relying on the frame cap. Rig case
+  `a_frame_length_with_the_high_bit_set_is_a_protocol_fault`.
+- **Close codes 1012-1014 (adopted, fixed).** Registered IANA codes, now accepted (1015 still
+  reserved); unit case extended.
+- **Truncated deflate stream accepted as complete (declined, harmless).** Inherent to the
+  sync-flush framing (no end marker distinguishes a complete message from one cut at a block
+  boundary); it only affects the sender's own stream, DSH rejects the bad JSON, no security
+  impact. The reviewer agreed it is harmless.
+- **Synchronous compression on a tokio worker (noted, deferred).** Measured (the ignored
+  `bench_deflate_throughput` test, miniz_oxide level 1): **~116 MB/s — 1 MiB in ~9 ms, 10 MiB
+  in ~88 ms**. A single-user Hub is unaffected; under many concurrent streams a large page
+  could add latency spikes, and `spawn_blocking` is the option then. Not implemented now (no
+  measured problem at this scale); the reviewer's estimate was conservative.
+- **The DSH-side patches (out of repo, assessed by design).** The reviewer confirmed the
+  small-first-open logic matches `paginate`. Two risks acknowledged: an upgrade wipes the
+  in-place patch (the re-apply kit covers it; the repo gates cannot see it), and the byte cap
+  cuts only at message-group boundaries, so a single event over `maxMessageBytes` (16 MiB)
+  still cannot travel — that is the candidate-2 future work (summary-first for huge messages),
+  already listed.
+
+Re-verified after the fixes: ws unit tests 10 (incl. the bench), the tunnel rig **42 passed**
+against the scratch PostgreSQL, clippy clean on ws.rs.
+
 ## Status
 
-done (pending the commit).
+done.
 
 ## Next action
 
