@@ -68,7 +68,8 @@ jobs:
 
       - name: Verify the tag matches the plugin's version
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          # The plugin release line carries a plugin- prefix (a plain v* tag is a Hub release).
+          TAG="${GITHUB_REF_NAME#plugin-}"
           PKG="v$(node -p "require('./packages/dsh-plugin/package.json').version")"
           echo "tag: ${TAG}, package.json: ${PKG}"
           if [ "${TAG}" != "${PKG}" ]; then
