@@ -108,6 +108,7 @@ check before writing it a third time.
 | Code comments are English | the global agent rule on this machine; drc-review | by review |
 | Local links in Markdown resolve | `node scripts/check-doc-links.mjs`, the `docs` gate | enforced |
 | Skill files are well formed | `python .agents/skills/drc-verify/scripts/check_skills.py`, the `docs` gate | enforced |
+| No private or machine-local data in commits, tags or published artifacts | `node scripts/check-no-private.mjs`, the `docs` gate; redact before the first commit | enforced |
 | One heavy job at a time: cargo with `-j 4`, no vitest or `node --test` run beside cargo | verify-all runs its gates serially; the owner's CPU rule on this machine | by discipline |
 | A failed suite is read from its captured output and rerun at most once, on an idle machine; never looped | verify-all writes each gate's output under `.local/verify/<timestamp>/` and never retries; a failure at exactly its own deadline under load is read as load | by discipline |
 | Typecheck and tests pass before a plugin round (`pnpm check` in `packages/dsh-plugin`) | the plugin's own scripts and verify-all | enforced |
@@ -174,6 +175,15 @@ details proceed autonomously.
   token and cookie, the private header, the DSH launch token, the TOTP secret (shown to its owner once at the
   set-up, stored sealed under the key file `DRC_SECRETS_KEY_FILE`, which is never logged beyond its path) and
   every password.
+- No private or machine-local information in any commit, tag, or published artifact: home-directory
+  paths, OS usernames, local project paths, scratch container and database names, local-only ports,
+  database connection strings, server public IPs, machine labels, real device ids, and every secret.
+  Write placeholders (`<home>`, `<windows-user>`, `<scratch-db>`, `<password>`) instead. Redact BEFORE
+  the first commit, never after: a redaction commit on top leaves the original readable in history. If
+  private content reaches history, rewrite it (`git filter-repo --replace-text`), force-push the
+  branches AND tags, ask GitHub Support to garbage-collect the unreachable commits, and check published
+  npm tarballs separately. `node scripts/check-no-private.mjs` (the `docs` gate) scans tracked files;
+  specific known-private literals live in the git-ignored `.local/private-literals.txt`, never committed.
 - The device identity file format stays compatible with existing key files (`identity.json`: a
   `dsh-<12 hex>` device id and its Ed25519 signing secret). A reader adds the fields it needs and
   keeps the ones it does not use.

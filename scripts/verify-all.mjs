@@ -13,9 +13,10 @@
 // skipped, 1 when one failed, 2 on a usage error.
 //
 // Gates, in run order (each gate is its own group; `all` selects every gate):
-//   docs       scripts/check-doc-links.mjs, scripts/check-english.mjs (the scan and its --self-test) and
-//              .agents/skills/drc-verify/scripts/check_skills.py: local links, English-only files,
-//              well-formed skills. Light: it runs first.
+//   docs       scripts/check-doc-links.mjs, scripts/check-english.mjs (the scan and its --self-test),
+//              .agents/skills/drc-verify/scripts/check_skills.py and scripts/check-no-private.mjs (the
+//              scan and its --self-test): local links, English-only files, well-formed skills, no
+//              private or machine-local data. Light: it runs first.
 //   client-ts  packages/drc-client-ts: tsc.
 //   gate       packages/drc-gate: tsc, then node --test (the gate library against an in-process
 //              fake Hub and a fake DSH).
@@ -100,12 +101,14 @@ const tsc = (cwd, project = 'tsconfig.json') => ({ label: 'tsc -p ' + project, c
 
 const gates = [
   {
-    id: 'docs', title: 'Docs: local Markdown links, English-only files, well-formed skills', group: 'docs',
+    id: 'docs', title: 'Docs: local Markdown links, English-only files, well-formed skills, no private data', group: 'docs',
     steps: () => [
       { label: 'check-doc-links', cmd: node, args: ['scripts/check-doc-links.mjs'], cwd: repo },
       { label: 'check-english', cmd: node, args: ['scripts/check-english.mjs'], cwd: repo },
       { label: 'check-english-self-test', cmd: node, args: ['scripts/check-english.mjs', '--self-test'], cwd: repo },
       { label: 'check_skills.py', cmd: cfg.python, args: ['.agents/skills/drc-verify/scripts/check_skills.py'], cwd: repo },
+      { label: 'check-no-private', cmd: node, args: ['scripts/check-no-private.mjs'], cwd: repo },
+      { label: 'check-no-private-self-test', cmd: node, args: ['scripts/check-no-private.mjs', '--self-test'], cwd: repo },
     ],
   },
   {
