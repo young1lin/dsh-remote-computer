@@ -1,5 +1,7 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useReducer, useState, type MouseEvent } from 'react';
 import { api, joinRefusal, messageOf, type MachineSummary } from '../api';
+import { getBus } from '../bus';
+import { initialPresence, presenceReducer } from '../presence';
 import { intlTag, translate, useLocale, useT, type Locale } from '../i18n';
 import { StatusDot } from '../Shell';
 
@@ -32,12 +34,13 @@ function rowState(machine: MachineSummary, remembered: boolean): keyof typeof ST
  * plugin just joined with a link of this account: it is not opened until the account compared the code and
  * confirmed it, which the row does itself (the Add page does the same with its ticket). The other actions that
  * need a fresh proof (Open, Renew, Revoke) go through the page's callbacks. The list is read on mount and again
- * whenever version changes (after one of those actions).
+ * whenever version changes (after one of those actions); between reads the bus presence topic keeps it live
+ * (event-bus T10): the snapshot replaces, the deltas merge by machine id, an invalidate re-pulls the REST list.
  */
 export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, onRevoke }: { remembered: boolean; opening: string | null; version: number; onOpen: (machine: MachineSummary) => void; onRenew: (machine: MachineSummary) => void; onRevoke: (machine: MachineSummary) => void }) {
   const t = useT();
   const locale = useLocale();
-  const [machines, setMachines] = useState<MachineSummary[] | null>(null);
+  const [presence, dispatch] = useReducer(presenceReducer, initialPresence);
   const [error, setError] = useState<string | null>(null);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [answered, setAnswered] = useState(0);
@@ -46,7 +49,7 @@ export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, 
     api
       .machines()
       .then((found) => {
-        if (!cancelled) setMachines(found.machines);
+        if (!cancelled) dispatch({ type: 'rest', rows: found.machines });
       })
       .catch((caught) => {
         if (!cancelled) setError(messageOf(caught, t));
@@ -55,6 +58,43 @@ export function TunnelMachines({ remembered, opening, version, onOpen, onRenew, 
       cancelled = true;
     };
   }, [version, answered]);
+
+  // The live presence feed (event-bus T10): one subscription for the component's life; the reducer
+  // merges the snapshot and the deltas, and bumps stale on an invalidate or a resync.
+  useEffect(() => {
+    return getBus().subscribe(['presence'], 'all', (delivery) => {
+      switch (delivery.kind) {
+        case 'snapshot-begin':
+          dispatch({ type: 'snapshot-begin' });
+          break;
+        case 'snapshot-end':
+          dispatch({ type: 'snapshot-end' });
+          break;
+        case 'event':
+          dispatch({ type: 'delivery', event: delivery.event });
+          break;
+        case 'resync':
+          dispatch({ type: 'resync' });
+          break;
+      }
+    });
+  }, []);
+  useEffect(() => {
+    if (presence.stale === 0) return;
+    let cancelled = false;
+    api
+      .machines()
+      .then((found) => {
+        if (!cancelled) dispatch({ type: 'rest', rows: found.machines });
+      })
+      .catch(() => {
+        // A failed re-pull keeps the rows the bus last gave; the next invalidate asks again.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [presence.stale]);
+  const machines = presence.loaded ? presence.rows : null;
 
   // The answer to a joined machine from its row: the account compared the code and confirms, or rejects it. A row
   // without a code (its device key left the allowlist) can only be rejected.
