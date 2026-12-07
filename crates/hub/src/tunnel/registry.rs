@@ -27,6 +27,7 @@ use crate::hub::CLOSE_REPLACED;
 use crate::proto::ConnId;
 use crate::machine_grants::{self, Change, Decision};
 use crate::store::StoreError;
+use crate::traffic::{Counters, Traffic};
 use crate::{log_info, log_warn};
 
 use super::frames::{CloseCode, CloseReason, Credit, Frame, ResponseHead, StreamId};
@@ -254,6 +255,8 @@ pub struct StreamHandle {
     pub rx: mpsc::Receiver<StreamEvent>,
     /// The credit the Hub may send under.
     pub credit: Arc<SendCredit>,
+    /// The traffic counters of this stream's account × machine pair.
+    pub counters: Arc<Counters>,
 }
 
 /// Why no stream opened.
@@ -296,6 +299,8 @@ struct StreamRow {
     receive_credit: Credit,
     /// The credit the Hub may send under (the sender's view).
     send_credit: Arc<SendCredit>,
+    /// The traffic counters of this stream's account × machine pair.
+    counters: Arc<Counters>,
 }
 
 impl StreamRow {
@@ -372,11 +377,17 @@ struct Table {
 #[derive(Clone, Default)]
 pub struct Tunnels {
     table: Arc<Mutex<Table>>,
+    traffic: Arc<Traffic>,
 }
 
 impl Tunnels {
     pub fn new() -> Self {
         Tunnels::default()
+    }
+
+    /// The traffic registry (per-account × machine byte counters).
+    pub fn traffic(&self) -> Arc<Traffic> {
+        self.traffic.clone()
     }
 
     /// The tunnel `conn_id` serves `machine` from now on. One tunnel per machine id: a tunnel
@@ -484,13 +495,14 @@ impl Tunnels {
         let (tx, rx) = mpsc::channel(STREAM_QUEUE);
         let send_credit = SendCredit::new(initial_credit);
         let account_id = owner.account_id;
+        let counters = self.traffic.entry(account_id, &handle.id);
         table.streams.insert(
             (handle.id.clone(), id.get()),
-            StreamRow { id: id.get(), machine: handle.id.clone(), owner, kind, ends, tx, receive_credit: Credit::new(initial_credit), send_credit: send_credit.clone() },
+            StreamRow { id: id.get(), machine: handle.id.clone(), owner, kind, ends, tx, receive_credit: Credit::new(initial_credit), send_credit: send_credit.clone(), counters: counters.clone() },
         );
         table.machines.get_mut(&handle.id).expect("found above").info.streams = live + 1;
         log_info!("tunnel stream opened machine={} stream={} kind={} account={account_id}", handle.id, id, kind.as_str());
-        Ok(StreamHandle { id, machine: handle, rx, credit: send_credit })
+        Ok(StreamHandle { id, machine: handle, rx, credit: send_credit, counters })
     }
 
     /// A frame the gate sent for one of its streams (head, data, data-more, end). Data and
@@ -509,6 +521,7 @@ impl Tunnels {
         let mut grant = None;
         // A piece takes credit exactly like the data it stands for.
         if let StreamEvent::Data { payload, .. } | StreamEvent::DataMore { payload } = &event {
+            row.counters.tunnel_in.fetch_add(payload.len() as u64, Ordering::Relaxed);
             match row.receive_credit.consume(payload.len() as u64) {
                 Ok(()) => grant = row.receive_credit.take_grant(),
                 Err(e) => {

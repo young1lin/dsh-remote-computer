@@ -14,6 +14,8 @@
 //! reaches the bridge, and a fault is a close frame with its code, never a panic.
 
 use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::{Buf, BytesMut};
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
@@ -223,11 +225,13 @@ pub struct WsReader {
     buf: BytesMut,
     fragment: Option<Fragment>,
     closed: bool,
+    /// Cumulative wire bytes read (the browser-hop inbound traffic counter).
+    wire_in: Arc<AtomicU64>,
 }
 
 impl WsReader {
-    pub fn new(io: ReadHalf<TokioIo<Upgraded>>, cfg: WsConfig, deflate: Option<Deflate>) -> Self {
-        WsReader { io, cfg, deflate, buf: BytesMut::with_capacity(8 * 1024), fragment: None, closed: false }
+    pub fn new(io: ReadHalf<TokioIo<Upgraded>>, cfg: WsConfig, deflate: Option<Deflate>, wire_in: Arc<AtomicU64>) -> Self {
+        WsReader { io, cfg, deflate, buf: BytesMut::with_capacity(8 * 1024), fragment: None, closed: false, wire_in }
     }
 
     /// The next whole event; `None` once the browser closed or the transport ended.
@@ -245,6 +249,7 @@ impl WsReader {
             if read == 0 {
                 return Ok(None);
             }
+            self.wire_in.fetch_add(read as u64, Ordering::Relaxed);
         }
     }
 
@@ -395,11 +400,13 @@ pub struct WsWriter {
     io: WriteHalf<TokioIo<Upgraded>>,
     cfg: WsConfig,
     deflate: Option<Deflate>,
+    /// Cumulative wire bytes written (the browser-hop outbound traffic counter).
+    wire_out: Arc<AtomicU64>,
 }
 
 impl WsWriter {
-    pub fn new(io: WriteHalf<TokioIo<Upgraded>>, cfg: WsConfig, deflate: Option<Deflate>) -> Self {
-        WsWriter { io, cfg, deflate }
+    pub fn new(io: WriteHalf<TokioIo<Upgraded>>, cfg: WsConfig, deflate: Option<Deflate>, wire_out: Arc<AtomicU64>) -> Self {
+        WsWriter { io, cfg, deflate, wire_out }
     }
 
     pub async fn send_text(&mut self, text: &str) -> io::Result<()> {
@@ -467,6 +474,7 @@ impl WsWriter {
         }
         self.io.write_all(&header).await?;
         self.io.write_all(payload).await?;
+        self.wire_out.fetch_add((header.len() + payload.len()) as u64, Ordering::Relaxed);
         Ok(())
     }
 }

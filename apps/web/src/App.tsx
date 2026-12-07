@@ -6,6 +6,7 @@ import { MachinesPage } from './pages/Machines';
 import { RegisterPage } from './pages/Register';
 import { SecurityPage } from './pages/Security';
 import { TwoStepNotice } from './pages/TwoStepNotice';
+import { AdminTrafficPage } from './pages/Traffic';
 import { UsersPage } from './pages/Users';
 import { useSession } from './session';
 import type { SignedIn } from './session';
@@ -55,11 +56,12 @@ function Routes() {
   // No second factor yet: every other page is the notice that asks for one (owner rule of 2026-12-03 20:35).
   // The Hub refuses those pages' data anyway, so the page is not mounted at all.
   const admin = session.whoami.admin;
-  if (!session.whoami.secondFactorOn && (path === '/machines' || path === '/' || path === '/add' || ((path === '/users' || path === '/activity') && admin))) {
+  if (!session.whoami.secondFactorOn && (path === '/machines' || path === '/' || path === '/add' || ((path === '/users' || path === '/activity' || path === '/traffic') && admin))) {
     const props = { session: session as SignedIn, transport, onSignedOut: refresh };
     // A locked page is titled like its sidebar row (the shell's own names).
     if (path === '/users') return <TwoStepNotice {...props} page="users" title={t('shell.nav_users')} />;
     if (path === '/activity') return <TwoStepNotice {...props} page="activity" title={t('shell.nav_activity')} />;
+    if (path === '/traffic') return <TwoStepNotice {...props} page="traffic" title={t('shell.nav_traffic')} />;
     if (path === '/add') return <TwoStepNotice {...props} page="add" title={t('shell.nav_add')} />;
     return <TwoStepNotice {...props} page="machines" title={t('shell.nav_machines')} intro={<LoopbackBadge transport={transport} />} />;
   }
@@ -69,6 +71,9 @@ function Routes() {
   }
   if (path === '/activity' && admin) {
     return <AdminActivityPage {...page} />;
+  }
+  if (path === '/traffic' && admin) {
+    return <AdminTrafficPage {...page} />;
   }
   if (path === '/add') {
     return <AddMachinePage {...page} />;

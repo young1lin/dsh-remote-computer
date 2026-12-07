@@ -42,6 +42,7 @@
 //! string: the browser's first page load carries the DSH launch token in one.
 
 use std::future::poll_fn;
+use std::sync::atomic::Ordering;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -74,6 +75,7 @@ use crate::machine_grants::{self, Decision};
 use crate::machine_join;
 use crate::router::{account_error, cookie_value, origin_allowed, AppState};
 use crate::sessions;
+use crate::traffic::Counters;
 use crate::{log_info, log_warn};
 
 /// Request headers that never cross the Hub: the browser's cookies (the session is proven
@@ -387,7 +389,7 @@ async fn relay_http(state: &AppState, machine_id: &str, admitted: Admitted, requ
     if !send(&handle.machine.tx, Frame::Open { stream: handle.id, request }).await {
         return refused(StatusCode::SERVICE_UNAVAILABLE, "machine_offline", "The machine's tunnel ended");
     }
-    let pump = tokio::spawn(pump_body(handle.machine.tx.clone(), handle.id, handle.credit.clone(), body.into_data_stream(), cfg.max_data_bytes as usize));
+    let pump = tokio::spawn(pump_body(handle.machine.tx.clone(), handle.id, handle.credit.clone(), handle.counters.clone(), body.into_data_stream(), cfg.max_data_bytes as usize));
     let head = match await_head(state, &mut handle).await {
         Ok(head) => head,
         Err(refusal) => {
@@ -523,8 +525,8 @@ async fn relay_websocket(state: &AppState, machine_id: &str, admitted: Admitted,
             }
         };
         let (read, write) = tokio::io::split(TokioIo::new(upgraded));
-        let reader = WsReader::new(read, ws_cfg, deflate);
-        let writer = WsWriter::new(write, ws_cfg, deflate);
+        let reader = WsReader::new(read, ws_cfg, deflate, handle.counters.browser_wire_in.clone());
+        let writer = WsWriter::new(write, ws_cfg, deflate, handle.counters.browser_wire_out.clone());
         ws_bridge(reader, writer, handle, tunnels, max_data, max_message).await;
     });
     response
@@ -591,13 +593,15 @@ async fn ws_bridge(mut reader: WsReader, mut writer: WsWriter, mut handle: Strea
         tokio::select! {
             from_browser = reader.next() => match from_browser {
                 Ok(Some(WsEvent::Text(text))) => {
-                    if send_data(&machine.tx, handle.id, &handle.credit, Bytes::from(text.into_bytes()), true, max_data).await.is_err() {
+                    handle.counters.browser_orig_in.fetch_add(text.len() as u64, Ordering::Relaxed);
+                    if send_data(&machine.tx, handle.id, &handle.credit, Bytes::from(text.into_bytes()), true, max_data, &handle.counters).await.is_err() {
                         outcome = "gate-closed";
                         break;
                     }
                 }
                 Ok(Some(WsEvent::Binary(data))) => {
-                    if send_data(&machine.tx, handle.id, &handle.credit, Bytes::from(data), false, max_data).await.is_err() {
+                    handle.counters.browser_orig_in.fetch_add(data.len() as u64, Ordering::Relaxed);
+                    if send_data(&machine.tx, handle.id, &handle.credit, Bytes::from(data), false, max_data, &handle.counters).await.is_err() {
                         outcome = "gate-closed";
                         break;
                     }
@@ -656,6 +660,7 @@ async fn ws_bridge(mut reader: WsReader, mut writer: WsWriter, mut handle: Strea
                         std::mem::take(&mut partial)
                     };
                     // The codec compresses the joined whole, never a piece.
+                    handle.counters.browser_orig_out.fetch_add(whole.len() as u64, Ordering::Relaxed);
                     let sent = match browser_message(text, whole, &machine.id, handle.id) {
                         BrowserMessage::Text(text) => writer.send_text(&text).await,
                         BrowserMessage::Binary(data) => writer.send_binary(&data).await,
@@ -695,7 +700,7 @@ async fn ws_bridge(mut reader: WsReader, mut writer: WsWriter, mut handle: Strea
 
 /// The request body as `data` frames under the stream's credit, then `end`. A body that fails
 /// closes the stream; a stream that ends stops the pump.
-async fn pump_body(tx: GateSender, stream: StreamId, credit: std::sync::Arc<SendCredit>, mut body: BodyDataStream, max_data: usize) {
+async fn pump_body(tx: GateSender, stream: StreamId, credit: std::sync::Arc<SendCredit>, counters: std::sync::Arc<Counters>, mut body: BodyDataStream, max_data: usize) {
     loop {
         let chunk = match poll_fn(|cx| Pin::new(&mut body).poll_next(cx)).await {
             Some(Ok(chunk)) => chunk,
@@ -709,7 +714,7 @@ async fn pump_body(tx: GateSender, stream: StreamId, credit: std::sync::Arc<Send
                 return;
             }
         };
-        if send_data(&tx, stream, &credit, chunk, false, max_data).await.is_err() {
+        if send_data(&tx, stream, &credit, chunk, false, max_data, &counters).await.is_err() {
             return;
         }
     }
@@ -719,7 +724,8 @@ async fn pump_body(tx: GateSender, stream: StreamId, credit: std::sync::Arc<Send
 /// the stream is over or the gate's tunnel ended. Only the gates send `data-more` (the
 /// contract of 2026-12-07): a browser's WebSocket message is bounded by one data frame, and a
 /// request body has no message boundary.
-async fn send_data(tx: &GateSender, stream: StreamId, credit: &SendCredit, bytes: Bytes, text: bool, max_data: usize) -> Result<(), StreamOver> {
+async fn send_data(tx: &GateSender, stream: StreamId, credit: &SendCredit, bytes: Bytes, text: bool, max_data: usize, counters: &Counters) -> Result<(), StreamOver> {
+    counters.tunnel_out.fetch_add(bytes.len() as u64, Ordering::Relaxed);
     let mut offset = 0;
     while offset < bytes.len() {
         let end = offset.saturating_add(max_data).min(bytes.len());

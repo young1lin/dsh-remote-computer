@@ -14,7 +14,7 @@ import type { Transport } from './transport';
 // read again). No inline style (the Hub's CSP is 'self' only).
 
 /** The pages of the sidebar, in its order. */
-export type Page = 'machines' | 'add' | 'security' | 'users' | 'activity';
+export type Page = 'machines' | 'add' | 'security' | 'users' | 'activity' | 'traffic';
 
 export interface ShellProps {
   page: Page;
@@ -76,6 +76,14 @@ function IconActivity() {
   );
 }
 
+function IconTraffic() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" {...stroke}>
+      <path d="M2 13.5V8M6 13.5V4.5M10 13.5V6.5M14 13.5V2.5" />
+    </svg>
+  );
+}
+
 function IconSecurity() {
   return (
     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" {...stroke}>
@@ -102,6 +110,7 @@ const NAV: { page: Page; href: string; label: MessageKey; icon: ReactNode; admin
   { page: 'security', href: '/security', label: 'shell.nav_security', icon: <IconSecurity /> },
   { page: 'users', href: '/users', label: 'shell.nav_users', icon: <IconUsers />, admin: true },
   { page: 'activity', href: '/activity', label: 'shell.nav_activity', icon: <IconActivity />, admin: true },
+  { page: 'traffic', href: '/traffic', label: 'shell.nav_traffic', icon: <IconTraffic />, admin: true },
 ];
 
 /** The wordmark above the panel of the sign-in and registration pages and at the top of the sidebar. */

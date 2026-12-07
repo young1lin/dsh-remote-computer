@@ -10,9 +10,10 @@ import { refusal } from './refusal.ts';
 import { security } from './security.ts';
 import { shell } from './shell.ts';
 import { signin } from './signin.ts';
+import { traffic } from './traffic.ts';
 import { users } from './users.ts';
 
-const AREAS = { errors, prefs, shell, signin, security, users, machines, add, refusal, activity } as const;
+const AREAS = { errors, prefs, shell, signin, security, users, machines, add, refusal, activity, traffic } as const;
 
 /** `<area>.<name>` for every text of the app. */
 export type MessageKey = {

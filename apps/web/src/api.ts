@@ -140,6 +140,42 @@ export interface AdminAccounts {
   passkeysAvailable: boolean;
 }
 
+/** The six byte counters of one traffic row (browser wire and original, tunnel; in and out) and their wire total. */
+export interface TrafficCounters {
+  browserWireIn: number;
+  browserWireOut: number;
+  browserOrigIn: number;
+  browserOrigOut: number;
+  tunnelIn: number;
+  tunnelOut: number;
+  /** The wire bytes of both hops: browser wire in/out + tunnel in/out. */
+  total: number;
+}
+
+/** One account x machine row of cumulative traffic. */
+export interface TrafficRow extends TrafficCounters {
+  accountId: number;
+  accountName: string;
+  machineId: string;
+  machineName: string;
+}
+
+export interface TrafficAccountRollup extends TrafficCounters {
+  accountId: number;
+  accountName: string;
+}
+
+export interface TrafficMachineRollup extends TrafficCounters {
+  machineId: string;
+  machineName: string;
+}
+
+/** GET /api/v0/admin/traffic: the detail rows and the per-account and per-machine rollups. */
+export interface TrafficView {
+  rows: TrafficRow[];
+  byAccount: TrafficAccountRollup[];
+  byMachine: TrafficMachineRollup[];
+}
 /** POST /api/v0/admin/accounts: the account, and its invitation of either method (the URL answers once, 15 minutes). */
 export interface CreatedAccount {
   account: AccountView;
@@ -232,6 +268,8 @@ export const api = {
    *  administrator (403 admin_required for a member); `before` is the previous page's `next`. */
   adminActivity: (params: { kind?: ActivityGroup | null; account?: number | null; machine?: string | null; before?: number | null; limit?: number }) =>
     request<ActivityPage>('GET', '/api/v0/admin/activity' + activityQuery(params)),
+  /** The cumulative per-account x machine traffic totals (admin only), with per-account and per-machine rollups. */
+  adminTraffic: () => request<TrafficView>('GET', '/api/v0/admin/traffic'),
   /** The account's own records: what it did, what was done to it, and the connections of the machines it may open. */
   ownActivity: (params: { before?: number | null; limit?: number }) => request<ActivityPage>('GET', '/api/v0/account/activity' + activityQuery(params)),
   /** The machines this account may open through the Hub. */

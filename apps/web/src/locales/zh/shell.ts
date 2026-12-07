@@ -7,6 +7,7 @@ export const shell: Record<keyof typeof english, string> = {
   nav_security: '登录安全',
   nav_users: '用户',
   nav_activity: '动态',
+  nav_traffic: '流量',
   product: 'Remote Computer',
   role_admin: '管理员',
   role_member: '成员',

@@ -326,3 +326,14 @@ footer { display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 1
 .shell :is(.pagebody, .panel) ul.card.activity > li.warn .rowtitle { color: var(--dsw-alias-state-error-primary); }
 .shell :is(.pagebody, .panel) .filters { display: flex; flex-wrap: wrap; gap: 12px; }
 .shell :is(.pagebody, .panel) .filters label { flex: 1 1 200px; min-width: 0; }
+
+/* ---- Traffic tables (2026-12-07, src/pages/Traffic.tsx): per-account x machine byte totals. A numeric table
+   on the settings-card stroke and fill, right-aligned tabular figures, scrolling sideways on a narrow screen. ---- */
+.shell :is(.pagebody, .panel) .tablewrap { min-width: 0; overflow-x: auto; border: 0.5px solid var(--dsw-alias-settings-card-stroke); border-radius: var(--dsw-radius-xl); background: var(--dsw-alias-settings-card-fill); }
+.shell :is(.pagebody, .panel) table.traffic { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
+.shell :is(.pagebody, .panel) table.traffic th, .shell :is(.pagebody, .panel) table.traffic td { padding: 8px 12px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.shell :is(.pagebody, .panel) table.traffic th.name, .shell :is(.pagebody, .panel) table.traffic td.name { text-align: left; font-weight: 500; }
+.shell :is(.pagebody, .panel) table.traffic thead th { font-weight: 500; color: var(--dsw-alias-label-secondary); border-bottom: 0.5px solid var(--dsw-alias-settings-card-stroke); }
+.shell :is(.pagebody, .panel) table.traffic tbody tr + tr td { border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.shell :is(.pagebody, .panel) table.traffic td.total { font-weight: 500; color: var(--dsw-alias-label-primary); }
+@media (hover: hover) { .shell :is(.pagebody, .panel) table.traffic tbody tr:hover td { background-color: var(--dsw-alias-interactive-bg-hover); } }

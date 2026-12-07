@@ -1,0 +1,20 @@
+// The Traffic page (src/pages/Traffic.tsx): per-account x machine byte totals, both hops.
+export const traffic = {
+  title: '流量',
+  intro: '每个账号在每台机器上使用的字节数，两跳分别统计，重启后仍保留。',
+  refresh: '刷新',
+  empty: '还没有流量记录。通过 Hub 打开一台机器，计数就会增长。',
+  account: '账号',
+  machine: '机器',
+  browser_in: '浏览器入',
+  browser_out: '浏览器出',
+  orig_in: '原始入',
+  orig_out: '原始出',
+  tunnel_in: '隧道入',
+  tunnel_out: '隧道出',
+  total: '总计',
+  by_account: '按账号',
+  by_machine: '按机器',
+  detail: '账号 × 机器',
+  hint: '浏览器字节是压缩后的线路字节（设备的真实流量）；原始字节是压缩前的消息内容。隧道字节是 gate 那一跳。总计为两跳线路字节之和。',
+} as const;

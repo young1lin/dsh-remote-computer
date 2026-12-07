@@ -1,0 +1,20 @@
+// The Traffic page (src/pages/Traffic.tsx): per-account x machine byte totals, both hops.
+export const traffic = {
+  title: 'Traffic',
+  intro: 'Bytes each account used on each machine, counted on both hops and kept across restarts.',
+  refresh: 'Refresh',
+  empty: 'No traffic recorded yet. Open a machine through the Hub and the counters rise.',
+  account: 'Account',
+  machine: 'Machine',
+  browser_in: 'Browser in',
+  browser_out: 'Browser out',
+  orig_in: 'Original in',
+  orig_out: 'Original out',
+  tunnel_in: 'Tunnel in',
+  tunnel_out: 'Tunnel out',
+  total: 'Total',
+  by_account: 'By account',
+  by_machine: 'By machine',
+  detail: 'Account × machine',
+  hint: 'Browser bytes are the compressed wire bytes (the device’s real traffic); original bytes are the message content before compression. Tunnel bytes are the gate hop. Total adds the wire bytes of both hops.',
+} as const;

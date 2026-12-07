@@ -5,6 +5,7 @@ export const shell = {
   nav_security: 'Sign-in security',
   nav_users: 'Users',
   nav_activity: 'Activity',
+  nav_traffic: 'Traffic',
   /** The name of the product in the sidebar's navigation and the wordmark: a name, the same in every language. */
   product: 'Remote Computer',
   role_admin: 'Administrator',

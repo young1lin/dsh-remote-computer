@@ -99,6 +99,7 @@
 //! again there, through the relay's own checks ([`page_fallback`]). A navigation is not sent
 //! back: a person's navigation gets the Hub's page, the machine list a refusal lands on among them.
 
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
@@ -128,7 +129,7 @@ use crate::sessions;
 use crate::store::StoreStats;
 use crate::tunnel::{self, TunnelState};
 use crate::passkeys::{Invitation, InvitationMethod, PasskeyError};
-use crate::{log_info, machine_grants, machine_join, proto, web};
+use crate::{log_info, log_warn, machine_grants, machine_join, proto, web};
 
 /// Largest JSON body the login route reads.
 pub const MAX_LOGIN_BODY_BYTES: usize = 4096;
@@ -375,6 +376,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v0/account/password", post(change_password))
         .route("/api/v0/account/activity", get(own_activity))
         .route("/api/v0/admin/activity", get(admin_activity))
+        .route("/api/v0/admin/traffic", get(admin_traffic))
         .route("/api/v0/invitation", post(live_invitation))
         .route("/api/v0/invitation/password", post(invitation_password))
         .route("/api/v0/admin/accounts", get(admin_accounts).post(admin_create_account))
@@ -2047,6 +2049,76 @@ async fn admin_activity(State(state): State<AppState>, headers: HeaderMap, uri: 
         Ok(page) => no_store(Json(page).into_response()),
         Err(e) => account_error(AccountError::Database(e.to_string()), &state.origin),
     }
+}
+
+
+/// `GET /api/v0/admin/traffic`: the cumulative per-account x machine byte totals (the design
+/// `docs/designs/hub-traffic-2026-12-07.md`), joined with account and machine names, with
+/// per-account and per-machine rollups. `total` is the wire bytes of both hops (browser wire
+/// in/out + tunnel in/out); the original bytes show the compression saving beside it.
+async fn admin_traffic(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let (accounts, _) = match admin_session(&state, &headers).await {
+        Ok(resolved) => resolved,
+        Err(refusal) => return refusal,
+    };
+    let account_names: HashMap<i64, String> = match accounts.list().await {
+        Ok(list) => list.into_iter().map(|a| (a.id, a.name)).collect(),
+        Err(error) => return account_error(error, &state.origin),
+    };
+    let machine_names = crate::machine_names::names(accounts.pool()).await.unwrap_or_else(|e| {
+        log_warn!("traffic machine names unavailable error=\"{e}\"");
+        HashMap::new()
+    });
+    let rows = state.hub.tunnels().traffic().snapshot();
+    let mut views = Vec::with_capacity(rows.len());
+    let mut by_account: HashMap<i64, [u64; 6]> = HashMap::new();
+    let mut by_machine: HashMap<String, [u64; 6]> = HashMap::new();
+    for row in &rows {
+        let v = row.values;
+        let mut view = traffic_counters(v);
+        view["accountId"] = json!(row.account_id);
+        view["accountName"] = json!(account_names.get(&row.account_id).cloned().unwrap_or_else(|| row.account_id.to_string()));
+        view["machineId"] = json!(row.machine_id);
+        view["machineName"] = json!(machine_names.get(&row.machine_id).cloned().unwrap_or_else(|| row.machine_id.clone()));
+        views.push(view);
+        let a = by_account.entry(row.account_id).or_insert([0; 6]);
+        let m = by_machine.entry(row.machine_id.clone()).or_insert([0; 6]);
+        for i in 0..6 {
+            a[i] += v[i];
+            m[i] += v[i];
+        }
+    }
+    let mut account_rows: Vec<Value> = by_account
+        .iter()
+        .map(|(id, v)| {
+            let mut o = traffic_counters(*v);
+            o["accountId"] = json!(id);
+            o["accountName"] = json!(account_names.get(id).cloned().unwrap_or_else(|| id.to_string()));
+            o
+        })
+        .collect();
+    account_rows.sort_by_key(|o| o["accountId"].as_i64().unwrap_or(0));
+    let mut machine_rows: Vec<Value> = by_machine
+        .iter()
+        .map(|(id, v)| {
+            let mut o = traffic_counters(*v);
+            o["machineId"] = json!(id);
+            o["machineName"] = json!(machine_names.get(id).cloned().unwrap_or_else(|| id.clone()));
+            o
+        })
+        .collect();
+    machine_rows.sort_by(|a, b| a["machineId"].as_str().unwrap_or("").cmp(b["machineId"].as_str().unwrap_or("")));
+    no_store(Json(json!({ "rows": views, "byAccount": account_rows, "byMachine": machine_rows })).into_response())
+}
+
+/// The six traffic counters and their wire total as JSON fields (shared by rows and rollups).
+fn traffic_counters(v: [u64; 6]) -> Value {
+    json!({
+        "browserWireIn": v[0], "browserWireOut": v[1],
+        "browserOrigIn": v[2], "browserOrigOut": v[3],
+        "tunnelIn": v[4], "tunnelOut": v[5],
+        "total": v[0] + v[1] + v[4] + v[5],
+    })
 }
 
 /// `GET /api/v0/account/activity`: the signed-in account's own records (owner decision of

@@ -11,7 +11,8 @@ import { refusal } from './refusal.ts';
 import { security } from './security.ts';
 import { shell } from './shell.ts';
 import { signin } from './signin.ts';
+import { traffic } from './traffic.ts';
 import { users } from './users.ts';
 
 /** The Chinese texts, by key: every area with every English key (flatten's type refuses a missing one). */
-export const zh: Readonly<Record<MessageKey, string>> = flatten({ errors, prefs, shell, signin, security, users, machines, add, refusal, activity });
+export const zh: Readonly<Record<MessageKey, string>> = flatten({ errors, prefs, shell, signin, security, users, machines, add, refusal, activity, traffic });

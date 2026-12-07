@@ -67,6 +67,8 @@ use dsh_remote_hub::{
     machine_join,
     store::Store,
     totp,
+    traffic::Traffic,
+    traffic_store,
     tunnel::{
         CLOSE_MESSAGE_OVER_LIMIT, MACHINE_COOKIE_NAME, TunnelConfig, TunnelState,
     },
@@ -575,6 +577,7 @@ impl Rig {
     async fn cleanup(&self) {
         sqlx::query("DELETE FROM machine_grants WHERE machine_id = $1").bind(&self.machine).execute(&self.admin).await.unwrap();
         sqlx::query("DELETE FROM machines WHERE machine_id = $1").bind(&self.machine).execute(&self.admin).await.unwrap();
+        sqlx::query("DELETE FROM traffic WHERE machine_id = $1").bind(&self.machine).execute(&self.admin).await.unwrap();
         // Every device id of a rig starts with its account name (its machine, the join tests'
         // other keys): the allowlist rows and the key pins are keyed by device id alone.
         let devices = format!("{}-%", self.name);
@@ -3170,5 +3173,95 @@ async fn a_frame_length_with_the_high_bit_set_is_a_protocol_fault() {
     let (opcode, _, payload) = browser.message().await;
     assert_eq!((opcode, u16::from_be_bytes([payload[0], payload[1]])), (0x8, 1002), "the high bit is a protocol fault");
     gate.until(|log| log.closes.lock().unwrap().iter().any(|(_, reason)| reason.message.contains("browser-protocol"))).await;
+    rig.cleanup().await;
+}
+/// The traffic design of 2026-12-07: a relayed exchange increments the account × machine
+/// counters — browser wire and original bytes both ways, and the tunnel payload bytes.
+#[tokio::test]
+async fn traffic_counters_record_a_relayed_exchange() {
+    let Some(rig) = rig("tunnel-traffic", TunnelConfig::default()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.signed_in().await;
+    let (mut browser, status, _) = RawBrowser::open(&rig, "/ws-big", &cookie, true).await;
+    assert_eq!(status, 101);
+    // The greeting arrives as compressed text then uncompressed binary.
+    let (_, _, _, payload) = browser.frame().await;
+    let _ = raw_inflate(&payload);
+    let (_, _, bytes) = browser.message().await;
+    assert_eq!(bytes.len(), GREETING_LEN);
+    // A small browser message is echoed.
+    browser.send_text("traffic probe").await;
+    let (_, _, echo) = browser.message().await;
+    assert_eq!(String::from_utf8(echo).expect("utf8"), "traffic probe");
+    browser.send_close(1000, "").await;
+    gate.until(|log| log.closes.lock().unwrap().iter().any(|(_, r)| r.message.contains("browser-closed"))).await;
+    // values: wire in/out, original in/out, tunnel in/out.
+    let rows = rig.hub.tunnels().traffic().snapshot();
+    let row = rows.iter().find(|r| r.machine_id == rig.machine).expect("a row for the machine");
+    assert!(row.values[1] > GREETING_LEN as u64, "browser wire out: {:?}", row.values);
+    assert!(row.values[3] >= (GREETING_LEN * 2) as u64, "browser original out: {:?}", row.values);
+    assert!(row.values[0] > 0, "browser wire in: {:?}", row.values);
+    assert!(row.values[2] >= "traffic probe".len() as u64, "browser original in: {:?}", row.values);
+    assert!(row.values[4] >= (GREETING_LEN * 2) as u64, "tunnel in: {:?}", row.values);
+    assert!(row.values[5] >= "traffic probe".len() as u64, "tunnel out: {:?}", row.values);
+    rig.cleanup().await;
+}
+
+/// The traffic design of 2026-12-07: counter deltas persist to the traffic table (each flush adds
+/// to the stored totals) and seed a fresh registry on reload, so totals continue across a restart.
+#[tokio::test]
+async fn traffic_totals_persist_and_seed_across_a_reload() {
+    let Some(rig) = rig("tunnel-traffic-db", TunnelConfig::default()).await else { return };
+    let account = rig.account_id().await;
+    let traffic = rig.hub.tunnels().traffic();
+    traffic.entry(account, &rig.machine).browser_wire_out.fetch_add(100, Ordering::Relaxed);
+    traffic.entry(account, &rig.machine).tunnel_in.fetch_add(40, Ordering::Relaxed);
+    traffic_store::upsert_deltas(&rig.admin, &traffic.drain_deltas(), 1000).await.expect("the deltas persist");
+    // A second flush adds to the stored totals rather than replacing them.
+    traffic.entry(account, &rig.machine).browser_wire_out.fetch_add(5, Ordering::Relaxed);
+    traffic_store::upsert_deltas(&rig.admin, &traffic.drain_deltas(), 2000).await.expect("the second deltas persist");
+    let rows = traffic_store::load_all(&rig.admin).await.expect("the rows load");
+    let row = rows.iter().find(|r| r.account_id == account && r.machine_id == rig.machine).expect("the stored row");
+    assert_eq!(row.values, [0, 105, 0, 0, 40, 0]);
+    // A fresh registry seeded from the table continues the totals and does not reflush the seed.
+    let reloaded = Traffic::default();
+    for r in &rows {
+        reloaded.seed(r.account_id, &r.machine_id, r.values);
+    }
+    assert!(reloaded.drain_deltas().is_empty(), "the seed is not a delta");
+    reloaded.entry(account, &rig.machine).tunnel_out.fetch_add(9, Ordering::Relaxed);
+    let next = reloaded.drain_deltas();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].add, [0, 0, 0, 0, 0, 9]);
+    assert_eq!(reloaded.snapshot().iter().find(|r| r.machine_id == rig.machine).expect("the row").values, [0, 105, 0, 0, 40, 9]);
+    sqlx::query("DELETE FROM traffic WHERE machine_id = $1").bind(&rig.machine).execute(&rig.admin).await.unwrap();
+    rig.cleanup().await;
+}
+
+/// The traffic design of 2026-12-07: the admin traffic API reports the account x machine rows and
+/// the per-account and per-machine rollups (the wire total adds both hops); a request without a
+/// session is refused. The administrator gate itself is the shared `admin_session` of the other
+/// admin routes (a member is 403 admin_required, covered by the accounts tests).
+#[tokio::test]
+async fn admin_traffic_reports_rows_and_rollups() {
+    let Some(rig) = rig("tunnel-traffic-api", TunnelConfig::default()).await else { return };
+    let account = rig.account_id().await;
+    rig.accounts.set_admin(&rig.name, true).await.expect("the account is an administrator");
+    let cookie = rig.cookie().await;
+    let traffic = rig.hub.tunnels().traffic();
+    traffic.entry(account, &rig.machine).browser_wire_out.fetch_add(100, Ordering::Relaxed);
+    traffic.entry(account, &rig.machine).browser_wire_in.fetch_add(30, Ordering::Relaxed);
+    traffic.entry(account, &rig.machine).tunnel_in.fetch_add(40, Ordering::Relaxed);
+    traffic.entry(account, &rig.machine).tunnel_out.fetch_add(20, Ordering::Relaxed);
+    let (status, json) = rig.hub_get("/api/v0/admin/traffic", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let row = json["rows"].as_array().expect("rows").iter().find(|r| r["machineId"] == json!(rig.machine)).expect("the row");
+    assert_eq!(row["accountName"], json!(rig.name));
+    assert_eq!(row["browserWireOut"], json!(100));
+    assert_eq!(row["total"], json!(190), "the wire total of both hops: {row}");
+    assert!(json["byAccount"].as_array().expect("byAccount").iter().any(|r| r["accountId"] == json!(account) && r["total"] == json!(190)));
+    assert!(json["byMachine"].as_array().expect("byMachine").iter().any(|r| r["machineId"] == json!(rig.machine) && r["total"] == json!(190)));
+    let (status, _) = rig.hub_get("/api/v0/admin/traffic", "not-a-session").await;
+    assert!(status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN, "no session is refused: {status}");
     rig.cleanup().await;
 }

@@ -37,6 +37,7 @@ use dsh_remote_hub::{
     machine_grants,
     router::{AppState, PublicOrigin},
     store::{describe, Store, StoreError},
+    traffic_store,
     tunnel::TunnelState,
     webauthn::{PasskeyPolicy, RelyingParty},
 };
@@ -207,6 +208,21 @@ async fn serve(cfg: Config) -> ExitCode {
                 log_info!("machine grant change ended streams machine={} account={} revoked={} streams={closed}", change.machine_id, change.account_id, change.revoked);
             }
         }));
+        // Traffic: seed the cumulative per-account x machine totals from the table so they
+        // continue across a restart, then flush counter deltas every few seconds
+        // (docs/designs/hub-traffic-2026-12-07.md).
+        let traffic = hub.tunnels().traffic();
+        match traffic_store::load_all(&pool).await {
+            Ok(rows) => {
+                let count = rows.len();
+                for row in rows {
+                    traffic.seed(row.account_id, &row.machine_id, row.values);
+                }
+                log_info!("traffic seeded rows={count}");
+            }
+            Err(e) => log_warn!("traffic not seeded error=\"{e}\""),
+        }
+        tokio::spawn(flush_traffic(hub.clone()));
         // What the command line ends in its own process (a deleted or disabled account, a
         // revoked session, the machines a deletion removed) it NOTIFYs; this Hub ends their
         // streams, machine cookies and tunnels as its own store would have.
@@ -339,6 +355,29 @@ async fn record_expired_accesses(hub: Arc<Hub>) {
             Ok(0) => {}
             Ok(written) => log_info!("audit recorded expired accesses count={written}"),
             Err(e) => log_warn!("audit expiry records failed error=\"{e}\""),
+        }
+    }
+}
+
+/// How often the Hub flushes traffic counter deltas to PostgreSQL.
+const TRAFFIC_FLUSH_EVERY: Duration = Duration::from_secs(5);
+
+/// Drain the per-account x machine traffic deltas and add them to the stored totals, for the
+/// life of the process. A flush that fails puts its deltas back so the next tick retries them.
+async fn flush_traffic(hub: Arc<Hub>) {
+    let mut ticker = tokio::time::interval(TRAFFIC_FLUSH_EVERY);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        let Some(pool) = hub.store().pool() else { return };
+        let traffic = hub.tunnels().traffic();
+        let deltas = traffic.drain_deltas();
+        if deltas.is_empty() {
+            continue;
+        }
+        if let Err(e) = traffic_store::upsert_deltas(pool, &deltas, hub.now_ms()).await {
+            log_warn!("traffic flush failed error=\"{e}\"");
+            traffic.restore_deltas(&deltas);
         }
     }
 }
