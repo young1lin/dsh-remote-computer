@@ -1,0 +1,37 @@
+{
+  "package": "@deepseek-ai/dsh-api-session-controller",
+  "packageVersion": "0.2.2-rc.5",
+  "summary": "Small first history screen plus a 1 MiB soft byte budget, reproducible from a clean official install.",
+  "files": [
+    {
+      "file": "src/history.ts",
+      "originalSha256": "74ce472f7d4ef65d83739717422977882777120c9d5da00db88e0adf889d5c06",
+      "patchedSha256": "9d0bf86b19ca83e7e4c7191b378c904e7c05cafbc3d03652c7da77743818eeed"
+    },
+    {
+      "file": "lib/types/history.js",
+      "originalSha256": "f6af65237a83c2d21f651c6086078f669b09eafb416f9faa07efece97eb17fb9",
+      "patchedSha256": "4985786687fa2f8c27c812de7a5c8d6f6cff3e290e57d6e7fb98ca0e2cdcf452"
+    },
+    {
+      "file": "lib/types/history.d.ts",
+      "originalSha256": "ca5abfd5836a836391dd517eed83be0f0632ccac492e941044a60e77d37b50d8",
+      "patchedSha256": "1699bef71175c59cd6bbbe995812c78e8fe869a426d9fe4423f985d848dcb281"
+    },
+    {
+      "file": "lib/index.js",
+      "originalSha256": "c6ce8f8014d943c8f2dceaf7a9b184a56b2de757de6097938646549d2d2a9087",
+      "patchedSha256": "d914aa2c1dea5e406e3d01e688a670ce9295ff37af77d8f8cf2eddc6944bd919"
+    },
+    {
+      "file": "src/client/sessions/session.ts",
+      "originalSha256": "a8dd4b3ab8a1c11e4cc14edbc47612899e4c7044478117bd4b97cc2e31d4ce10",
+      "patchedSha256": "de07e67b4eabc150079a4c75bace1e419a50ae881bdf6c99b3035fe9cffd224e"
+    },
+    {
+      "file": "lib/client.js",
+      "originalSha256": "e9af25a01168a8405730c107471cbd6befccfab3294e793b10e1467c57255852",
+      "patchedSha256": "844719f7c1d62330f025c0ab34d7e48f1238144876445414202c09f65ff41c6d"
+    }
+  ]
+}

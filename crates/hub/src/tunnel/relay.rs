@@ -57,8 +57,9 @@ use axum::{
 };
 use bytes::Bytes;
 use futures_util::Stream;
-use hyper::upgrade::OnUpgrade;
+use hyper::upgrade::{OnUpgrade, Upgraded};
 use hyper_util::rt::TokioIo;
+use tokio::io::{ReadHalf, WriteHalf};
 use std::borrow::Cow;
 use page_tunnel::{CloseCode, CloseReason, Frame, FrameType, OpenRequest, ResponseHead, StreamId};
 use serde::Serialize;
@@ -471,6 +472,10 @@ fn take_ws_upgrade(parts: &mut axum::http::request::Parts) -> Option<WsUpgrade> 
 
 /// A WebSocket upgrade: open, the head, then the browser's 101 and the bridge.
 async fn relay_websocket(state: &AppState, machine_id: &str, admitted: Admitted, upgrade: WsUpgrade, request: OpenRequest) -> Response {
+    // Compression is the session channel's alone (the design of 2026-12-07): `/api/remote.mux`
+    // carries the history pages. Match the path after the `/m/<machine-id>` prefix, without the
+    // query; every other relayed WebSocket stays plain RFC 6455. Read it before `request` moves.
+    let compress = request.path.split('?').next() == Some("/api/remote.mux");
     let mut handle = match open_stream(state, machine_id, admitted, StreamKind::WebSocket, &request).await {
         Ok(handle) => handle,
         Err(refusal) => return refusal,
@@ -491,9 +496,9 @@ async fn relay_websocket(state: &AppState, machine_id: &str, admitted: Admitted,
     let cfg = state.tunnel.config;
     let limit = cfg.max_data_bytes as usize;
     // The Hub's own compression with the browser (the record of 2026-12-07): DSH's extensions
-    // never pass; the Hub negotiates permessage-deflate on this hop, joins the gate's pieces,
-    // and the codec compresses the whole message. The caps count the original bytes.
-    let deflate = ws::negotiate(upgrade.offer.as_deref());
+    // never pass; on the mux channel the Hub negotiates permessage-deflate on this hop, joins the
+    // gate's pieces, and the codec compresses the whole message. The caps count the original bytes.
+    let deflate = if compress { ws::negotiate(upgrade.offer.as_deref()) } else { None };
     let mut builder = Response::builder()
         .status(StatusCode::SWITCHING_PROTOCOLS)
         .version(axum::http::Version::HTTP_11)
@@ -577,7 +582,7 @@ enum BrowserMessage {
 /// message larger than one frame comes in `data-more` pieces: nothing of it reaches the
 /// browser until its final `data` frame, and an end, a close or the tunnel's end in between
 /// discards it (the contract of 2026-12-07).
-async fn ws_bridge(mut reader: WsReader, mut writer: WsWriter, mut handle: StreamHandle, tunnels: Tunnels, max_data: usize, max_message: usize) {
+async fn ws_bridge(mut reader: WsReader<ReadHalf<TokioIo<Upgraded>>>, mut writer: WsWriter<WriteHalf<TokioIo<Upgraded>>>, mut handle: StreamHandle, tunnels: Tunnels, max_data: usize, max_message: usize) {
     let machine = handle.machine.clone();
     // The pieces of the gate's message still in flight, joined so far.
     let mut partial: Vec<u8> = Vec::new();

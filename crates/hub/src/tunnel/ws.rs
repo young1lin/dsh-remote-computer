@@ -19,9 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::{Buf, BytesMut};
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
-use hyper::upgrade::Upgraded;
-use hyper_util::rt::TokioIo;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// The caps and compression settings of one browser WebSocket. The caps count ORIGINAL
 /// bytes: an inbound message is bounded after inflation, an outbound one before compression.
@@ -218,8 +216,8 @@ struct Fragment {
 }
 
 /// The reading half: whole messages and control events, validated and inflated.
-pub struct WsReader {
-    io: ReadHalf<TokioIo<Upgraded>>,
+pub struct WsReader<R> {
+    io: R,
     cfg: WsConfig,
     deflate: Option<Deflate>,
     buf: BytesMut,
@@ -229,8 +227,8 @@ pub struct WsReader {
     wire_in: Arc<AtomicU64>,
 }
 
-impl WsReader {
-    pub fn new(io: ReadHalf<TokioIo<Upgraded>>, cfg: WsConfig, deflate: Option<Deflate>, wire_in: Arc<AtomicU64>) -> Self {
+impl<R: AsyncRead + Unpin> WsReader<R> {
+    pub fn new(io: R, cfg: WsConfig, deflate: Option<Deflate>, wire_in: Arc<AtomicU64>) -> Self {
         WsReader { io, cfg, deflate, buf: BytesMut::with_capacity(8 * 1024), fragment: None, closed: false, wire_in }
     }
 
@@ -240,16 +238,25 @@ impl WsReader {
             return Ok(None);
         }
         loop {
-            if let Some(frame) = self.parse_frame()?
-                && let Some(event) = self.on_frame(frame)?
-            {
-                return Ok(Some(event));
+            // Consume every complete frame already buffered before touching the network. A message
+            // split into fragments can arrive in a single read; after a non-final fragment the
+            // continuation may already be here, and waiting for new bytes would stall the first
+            // `next()` even though the whole message is buffered.
+            match self.parse_frame()? {
+                Some(frame) => {
+                    if let Some(event) = self.on_frame(frame)? {
+                        return Ok(Some(event));
+                    }
+                    // A non-final fragment accumulated; loop to parse the next buffered frame.
+                }
+                None => {
+                    let read = self.io.read_buf(&mut self.buf).await.map_err(WsError::Io)?;
+                    if read == 0 {
+                        return Ok(None);
+                    }
+                    self.wire_in.fetch_add(read as u64, Ordering::Relaxed);
+                }
             }
-            let read = self.io.read_buf(&mut self.buf).await.map_err(WsError::Io)?;
-            if read == 0 {
-                return Ok(None);
-            }
-            self.wire_in.fetch_add(read as u64, Ordering::Relaxed);
         }
     }
 
@@ -396,16 +403,16 @@ fn parse_close(payload: &[u8]) -> Result<Option<(u16, String)>, WsError> {
 
 /// The writing half: whole messages, compressed when agreed and worth it, fragmented under
 /// the frame cap. Server frames are never masked.
-pub struct WsWriter {
-    io: WriteHalf<TokioIo<Upgraded>>,
+pub struct WsWriter<W> {
+    io: W,
     cfg: WsConfig,
     deflate: Option<Deflate>,
     /// Cumulative wire bytes written (the browser-hop outbound traffic counter).
     wire_out: Arc<AtomicU64>,
 }
 
-impl WsWriter {
-    pub fn new(io: WriteHalf<TokioIo<Upgraded>>, cfg: WsConfig, deflate: Option<Deflate>, wire_out: Arc<AtomicU64>) -> Self {
+impl<W: AsyncWrite + Unpin> WsWriter<W> {
+    pub fn new(io: W, cfg: WsConfig, deflate: Option<Deflate>, wire_out: Arc<AtomicU64>) -> Self {
         WsWriter { io, cfg, deflate, wire_out }
     }
 
@@ -621,6 +628,72 @@ mod tests {
                 "deflate level 1: {} MiB in {:?} ({:.0} MB/s), {} -> {} bytes",
                 mib, elapsed, mib as f64 / elapsed.as_secs_f64(), payload.len(), out.len()
             );
+        }
+    }
+
+    /// A masked client frame (RFC 6455 section 5.3): the browser always masks its payload.
+    fn client_frame(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::new();
+        frame.push((if fin { 0x80 } else { 0 }) | opcode);
+        let len = payload.len();
+        if len < 126 {
+            frame.push(0x80 | len as u8);
+        } else if len <= 0xffff {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(len as u16).to_be_bytes());
+        } else {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+        let mask = [0x12u8, 0x34, 0x56, 0x78];
+        frame.extend_from_slice(&mask);
+        for (index, byte) in payload.iter().enumerate() {
+            frame.push(byte ^ mask[index % 4]);
+        }
+        frame
+    }
+
+    fn test_cfg() -> WsConfig {
+        WsConfig { max_message: 1 << 20, max_frame: 1 << 20, fragment: 16 * 1024, threshold: 1024, level: 1 }
+    }
+
+    /// Regression: a text message split into two normal fragments that arrive in ONE write must
+    /// complete on the FIRST `next()`. After the non-final frame the continuation is already
+    /// buffered; the reader must consume it without waiting for new network bytes. The client
+    /// stays quiet, so the old loop (which read the network after every non-final fragment)
+    /// stalled here and timed out.
+    #[tokio::test]
+    async fn a_buffered_continuation_completes_on_the_first_next() {
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let mut reader = WsReader::new(server, test_cfg(), None, Arc::new(AtomicU64::new(0)));
+        let mut bytes = client_frame(false, 0x1, b"hel");
+        bytes.extend(client_frame(true, 0x0, b"lo"));
+        client.write_all(&bytes).await.expect("one write of both fragments");
+        let event = tokio::time::timeout(std::time::Duration::from_secs(2), reader.next())
+            .await
+            .expect("the first next() must not stall on a buffered continuation")
+            .expect("no protocol fault");
+        match event {
+            Some(WsEvent::Text(text)) => assert_eq!(text, "hello"),
+            other => panic!("expected the whole text on the first next(), got {other:?}"),
+        }
+    }
+
+    /// Two whole messages buffered in one write drain on two `next()` calls without a network read.
+    #[tokio::test]
+    async fn buffered_whole_messages_drain_without_the_network() {
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let mut reader = WsReader::new(server, test_cfg(), None, Arc::new(AtomicU64::new(0)));
+        let mut bytes = client_frame(true, 0x1, b"one");
+        bytes.extend(client_frame(true, 0x1, b"two"));
+        client.write_all(&bytes).await.expect("one write of both messages");
+        for expected in ["one", "two"] {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(2), reader.next())
+                .await.expect("no stall").expect("no fault");
+            match event {
+                Some(WsEvent::Text(text)) => assert_eq!(text, expected),
+                other => panic!("expected {expected}, got {other:?}"),
+            }
         }
     }
 }

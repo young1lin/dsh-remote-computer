@@ -75,7 +75,8 @@ evidence and adjust the adaptation design.
    [a WebSocket message reaches the browser whole: the `data-more` pieces](docs/implement/tunnel-ws-message-boundary-2026-12-07.md),
    [the browser hop compresses, and the first open is small](docs/implement/hub-ws-deflate-2026-12-07.md),
    [machine names persist on the Hub, and the plugin page owns the rename](docs/implement/hub-machine-name-2026-12-07.md),
-   [per-account x machine traffic accounting, both hops, durable](docs/implement/hub-traffic-2026-12-07.md).
+   [per-account x machine traffic accounting, both hops, durable](docs/implement/hub-traffic-2026-12-07.md),
+   [the Hub WebSocket fixes and the small history first open](docs/implement/hub-ws-fixes-small-history-2026-12-07.md).
 
 ## Project Skills
 

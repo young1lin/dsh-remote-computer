@@ -231,6 +231,16 @@ fn fake_dsh() -> Router {
         .route("/ws", get(|upgrade: WebSocketUpgrade| echo_websocket(upgrade, None)))
         .route("/ws-big", get(|upgrade: WebSocketUpgrade| echo_websocket(upgrade, Some(ascii_greeting()))))
         .route("/ws-utf8", get(|upgrade: WebSocketUpgrade| echo_websocket(upgrade, Some(utf8_greeting()))))
+        // The session channel: the only relayed WebSocket the Hub compresses. The query picks the
+        // greeting (utf8 for the piece-boundary test), so a query string is exercised here too.
+        .route("/api/remote.mux", get(|upgrade: WebSocketUpgrade, uri: axum::http::Uri| async move {
+            let greeting = match uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("greeting="))) {
+                Some("utf8") => Some(utf8_greeting()),
+                Some("ascii") => Some(ascii_greeting()),
+                _ => None,
+            };
+            echo_websocket(upgrade, greeting).await
+        }))
         // The Hub streams a body of any length under the tunnel's credit; the fake DSH must not
         // impose axum's default 2 MiB limit of its own on the echo route (a layer wraps the
         // routes added before it).
@@ -985,7 +995,9 @@ async fn send_message(stream: StreamId, rx: &mut mpsc::Receiver<Frame>, cancelle
 /// frames with the text bit, each of DSH's as `data` frames or, when it does not fit one, as
 /// `data-more` pieces closed by a `data` frame (the contract of 2026-12-07).
 async fn serve_websocket(stream: StreamId, request: OpenRequest, rx: &mut mpsc::Receiver<Frame>, cancelled: &mut oneshot::Receiver<()>, sink: &Arc<tokio::sync::Mutex<WsSink>>, dsh_ws: String, log: &Arc<GateLog>, rules: &GateRules) -> Again {
-    let path = request.path.split('?').next().unwrap_or("/");
+    // The gate dials DSH on the browser's path WITH its query (the contract: DSH gets the rest
+    // of the path and the query), so a mux channel's query reaches the fake DSH too.
+    let path = request.path.as_str();
     let mut handshake = format!("{dsh_ws}{path}").into_client_request().expect("a ws URL");
     for (name, value) in &request.headers {
         // The handshake headers are tungstenite's to mint here (the real gate forwards the
@@ -3037,7 +3049,7 @@ async fn the_browser_hop_compresses_the_greeting_and_echoes_both_ways() {
     let Some(rig) = rig("tunnel-ws-deflate", TunnelConfig::default()).await else { return };
     let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
     let cookie = rig.signed_in().await;
-    let (mut browser, status, answer) = RawBrowser::open(&rig, "/ws-big", &cookie, true).await;
+    let (mut browser, status, answer) = RawBrowser::open(&rig, "/api/remote.mux?greeting=ascii", &cookie, true).await;
     assert_eq!(status, 101);
     assert_eq!(answer.get("sec-websocket-accept").and_then(|v| v.to_str().ok()), Some(RAW_ACCEPT), "the RFC 6455 accept of the example key");
     let extensions = answer.get("sec-websocket-extensions").and_then(|v| v.to_str().ok()).expect("the extension is agreed");
@@ -3083,7 +3095,7 @@ async fn pieces_join_before_the_browser_hop_compresses() {
     let Some(rig) = rig("tunnel-ws-deflate-pieces", piece_tunnel()).await else { return };
     let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
     let cookie = rig.signed_in().await;
-    let (mut browser, status, _) = RawBrowser::open(&rig, "/ws-utf8", &cookie, true).await;
+    let (mut browser, status, _) = RawBrowser::open(&rig, "/api/remote.mux?greeting=utf8", &cookie, true).await;
     assert_eq!(status, 101);
     let (opcode, rsv1, bytes) = browser.message().await;
     assert_eq!((opcode, rsv1), (0x1, true), "one compressed text message");
@@ -3115,7 +3127,7 @@ async fn a_browser_fault_closes_the_socket_with_its_code() {
     let (opcode, _, payload) = browser.message().await;
     assert_eq!((opcode, u16::from_be_bytes([payload[0], payload[1]])), (0x8, 1002), "a continuation with no message");
 
-    let (mut browser, _, answer) = RawBrowser::open(&rig, "/ws", &cookie, true).await;
+    let (mut browser, _, answer) = RawBrowser::open(&rig, "/api/remote.mux", &cookie, true).await;
     assert!(answer.contains_key("sec-websocket-extensions"));
     let bomb = raw_deflate(&vec![b'a'; 2 << 20]);
     assert!(bomb.len() < 100_000, "a small frame inflating past the cap");
@@ -3135,7 +3147,7 @@ async fn a_bare_deflate_offer_is_answered_without_client_max_window_bits() {
     let Some(rig) = rig("tunnel-ws-deflate-bare", TunnelConfig::default()).await else { return };
     let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
     let cookie = rig.signed_in().await;
-    let (mut browser, status, answer) = RawBrowser::open_offer(&rig, "/ws-big", &cookie, Some("permessage-deflate")).await;
+    let (mut browser, status, answer) = RawBrowser::open_offer(&rig, "/api/remote.mux?greeting=ascii", &cookie, Some("permessage-deflate")).await;
     assert_eq!(status, 101);
     let extensions = answer.get("sec-websocket-extensions").and_then(|v| v.to_str().ok()).expect("the extension is agreed");
     assert!(extensions.contains("permessage-deflate"), "{extensions}");
@@ -3155,6 +3167,60 @@ async fn a_bare_deflate_offer_is_answered_without_client_max_window_bits() {
     assert_eq!((opcode, rsv1, String::from_utf8(bytes).expect("utf8")), (0x1, false, "small".to_owned()));
     browser.send_close(1000, "").await;
     gate.until(|log| log.closes.lock().unwrap().iter().any(|(_, reason)| reason.message.contains("browser-closed"))).await;
+    rig.cleanup().await;
+}
+
+/// The design of 2026-12-07: compression is the session channel's alone. The mux path with a
+/// query string still compresses — the query is stripped before the exact path match.
+#[tokio::test]
+async fn the_mux_channel_with_a_query_string_compresses() {
+    let Some(rig) = rig("tunnel-ws-mux-query", TunnelConfig::default()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.signed_in().await;
+    let (mut browser, status, answer) = RawBrowser::open(&rig, "/api/remote.mux?greeting=ascii&token=abc&session=42", &cookie, true).await;
+    assert_eq!(status, 101);
+    assert!(answer.contains_key("sec-websocket-extensions"), "the mux channel agrees the extension despite the query");
+    assert!(browser.deflate);
+    let (opcode, rsv1, bytes) = browser.message().await;
+    assert_eq!((opcode, rsv1), (0x1, true), "the greeting compresses");
+    assert_eq!(String::from_utf8(bytes).expect("utf8"), ascii_greeting());
+    browser.send_close(1000, "").await;
+    rig.cleanup().await;
+}
+
+/// A browser that offers no extension on the mux channel gets a plain socket: the greeting
+/// travels uncompressed (RSV1 clear) and no extension header is agreed.
+#[tokio::test]
+async fn the_mux_channel_without_an_offer_stays_plain() {
+    let Some(rig) = rig("tunnel-ws-mux-plain", TunnelConfig::default()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.signed_in().await;
+    let (mut browser, status, answer) = RawBrowser::open(&rig, "/api/remote.mux?greeting=ascii", &cookie, false).await;
+    assert_eq!(status, 101);
+    assert!(!answer.contains_key("sec-websocket-extensions"), "no offer, no extension");
+    assert!(!browser.deflate);
+    let (opcode, rsv1, bytes) = browser.message().await;
+    assert_eq!((opcode, rsv1), (0x1, false), "the greeting is plain text");
+    assert_eq!(String::from_utf8(bytes).expect("utf8"), ascii_greeting());
+    browser.send_close(1000, "").await;
+    rig.cleanup().await;
+}
+
+/// An ordinary relayed WebSocket (not the mux channel) never compresses, even when the browser
+/// offers permessage-deflate: no extension is agreed and the greeting is plain.
+#[tokio::test]
+async fn an_ordinary_websocket_path_does_not_compress() {
+    let Some(rig) = rig("tunnel-ws-ordinary", TunnelConfig::default()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.signed_in().await;
+    let (mut browser, status, answer) = RawBrowser::open(&rig, "/ws-big", &cookie, true).await;
+    assert_eq!(status, 101);
+    assert!(!answer.contains_key("sec-websocket-extensions"), "a non-mux path agrees no extension: {answer:?}");
+    assert!(!browser.deflate);
+    let (opcode, rsv1, bytes) = browser.message().await;
+    assert_eq!((opcode, rsv1), (0x1, false), "the greeting is plain text on a non-mux path");
+    assert_eq!(String::from_utf8(bytes).expect("utf8"), ascii_greeting());
+    browser.send_close(1000, "").await;
     rig.cleanup().await;
 }
 
@@ -3182,7 +3248,7 @@ async fn traffic_counters_record_a_relayed_exchange() {
     let Some(rig) = rig("tunnel-traffic", TunnelConfig::default()).await else { return };
     let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
     let cookie = rig.signed_in().await;
-    let (mut browser, status, _) = RawBrowser::open(&rig, "/ws-big", &cookie, true).await;
+    let (mut browser, status, _) = RawBrowser::open(&rig, "/api/remote.mux?greeting=ascii", &cookie, true).await;
     assert_eq!(status, 101);
     // The greeting arrives as compressed text then uncompressed binary.
     let (_, _, _, payload) = browser.frame().await;
