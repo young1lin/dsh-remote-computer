@@ -378,6 +378,7 @@ struct Table {
 pub struct Tunnels {
     table: Arc<Mutex<Table>>,
     traffic: Arc<Traffic>,
+    bus: Arc<crate::bus::Bus>,
 }
 
 impl Tunnels {
@@ -388,6 +389,22 @@ impl Tunnels {
     /// The traffic registry (per-account × machine byte counters).
     pub fn traffic(&self) -> Arc<Traffic> {
         self.traffic.clone()
+    }
+
+    /// The per-account browser event bus (docs/designs/hub-event-bus-2026-12-07.md): the
+    /// producers publish to it, GET /api/v0/bus subscribes, kick_session and the expiry sweep
+    /// close its connections.
+    pub fn bus(&self) -> Arc<crate::bus::Bus> {
+        self.bus.clone()
+    }
+
+    /// The in-memory grants of an account (the tests and the mode without PostgreSQL): the
+    /// machine ids with their expiry.
+    pub fn memory_grants_of(&self, account_id: i64) -> Vec<(String, Option<u64>)> {
+        self.lock().memory.iter()
+            .filter(|((_, a), grant)| *a == account_id && !grant.revoked)
+            .map(|((m, _), grant)| (m.clone(), grant.expires_at_ms.map(|ms| ms.max(0) as u64)))
+            .collect()
     }
 
     /// The tunnel `conn_id` serves `machine` from now on. One tunnel per machine id: a tunnel

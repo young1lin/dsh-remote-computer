@@ -89,6 +89,7 @@ pub mod accounts;
 pub mod allowlist;
 pub mod auth;
 pub mod audit;
+pub mod bus;
 pub mod client_address;
 pub mod conn;
 pub mod dotenv;
