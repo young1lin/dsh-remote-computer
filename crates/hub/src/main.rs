@@ -336,6 +336,12 @@ async fn sweep_sessions(hub: Arc<Hub>, retention_days: i32, audit_days: i64) {
                 Ok(deleted) => log_info!("audit records pruned deleted={deleted} retention_days={audit_days}"),
                 Err(e) => log_warn!("audit prune failed error=\"{e}\""),
             }
+            // The hourly traffic buckets keep 90 days (the event-bus design, section 5.2).
+            match traffic_store::prune_buckets(pool, hub.now_ms()).await {
+                Ok(0) => {}
+                Ok(deleted) => log_info!("traffic buckets pruned deleted={deleted} retention_days={}", traffic_store::BUCKET_RETENTION_DAYS),
+                Err(e) => log_warn!("traffic bucket prune failed error=\"{e}\""),
+            }
         }
     }
 }
@@ -375,7 +381,9 @@ async fn flush_traffic(hub: Arc<Hub>) {
         if deltas.is_empty() {
             continue;
         }
-        if let Err(e) = traffic_store::upsert_deltas(pool, &deltas, hub.now_ms()).await {
+        // Both tables in one transaction: the cumulative totals and the current hour bucket
+        // (docs/designs/hub-event-bus-2026-12-07.md, section 5.2).
+        if let Err(e) = traffic_store::flush_deltas(pool, &deltas, hub.now_ms()).await {
             log_warn!("traffic flush failed error=\"{e}\"");
             traffic.restore_deltas(&deltas);
         }
