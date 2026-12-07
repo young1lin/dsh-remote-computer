@@ -42,6 +42,7 @@ use dsh_remote_hub::{
 };
 
 const USAGE: &str = "dsh-remote-hub [--bind ADDR:PORT] [--public-origin URL]
+dsh-remote-hub --version
 dsh-remote-hub account add <name> [passkey|password]
 dsh-remote-hub account invite <name> [passkey|password]
 dsh-remote-hub account password <name>
@@ -114,6 +115,10 @@ const ADMISSION_ENV: &str = "HUB_ADMISSION";
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    if std::env::args().nth(1).is_some_and(|arg| arg == "--version" || arg == "-V") {
+        println!("dsh-remote-hub {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let command = match parse_args() {
         Ok(command) => command,
         Err(ConfigError::Usage(text)) => {

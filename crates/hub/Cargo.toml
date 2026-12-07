@@ -1,7 +1,9 @@
 [package]
 name = "dsh-remote-hub"
 description = "DSH Remote Computer Hub: the auth gateway of 2026-12-03 (accounts with a second factor, sessions, machine allowlist and grants, join and enter tickets) and the page tunnel to a machine's DSH"
-version.workspace = true
+# The Hub's own release line (a plain vX.Y.Z tag, deployed as a binary; the plugin publishes
+# only on plugin-vX.Y.Z). Kept here, not the workspace version, so the two release independently.
+version = "0.1.4"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true

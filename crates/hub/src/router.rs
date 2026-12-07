@@ -237,6 +237,8 @@ impl AppState {
 #[derive(serde::Serialize)]
 struct Healthz {
     ok: bool,
+    /// The Hub binary's own version (its release line, independent of the plugin's).
+    version: &'static str,
     peers: PeerCounts,
     /// Persistence counters (`enabled` is false without DRC_PG_URL).
     postgres: StoreStats,
@@ -246,7 +248,7 @@ struct Healthz {
 }
 
 async fn healthz(State(state): State<AppState>) -> Json<Healthz> {
-    Json(Healthz { ok: true, peers: state.hub.peer_counts(), postgres: state.hub.store().stats(), audit_writes_failed: audit::failed_writes() })
+    Json(Healthz { ok: true, version: env!("CARGO_PKG_VERSION"), peers: state.hub.peer_counts(), postgres: state.hub.store().stats(), audit_writes_failed: audit::failed_writes() })
 }
 
 /// page-tunnel/0: the gate's WebSocket. It reads no cookie and takes no Origin (a browser page
