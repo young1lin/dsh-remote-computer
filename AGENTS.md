@@ -72,7 +72,8 @@ evidence and adjust the adaptation design.
    [the dead code of the first implementations, removed, with the measurement](docs/implement/dead-code-2026-12-06.md),
    [main on the WSL Hub, and Chinese as the web app's default language](docs/implement/deploy-main-2026-12-06.md),
    [authenticator secrets sealed at rest, and an account that removes its own passkey](docs/implement/totp-sealed-2026-12-06.md),
-   [a WebSocket message reaches the browser whole: the `data-more` pieces](docs/implement/tunnel-ws-message-boundary-2026-12-07.md).
+   [a WebSocket message reaches the browser whole: the `data-more` pieces](docs/implement/tunnel-ws-message-boundary-2026-12-07.md),
+   [the browser hop compresses, and the first open is small](docs/implement/hub-ws-deflate-2026-12-07.md).
 
 ## Project Skills
 

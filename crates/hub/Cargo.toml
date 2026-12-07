@@ -12,8 +12,15 @@ drc-protocol = { path = "../drc-protocol" }
 # page-tunnel/0 (protocol/page-tunnel-v0.md): the frames the /tunnel endpoint and a machine's gate
 # exchange to relay the official DSH page. The Hub keeps every use in src/tunnel/.
 page-tunnel = { path = "../page-tunnel" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "io-util"] }
 bytes = "1"
+# The browser hop's permessage-deflate (RFC 7692, the record of 2026-12-07): pure-Rust zlib
+# (miniz_oxide backend), no C dependency. The codec itself is src/tunnel/ws.rs.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# The browser WebSocket upgrade: hyper hands the upgraded IO over after the Hub's own 101;
+# hyper-util adapts it to tokio. Both already sit under axum; declared here for the relay.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 # page-tunnel/0: the stream and sink halves of a relayed WebSocket (axum's WebSocket is a Stream
 # and a Sink) and the request body pump.
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

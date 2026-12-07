@@ -15,12 +15,15 @@
 //!   admission, the `machine` announcement, `tunnel-ready`, the heartbeat, the frame demux).
 //! - [`relay`]: the browser side (session, grant, online; HTTP bodies and WebSocket upgrades
 //!   as streams; credit in both directions).
+//! - [`ws`]: the browser-facing WebSocket codec (RFC 6455 + the permessage-deflate subset of
+//!   RFC 7692): the Hub compresses the joined whole message on the metered hop.
 //!
 //! Every frame a gate sends is untrusted input: a frame that does not decode, names a stream the
 //! Hub did not open, or breaks a limit closes the stream or the tunnel, never the Hub.
 
 pub mod enter;
 pub mod frames;
+pub mod ws;
 
 pub use enter::MACHINE_COOKIE_NAME;
 pub mod registry;
@@ -109,13 +112,6 @@ impl TunnelConfig {
         self.max_data_bytes as usize * 2 + 1024
     }
 
-    /// The write buffer a browser's relayed WebSocket needs: the Hub writes one reassembled
-    /// message (at most `max_message_bytes`) in one go, beside a frame that may still be
-    /// queued and the frame's own header, and tungstenite refuses a write that does not fit
-    /// (`WriteBufferFull`). The browser's own messages stay bounded by one data frame.
-    pub fn browser_write_buffer_size(&self) -> usize {
-        self.max_message_bytes as usize + 2 * self.max_data_bytes as usize + 1024
-    }
 }
 
 /// The relay side of the router: the limits.
@@ -234,7 +230,6 @@ mod tests {
         assert_eq!(config.tunnel_ready().max_message_bytes(), Some(DEFAULT_MAX_MESSAGE_BYTES));
         assert_eq!(ConnectionMessage::tunnel_ready().max_message_bytes(), None, "the shape a Hub before the pieces sent");
         assert_eq!(config.limits(), page_tunnel::Limits::DEFAULT);
-        assert_eq!(config.browser_write_buffer_size(), DEFAULT_MAX_MESSAGE_BYTES as usize + 2 * DEFAULT_MAX_DATA_BYTES as usize + 1024);
         assert_eq!(config.socket_message_limit(), 2 * DEFAULT_MAX_DATA_BYTES as usize + 1024);
         assert_eq!(TunnelState::default(), TunnelState { config: TunnelConfig::default() });
     }

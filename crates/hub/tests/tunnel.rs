@@ -28,6 +28,13 @@
 //! the pieces past the cap sees the Hub close the stream with `limit` and the browser gets
 //! nothing of the message; an HTTP stream given pieces delivers them as the body.
 //!
+//! The browser hop's permessage-deflate (the record of 2026-12-07): a raw-TCP browser that
+//! speaks the extension independently of the Hub's codec proves the negotiation, the compressed
+//! greeting on the wire (RSV1, smaller than the text), binary and small text left uncompressed,
+//! the browser's own compressed message inflated and echoed, pieces joined before compression,
+//! and the protocol faults (unmasked, orphan continuation, an inflation past the cap) closed
+//! with their codes.
+//!
 //! The Hub's own router and the fake DSH run on loopback ports of this process; every row the
 //! tests write is deleted at the end (the grants cascade with the account).
 
@@ -66,6 +73,7 @@ use dsh_remote_hub::{
 };
 use dsh_remote_hub::proofs::{REMEMBERED_WINDOW_MS, SINGLE_USE_WINDOW_MS};
 use ed25519_dalek::{Signer, SigningKey};
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
 use futures_util::{SinkExt, StreamExt};
 use page_tunnel::{CloseCode, CloseReason, ConnectionMessage, Credit, Frame, FrameType, OpenRequest, StreamId, DEFAULT_INITIAL_CREDIT, DEFAULT_MAX_DATA_BYTES, DEFAULT_MAX_MESSAGE_BYTES};
 use serde_json::{json, Value};
@@ -1313,9 +1321,10 @@ async fn a_websocket_of_the_page_echoes_in_both_directions() {
     let Some(rig) = rig("tunnel-ws", TunnelConfig::default()).await else { return };
     let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
     let cookie = rig.signed_in().await;
-    // The browser offers permessage-deflate (the DSH gateway negotiates it); the gate dials
-    // DSH without extensions, so the Hub's 101 must not echo an offer the gate cannot honour.
-    let (mut ws, status, answer) = browser_ws_answer(&rig, "/ws", &cookie, &[("sec-websocket-extensions", "permessage-deflate; client_max_window_bits".to_owned())]).await;
+    // This browser offers no extension, so the socket stays plain RFC 6455. The Hub's own
+    // permessage-deflate negotiation (the record of 2026-12-07) has its own tests below; DSH's
+    // extensions never pass either way, as the gate dials DSH without negotiation.
+    let (mut ws, status, answer) = browser_ws_answer(&rig, "/ws", &cookie, &[]).await;
     assert_eq!(status, 101, "the Hub completes the upgrade DSH answered");
     let token = |name: &str| answer.get(name).and_then(|value| value.to_str().ok()).map(|value| value.to_ascii_lowercase());
     assert_eq!(token("upgrade").as_deref(), Some("websocket"));
@@ -2810,5 +2819,269 @@ async fn a_root_absolute_request_of_an_open_page_is_sent_under_its_machine() {
     let (status, headers, body) = rig.page_from(PEER, "GET", &format!("__raw__{list}"), None, &navigate("metadata"), Vec::new()).await;
     assert_eq!((status, headers.get(header::LOCATION).is_none()), (StatusCode::OK, true), "the list is the Hub's page: {}", String::from_utf8_lossy(&body));
     assert!(String::from_utf8_lossy(&body).contains("<html"), "the web app's page");
+    rig.cleanup().await;
+}
+// ---- The browser hop's permessage-deflate (the record of 2026-12-07) ----
+
+/// The RFC 6455 section 1.3 example key and its accept: the raw browser's handshake is
+/// checked against the standard's own vector, not the Hub's computation.
+const RAW_KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
+const RAW_ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+const RAW_MASK: [u8; 4] = [0x12, 0x34, 0x56, 0x78];
+
+/// A raw-TCP browser WebSocket speaking permessage-deflate independently of the Hub's codec:
+/// the handshake is written by hand, client frames are masked with a fixed key, and text
+/// compresses with flate2 as RFC 7692 spells it. The Hub's own codec is never used here, so
+/// one shared bug cannot pass both sides.
+struct RawBrowser {
+    socket: tokio::net::TcpStream,
+    buf: Vec<u8>,
+    deflate: bool,
+}
+
+impl RawBrowser {
+    async fn open(rig: &Rig, path: &str, cookie: &str, offer_deflate: bool) -> (RawBrowser, u16, HeaderMap) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut socket = tokio::net::TcpStream::connect(rig.addr).await.expect("the Hub's listener");
+        let mut request = format!(
+            "GET {} HTTP/1.1\r\nhost: {}\r\ncookie: {}={}\r\norigin: {}\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: {}\r\nsec-websocket-version: 13\r\n",
+            rig.page_path(path), rig.host(), MACHINE_COOKIE_NAME, cookie, ORIGIN, RAW_KEY
+        );
+        if offer_deflate {
+            request.push_str("sec-websocket-extensions: permessage-deflate; client_max_window_bits\r\n");
+        }
+        request.push_str("\r\n");
+        socket.write_all(request.as_bytes()).await.expect("the handshake writes");
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let head_end = loop {
+            let read = tokio::time::timeout(WAIT, socket.read(&mut chunk)).await.expect("the answer within the wait").expect("the socket reads");
+            assert!(read > 0, "the Hub answers the handshake");
+            buf.extend_from_slice(&chunk[..read]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") { break pos + 4; }
+        };
+        let head = String::from_utf8(buf[..head_end].to_vec()).expect("the head is text");
+        let mut lines = head.split("\r\n");
+        let status: u16 = lines.next().expect("a status line").split(' ').nth(1).expect("a status code").parse().expect("a number");
+        let mut headers = HeaderMap::new();
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':') {
+                headers.insert(HeaderName::from_bytes(name.trim().as_bytes()).expect("a header name"), value.trim().parse().expect("a header value"));
+            }
+        }
+        let deflate = offer_deflate && headers.contains_key("sec-websocket-extensions");
+        (RawBrowser { socket, buf: buf[head_end..].to_vec(), deflate }, status, headers)
+    }
+
+    async fn fill(&mut self, need: usize) {
+        use tokio::io::AsyncReadExt;
+        let mut chunk = [0u8; 16 * 1024];
+        while self.buf.len() < need {
+            let read = tokio::time::timeout(WAIT, self.socket.read(&mut chunk)).await.expect("a frame within the wait").expect("the socket reads");
+            assert!(read > 0, "the Hub keeps the socket open");
+            self.buf.extend_from_slice(&chunk[..read]);
+        }
+    }
+
+    /// One server frame: fin, rsv1, opcode, payload (server frames are never masked).
+    async fn frame(&mut self) -> (bool, bool, u8, Vec<u8>) {
+        self.fill(2).await;
+        let b0 = self.buf[0];
+        let b1 = self.buf[1];
+        assert_eq!(b1 & 0x80, 0, "a server frame is never masked");
+        let len7 = (b1 & 0x7f) as usize;
+        let (len, header) = match len7 {
+            126 => { self.fill(4).await; (u16::from_be_bytes([self.buf[2], self.buf[3]]) as usize, 4) }
+            127 => { self.fill(10).await; (u64::from_be_bytes(self.buf[2..10].try_into().expect("eight bytes")) as usize, 10) }
+            n => (n, 2),
+        };
+        self.fill(header + len).await;
+        let payload = self.buf[header..header + len].to_vec();
+        self.buf.drain(..header + len);
+        (b0 & 0x80 != 0, b0 & 0x40 != 0, b0 & 0x0f, payload)
+    }
+
+    /// One whole message: fragments joined, an RSV1 payload inflated. A close comes back as
+    /// opcode 8 with its raw payload.
+    async fn message(&mut self) -> (u8, bool, Vec<u8>) {
+        let mut data = Vec::new();
+        let mut first: Option<(u8, bool)> = None;
+        loop {
+            let (fin, rsv1, opcode, payload) = self.frame().await;
+            match opcode {
+                0x1 | 0x2 => { assert!(first.is_none(), "a new message mid-fragment"); first = Some((opcode, rsv1)); data.extend_from_slice(&payload); }
+                0x0 => { assert!(first.is_some(), "a continuation with no message"); data.extend_from_slice(&payload); }
+                0x8 => return (0x8, false, payload),
+                0x9 | 0xA => continue,
+                other => panic!("an unexpected opcode {other}"),
+            }
+            if fin { break; }
+        }
+        let (opcode, rsv1) = first.expect("a message");
+        if rsv1 { (opcode, true, raw_inflate(&data)) } else { (opcode, false, data) }
+    }
+
+    /// A masked client frame; `mask` None sends it unmasked (a fault the Hub must refuse).
+    async fn send(&mut self, fin: bool, rsv1: bool, opcode: u8, payload: &[u8], mask: Option<[u8; 4]>) {
+        use tokio::io::AsyncWriteExt;
+        let mut frame = Vec::with_capacity(14 + payload.len());
+        frame.push((if fin { 0x80 } else { 0 }) | (if rsv1 { 0x40 } else { 0 }) | opcode);
+        let mask_bit = if mask.is_some() { 0x80 } else { 0 };
+        let len = payload.len();
+        if len < 126 { frame.push(mask_bit | len as u8); }
+        else if len <= 0xffff { frame.push(mask_bit | 126); frame.extend_from_slice(&(len as u16).to_be_bytes()); }
+        else { frame.push(mask_bit | 127); frame.extend_from_slice(&(len as u64).to_be_bytes()); }
+        if let Some(mask) = mask {
+            frame.extend_from_slice(&mask);
+            for (index, byte) in payload.iter().enumerate() { frame.push(byte ^ mask[index % 4]); }
+        } else { frame.extend_from_slice(payload); }
+        self.socket.write_all(&frame).await.expect("the frame writes");
+    }
+
+    /// A text message as a browser sends it: compressed when agreed and at least 1 KiB.
+    async fn send_text(&mut self, text: &str) {
+        let compress = self.deflate && text.len() >= 1024;
+        let payload = if compress { raw_deflate(text.as_bytes()) } else { text.as_bytes().to_vec() };
+        self.send(true, compress, 0x1, &payload, Some(RAW_MASK)).await;
+    }
+
+    async fn send_close(&mut self, code: u16, reason: &str) {
+        let mut payload = code.to_be_bytes().to_vec();
+        payload.extend_from_slice(reason.as_bytes());
+        self.send(true, false, 0x8, &payload, Some(RAW_MASK)).await;
+    }
+}
+
+/// RFC 7692 compression as an independent implementation spells it (flate2, level 1, the
+/// sync marker removed).
+fn raw_deflate(payload: &[u8]) -> Vec<u8> {
+    let mut compressor = Compress::new(Compression::new(1), false);
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        out.reserve((payload.len() - compressor.total_in() as usize).max(64) + 64);
+        compressor.compress_vec(&payload[compressor.total_in() as usize..], &mut out, FlushCompress::Sync).expect("compresses");
+        if compressor.total_in() as usize >= payload.len() && out.ends_with(&[0, 0, 0xff, 0xff]) {
+            break;
+        }
+    }
+    out.truncate(out.len() - 4);
+    out
+}
+
+/// RFC 7692 inflation: the sync marker appended back, raw inflate until the input is consumed.
+fn raw_inflate(payload: &[u8]) -> Vec<u8> {
+    let mut data = payload.to_vec();
+    data.extend_from_slice(&[0, 0, 0xff, 0xff]);
+    let mut decompressor = Decompress::new(false);
+    let mut out = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut pos = 0;
+    loop {
+        let before_in = decompressor.total_in();
+        let before_out = decompressor.total_out();
+        decompressor.decompress(&data[pos..], &mut chunk, FlushDecompress::Sync).expect("inflates");
+        out.extend_from_slice(&chunk[..(decompressor.total_out() - before_out) as usize]);
+        pos += (decompressor.total_in() - before_in) as usize;
+        if pos >= data.len() { break; }
+    }
+    out
+}
+
+/// The record of 2026-12-07: the Hub agrees permessage-deflate with the browser, the greeting
+/// travels compressed (RSV1, smaller on the wire than the text), binary and small text stay
+/// uncompressed, the browser's own compressed message is inflated and echoed compressed, and
+/// the close is echoed with its code.
+#[tokio::test]
+async fn the_browser_hop_compresses_the_greeting_and_echoes_both_ways() {
+    let Some(rig) = rig("tunnel-ws-deflate", TunnelConfig::default()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.signed_in().await;
+    let (mut browser, status, answer) = RawBrowser::open(&rig, "/ws-big", &cookie, true).await;
+    assert_eq!(status, 101);
+    assert_eq!(answer.get("sec-websocket-accept").and_then(|v| v.to_str().ok()), Some(RAW_ACCEPT), "the RFC 6455 accept of the example key");
+    let extensions = answer.get("sec-websocket-extensions").and_then(|v| v.to_str().ok()).expect("the extension is agreed");
+    assert!(extensions.contains("permessage-deflate") && extensions.contains("server_no_context_takeover") && extensions.contains("client_no_context_takeover"), "{extensions}");
+    assert!(browser.deflate);
+
+    // The greeting on the wire: ONE frame, RSV1 set, the payload smaller than the text.
+    let (fin, rsv1, opcode, payload) = browser.frame().await;
+    assert_eq!((fin, rsv1, opcode), (true, true, 0x1), "the compressed greeting is one text frame with RSV1");
+    assert!(payload.len() < GREETING_LEN, "the wire payload {} is smaller than the greeting {}", payload.len(), GREETING_LEN);
+    assert_eq!(String::from_utf8(raw_inflate(&payload)).expect("utf8"), ascii_greeting());
+    // The binary greeting: never compressed.
+    let (opcode, rsv1, bytes) = browser.message().await;
+    assert_eq!((opcode, rsv1), (0x2, false), "binary stays as it is");
+    assert_eq!(bytes, ascii_greeting().into_bytes());
+
+    // Small text both ways stays uncompressed (the 1 KiB threshold).
+    browser.send_text("ping from the browser").await;
+    let (opcode, rsv1, bytes) = browser.message().await;
+    assert_eq!((opcode, rsv1, String::from_utf8(bytes).expect("utf8")), (0x1, false, "ping from the browser".to_owned()));
+
+    // A large browser message compresses on the way in; the Hub inflates it, DSH echoes it,
+    // and the Hub compresses the echo again.
+    let large = "The quick brown fox jumps over the lazy dog. ".repeat(200);
+    browser.send_text(&large).await;
+    let (opcode, rsv1, bytes) = browser.message().await;
+    assert_eq!((opcode, rsv1), (0x1, true), "the large echo compresses");
+    assert_eq!(String::from_utf8(bytes).expect("utf8"), large);
+
+    // The browser closes; the Hub echoes the code and the gate learns the browser is gone.
+    browser.send_close(1000, "bye").await;
+    let (opcode, _, payload) = browser.message().await;
+    assert_eq!(opcode, 0x8, "a close answers the close");
+    assert_eq!(u16::from_be_bytes([payload[0], payload[1]]), 1000);
+    gate.until(|log| log.closes.lock().unwrap().iter().any(|(_, reason)| reason.message.contains("browser-closed"))).await;
+    rig.cleanup().await;
+}
+
+/// The pieces of the contract of 2026-12-07 join BEFORE the browser hop compresses: the
+/// multi-byte greeting arrives as one compressed text message, whole.
+#[tokio::test]
+async fn pieces_join_before_the_browser_hop_compresses() {
+    let Some(rig) = rig("tunnel-ws-deflate-pieces", piece_tunnel()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.signed_in().await;
+    let (mut browser, status, _) = RawBrowser::open(&rig, "/ws-utf8", &cookie, true).await;
+    assert_eq!(status, 101);
+    let (opcode, rsv1, bytes) = browser.message().await;
+    assert_eq!((opcode, rsv1), (0x1, true), "one compressed text message");
+    assert_eq!(String::from_utf8(bytes).expect("utf8"), utf8_greeting());
+    gate.until(|log| log.pieces.lock().unwrap().len() >= 4).await;
+    let (opcode, rsv1, bytes) = browser.message().await;
+    assert_eq!((opcode, rsv1), (0x2, false), "the binary greeting uncompressed");
+    assert_eq!(bytes.len(), GREETING_LEN);
+    browser.send_close(1000, "").await;
+    rig.cleanup().await;
+}
+
+/// A browser fault is a close with its code, never a panic: an unmasked frame and an orphan
+/// continuation are 1002, a compressed message inflating past the cap is 1009.
+#[tokio::test]
+async fn a_browser_fault_closes_the_socket_with_its_code() {
+    let Some(rig) = rig("tunnel-ws-deflate-faults", TunnelConfig::default()).await else { return };
+    let gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.signed_in().await;
+
+    let (mut browser, status, _) = RawBrowser::open(&rig, "/ws", &cookie, false).await;
+    assert_eq!(status, 101);
+    browser.send(true, false, 0x1, b"unmasked", None).await;
+    let (opcode, _, payload) = browser.message().await;
+    assert_eq!((opcode, u16::from_be_bytes([payload[0], payload[1]])), (0x8, 1002), "an unmasked client frame");
+
+    let (mut browser, _, _) = RawBrowser::open(&rig, "/ws", &cookie, false).await;
+    browser.send(true, false, 0x0, b"orphan", Some(RAW_MASK)).await;
+    let (opcode, _, payload) = browser.message().await;
+    assert_eq!((opcode, u16::from_be_bytes([payload[0], payload[1]])), (0x8, 1002), "a continuation with no message");
+
+    let (mut browser, _, answer) = RawBrowser::open(&rig, "/ws", &cookie, true).await;
+    assert!(answer.contains_key("sec-websocket-extensions"));
+    let bomb = raw_deflate(&vec![b'a'; 2 << 20]);
+    assert!(bomb.len() < 100_000, "a small frame inflating past the cap");
+    browser.send(true, true, 0x1, &bomb, Some(RAW_MASK)).await;
+    let (opcode, _, payload) = browser.message().await;
+    assert_eq!((opcode, u16::from_be_bytes([payload[0], payload[1]])), (0x8, 1009), "the inflated cap");
+
+    gate.until(|log| log.closes.lock().unwrap().iter().filter(|(_, reason)| reason.message.contains("browser-protocol")).count() >= 3).await;
     rig.cleanup().await;
 }

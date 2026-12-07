@@ -211,8 +211,13 @@ Every field of the three JSON payloads (`open`, `head`, `close`) is required; un
   code in the message.
 - The browser's `expect` header is dropped (the gate answers the browser side itself).
 - On a WebSocket `head` 101 the Hub forwards only `sec-websocket-protocol` to the browser,
-  never `sec-websocket-extensions` (the gate dials DSH without negotiation; a deflate offer
-  the browser made is not honoured).
+  never DSH's `sec-websocket-extensions` (the gate dials DSH without negotiation). The Hub
+  negotiates its OWN `permessage-deflate` with the browser (2026-12-07): level 1, text of at
+  least 1 KiB, no context takeover in either direction, the Hub's 15-bit server window, the
+  browser's window honoured when it asks for a smaller one. The caps keep counting the
+  ORIGINAL bytes, and the gate's pieces join before compression. A browser that offers no
+  compatible extension gets plain RFC 6455. The tunnel frames and both gates are unchanged;
+  the record: [hub-ws-deflate-2026-12-07.md](../docs/implement/hub-ws-deflate-2026-12-07.md).
 - Headers the gate must set or rewrite on the way to DSH: `host` to the loopback authority,
   `origin` and `referer` to that authority, `cookie` to the official cookie (the browser's
   cookie is dropped). The gate strips `set-cookie` from what goes back.
@@ -337,6 +342,11 @@ time; the version string `page-tunnel/0` in `hello` and `welcome` changes with i
   The Hub, the Rust gate and the TypeScript gate change together; the version string stays
   `page-tunnel/0` (a gate and a Hub of either build still interwork, by the rule above). The
   record: [tunnel-ws-message-boundary-2026-12-07.md](../docs/implement/tunnel-ws-message-boundary-2026-12-07.md).
+- 2026-12-07 (later): the browser hop compresses. The Hub's browser-facing WebSocket is its
+  own codec (RFC 6455 + the permessage-deflate subset of RFC 7692, flate2): the metered hop
+  carries compressed whole messages, the gate and the tunnel frames are unchanged, and DSH's
+  own extensions still never pass. No frame change; the version string stays `page-tunnel/0`.
+  The record: [hub-ws-deflate-2026-12-07.md](../docs/implement/hub-ws-deflate-2026-12-07.md).
 - 2026-12-06: editorial. The text above states the contract as it stands and stops narrating what
   earlier builds sent or left out; the dated entries of this log are history and stay as written.
   No frame change: a hello still names `room`, and both gates still send `Home`.

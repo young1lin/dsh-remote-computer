@@ -29,7 +29,10 @@
 //! message of the gate's larger than one frame arrives as `data-more` pieces closed by a `data`
 //! frame (2026-12-07): the Hub joins them and the browser gets the whole as one message, text
 //! or binary by the final frame's text bit; the Hub sends no pieces (a browser's message is
-//! bounded by one data frame).
+//! bounded by one data frame). The browser's socket is the Hub's own ([`super::ws`]): it
+//! negotiates `permessage-deflate` with the browser and compresses the joined whole message
+//! (2026-12-07, the record `docs/implement/hub-ws-deflate-2026-12-07.md`); DSH's own extensions
+//! never pass, and the caps keep counting the original bytes.
 //!
 //! Credit in both directions: the Hub never sends beyond its credit (a request body waits for
 //! the gate's `credit` frames) and grants the gate more as its data arrives.
@@ -47,15 +50,14 @@ use std::net::{IpAddr, SocketAddr};
 
 use axum::{
     body::{Body, BodyDataStream},
-    extract::{
-        ws::{close_code, CloseFrame, DefaultOnFailedUpgrade, Message as WsMessage, WebSocket, WebSocketUpgrade},
-        ConnectInfo, FromRequestParts, Request, State,
-    },
+    extract::{ConnectInfo, Request, State},
     http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Json, Response},
 };
 use bytes::Bytes;
-use futures_util::{SinkExt, Stream, StreamExt};
+use futures_util::Stream;
+use hyper::upgrade::OnUpgrade;
+use hyper_util::rt::TokioIo;
 use std::borrow::Cow;
 use page_tunnel::{CloseCode, CloseReason, Frame, FrameType, OpenRequest, ResponseHead, StreamId};
 use serde::Serialize;
@@ -64,6 +66,7 @@ use tokio::sync::mpsc;
 use tokio::time;
 
 use super::registry::{GateSender, SendCredit, StreamEnds, StreamEvent, StreamHandle, StreamKind, StreamOver, StreamOwner, ToGate, Tunnels};
+use super::ws::{self, WsConfig, WsError, WsEvent, WsReader, WsWriter};
 use super::{decode_path_segment, enter, machine_of_path, MACHINE_PATH_PREFIX};
 use crate::accounts::AccountError;
 use crate::client_address::client_ip;
@@ -150,7 +153,7 @@ async fn relay_request(state: AppState, request: Request) -> Response {
     if let Some(ticket) = enter::ticket_of(&parts.method, &rest, &parts.uri) {
         return enter::redeem(&state, &machine_id, ticket, enter::machine_cookie_value(&parts.headers), cookie_value(&parts.headers).as_deref(), ip).await;
     }
-    let upgrade = WebSocketUpgrade::<DefaultOnFailedUpgrade>::from_request_parts(&mut parts, &()).await.ok();
+    let upgrade = take_ws_upgrade(&mut parts);
     // Q7 of the 2026-12-04 flow review: a request that can change state - any method but GET and
     // HEAD, or a WebSocket upgrade - that names another origin is refused before the session,
     // the access or the machine's tunnel is consulted (only the machine id was canonicalized), as
@@ -426,8 +429,46 @@ async fn await_head(state: &AppState, handle: &mut StreamHandle) -> Result<Respo
     }
 }
 
+/// A browser's WebSocket upgrade: the IO hyper hands over after the 101, the key to accept,
+/// and the extension offer to negotiate. `None` when the request is not a valid upgrade; it
+/// relays as plain HTTP then, as before.
+struct WsUpgrade {
+    on_upgrade: OnUpgrade,
+    key: String,
+    offer: Option<String>,
+}
+
+/// The upgrade of a request, validated as RFC 6455 section 4.2.1 reads it: GET, the upgrade
+/// and connection tokens, version 13, a 16-byte key. The IO future is taken from the parts
+/// hyper filled; a response of 101 hands the socket over to it.
+fn take_ws_upgrade(parts: &mut axum::http::request::Parts) -> Option<WsUpgrade> {
+    if parts.method != Method::GET {
+        return None;
+    }
+    let header = |name: &str| parts.headers.get(name).and_then(|value| value.to_str().ok());
+    if !header("connection")?.split(',').any(|token| token.trim().eq_ignore_ascii_case("upgrade")) {
+        return None;
+    }
+    if !header("upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket")) {
+        return None;
+    }
+    if header("sec-websocket-version")? != "13" {
+        return None;
+    }
+    let key = header("sec-websocket-key")?.to_owned();
+    {
+        use base64::Engine as _;
+        if base64::engine::general_purpose::STANDARD.decode(key.as_bytes()).ok()?.len() != 16 {
+            return None;
+        }
+    }
+    let offer = header("sec-websocket-extensions").map(str::to_owned);
+    let on_upgrade = parts.extensions.remove::<OnUpgrade>()?;
+    Some(WsUpgrade { on_upgrade, key, offer })
+}
+
 /// A WebSocket upgrade: open, the head, then the browser's 101 and the bridge.
-async fn relay_websocket(state: &AppState, machine_id: &str, admitted: Admitted, upgrade: WebSocketUpgrade<DefaultOnFailedUpgrade>, request: OpenRequest) -> Response {
+async fn relay_websocket(state: &AppState, machine_id: &str, admitted: Admitted, upgrade: WsUpgrade, request: OpenRequest) -> Response {
     let mut handle = match open_stream(state, machine_id, admitted, StreamKind::WebSocket, &request).await {
         Ok(handle) => handle,
         Err(refusal) => return refusal,
@@ -447,23 +488,46 @@ async fn relay_websocket(state: &AppState, machine_id: &str, admitted: Admitted,
     let protocol = page_tunnel::header_values(&head.headers, "sec-websocket-protocol").next().map(str::to_owned);
     let cfg = state.tunnel.config;
     let limit = cfg.max_data_bytes as usize;
-    let mut upgrade = upgrade
-        .read_buffer_size(8 * 1024)
-        .write_buffer_size(8 * 1024)
-        // The Hub writes one reassembled message, as large as maxMessageBytes, in one send:
-        // the buffer must take it whole, or tungstenite refuses the write and the browser
-        // would lose the message it was waiting for.
-        .max_write_buffer_size(cfg.browser_write_buffer_size())
-        // A browser's message stays bounded by one data frame: the Hub sends no pieces.
-        .max_message_size(limit)
-        .max_frame_size(limit);
+    // The Hub's own compression with the browser (the record of 2026-12-07): DSH's extensions
+    // never pass; the Hub negotiates permessage-deflate on this hop, joins the gate's pieces,
+    // and the codec compresses the whole message. The caps count the original bytes.
+    let deflate = ws::negotiate(upgrade.offer.as_deref());
+    let mut builder = Response::builder()
+        .status(StatusCode::SWITCHING_PROTOCOLS)
+        .version(axum::http::Version::HTTP_11)
+        .header(header::CONNECTION, "Upgrade")
+        .header(header::UPGRADE, "websocket")
+        .header("sec-websocket-accept", ws::accept_key(&upgrade.key));
     if let Some(protocol) = protocol {
-        upgrade = upgrade.protocols([protocol]);
+        builder = builder.header("sec-websocket-protocol", protocol);
     }
+    if let Some(deflate) = &deflate {
+        builder = builder.header("sec-websocket-extensions", ws::extension_response(deflate));
+    }
+    let response = builder.body(Body::empty()).expect("static upgrade parts are valid");
+    // A browser's message stays bounded by one data frame: the Hub sends no pieces. Outbound
+    // messages fragment at the same size after compression; text of at least 1 KiB compresses
+    // at level 1, as DSH's own gateway does for its direct browsers.
+    let ws_cfg = WsConfig { max_message: limit, max_frame: limit, fragment: limit, threshold: 1024, level: 1 };
     let tunnels = state.hub.tunnels().clone();
     let max_data = limit;
     let max_message = cfg.max_message_bytes as usize;
-    upgrade.on_upgrade(move |socket| ws_bridge(socket, handle, tunnels, max_data, max_message))
+    let machine = machine_id.to_owned();
+    tokio::spawn(async move {
+        let upgraded = match upgrade.on_upgrade.await {
+            Ok(upgraded) => upgraded,
+            Err(error) => {
+                log_warn!("tunnel websocket upgrade failed machine={machine} error={error}");
+                tunnels.close_stream(&machine, handle.id.get(), CloseReason::new(CloseCode::Aborted, "the browser upgrade failed"), true);
+                return;
+            }
+        };
+        let (read, write) = tokio::io::split(TokioIo::new(upgraded));
+        let reader = WsReader::new(read, ws_cfg, deflate);
+        let writer = WsWriter::new(write, ws_cfg, deflate);
+        ws_bridge(reader, writer, handle, tunnels, max_data, max_message).await;
+    });
+    response
 }
 
 /// The `limit` reason of a WebSocket message over `maxMessageBytes` (the contract of
@@ -486,17 +550,24 @@ fn past_cap(event: &StreamEvent, partial_len: usize, max_message: usize) -> bool
 /// the text bit and the WHOLE message is UTF-8, otherwise binary. The pieces may cut a
 /// multi-byte character, so a message is judged whole and never a piece (the contract of
 /// 2026-12-07); a text message that is not UTF-8 whole falls back to binary, as before.
-fn browser_message(text: bool, whole: Vec<u8>, machine: &str, stream: StreamId) -> WsMessage {
+fn browser_message(text: bool, whole: Vec<u8>, machine: &str, stream: StreamId) -> BrowserMessage {
     if !text {
-        return WsMessage::Binary(Bytes::from(whole));
+        return BrowserMessage::Binary(whole);
     }
     match String::from_utf8(whole) {
-        Ok(text) => WsMessage::Text(text.into()),
+        Ok(text) => BrowserMessage::Text(text),
         Err(e) => {
             log_warn!("tunnel websocket text frame is not UTF-8 machine={machine} stream={stream} sent as binary");
-            WsMessage::Binary(Bytes::from(e.into_bytes()))
+            BrowserMessage::Binary(e.into_bytes())
         }
     }
+}
+
+/// One whole message for the browser's socket, before the codec compresses it.
+#[derive(Debug, PartialEq, Eq)]
+enum BrowserMessage {
+    Text(String),
+    Binary(Vec<u8>),
 }
 
 /// The browser's WebSocket and the gate's stream as one: messages are `data` frames with the
@@ -504,40 +575,55 @@ fn browser_message(text: bool, whole: Vec<u8>, machine: &str, stream: StreamId) 
 /// message larger than one frame comes in `data-more` pieces: nothing of it reaches the
 /// browser until its final `data` frame, and an end, a close or the tunnel's end in between
 /// discards it (the contract of 2026-12-07).
-async fn ws_bridge(socket: WebSocket, mut handle: StreamHandle, tunnels: Tunnels, max_data: usize, max_message: usize) {
+async fn ws_bridge(mut reader: WsReader, mut writer: WsWriter, mut handle: StreamHandle, tunnels: Tunnels, max_data: usize, max_message: usize) {
     let machine = handle.machine.clone();
-    let (mut sink, mut stream) = socket.split();
     // The pieces of the gate's message still in flight, joined so far.
     let mut partial: Vec<u8> = Vec::new();
     let outcome: &str;
     loop {
         // A close by the Hub (a revoked device or grant) comes before anything still queued.
         if let Some(reason) = handle.credit.close_reason() {
-            let _ = sink.send(WsMessage::Close(browser_close(&reason))).await;
+            let (code, reason) = browser_close(&reason);
+            let _ = writer.send_close(code, &reason).await;
             outcome = "hub-close";
             break;
         }
         tokio::select! {
-            from_browser = stream.next() => match from_browser {
-                Some(Ok(WsMessage::Text(text))) => {
-                    if send_data(&machine.tx, handle.id, &handle.credit, Bytes::copy_from_slice(text.as_bytes()), true, max_data).await.is_err() {
+            from_browser = reader.next() => match from_browser {
+                Ok(Some(WsEvent::Text(text))) => {
+                    if send_data(&machine.tx, handle.id, &handle.credit, Bytes::from(text.into_bytes()), true, max_data).await.is_err() {
                         outcome = "gate-closed";
                         break;
                     }
                 }
-                Some(Ok(WsMessage::Binary(data))) => {
-                    if send_data(&machine.tx, handle.id, &handle.credit, data, false, max_data).await.is_err() {
+                Ok(Some(WsEvent::Binary(data))) => {
+                    if send_data(&machine.tx, handle.id, &handle.credit, Bytes::from(data), false, max_data).await.is_err() {
                         outcome = "gate-closed";
                         break;
                     }
                 }
-                Some(Ok(WsMessage::Close(_))) | None => {
+                Ok(Some(WsEvent::Close(payload))) => {
+                    // The browser's close is echoed (RFC 6455 section 5.5.1), then the stream ends.
+                    let code = payload.map(|(code, _)| code).unwrap_or(1000);
+                    let _ = writer.send_close(code, "").await;
                     outcome = "browser-closed";
                     break;
                 }
-                // WebSocket-level ping/pong are answered by tungstenite itself.
-                Some(Ok(WsMessage::Ping(_))) | Some(Ok(WsMessage::Pong(_))) => {}
-                Some(Err(e)) => {
+                Ok(Some(WsEvent::Ping(payload))) => {
+                    let _ = writer.send_pong(&payload).await;
+                }
+                Ok(Some(WsEvent::Pong(_))) => {}
+                Ok(None) => {
+                    outcome = "browser-closed";
+                    break;
+                }
+                Err(WsError::Protocol(code, reason)) => {
+                    log_warn!("tunnel websocket browser fault machine={} stream={} code={code} reason={reason}", machine.id, handle.id);
+                    let _ = writer.send_close(code, reason).await;
+                    outcome = "browser-protocol";
+                    break;
+                }
+                Err(WsError::Io(e)) => {
                     log_warn!("tunnel websocket browser error machine={} stream={} error={e}", machine.id, handle.id);
                     outcome = "browser-error";
                     break;
@@ -555,7 +641,8 @@ async fn ws_bridge(socket: WebSocket, mut handle: StreamHandle, tunnels: Tunnels
                     log_warn!("tunnel websocket message over maxMessageBytes machine={} stream={} bytes={bytes} max={max_message}", machine.id, handle.id);
                     let reason = CloseReason::new(CloseCode::Limit, CLOSE_MESSAGE_OVER_LIMIT);
                     tunnels.close_stream(&machine.id, handle.id.get(), reason.clone(), true);
-                    let _ = sink.send(WsMessage::Close(browser_close(&reason))).await;
+                    let (code, message) = browser_close(&reason);
+                    let _ = writer.send_close(code, &message).await;
                     outcome = "message-over-limit";
                     break;
                 }
@@ -568,7 +655,12 @@ async fn ws_bridge(socket: WebSocket, mut handle: StreamHandle, tunnels: Tunnels
                         partial.extend_from_slice(&payload);
                         std::mem::take(&mut partial)
                     };
-                    if sink.send(browser_message(text, whole, &machine.id, handle.id)).await.is_err() {
+                    // The codec compresses the joined whole, never a piece.
+                    let sent = match browser_message(text, whole, &machine.id, handle.id) {
+                        BrowserMessage::Text(text) => writer.send_text(&text).await,
+                        BrowserMessage::Binary(data) => writer.send_binary(&data).await,
+                    };
+                    if sent.is_err() {
                         outcome = "browser-write-error";
                         break;
                     }
@@ -578,12 +670,13 @@ async fn ws_bridge(socket: WebSocket, mut handle: StreamHandle, tunnels: Tunnels
                     if !partial.is_empty() {
                         log_warn!("tunnel websocket message left incomplete machine={} stream={} bytes={}", machine.id, handle.id, partial.len());
                     }
-                    let _ = sink.send(WsMessage::Close(None)).await;
+                    let _ = writer.send_close_empty().await;
                     outcome = "gate-end";
                     break;
                 }
                 Some(StreamEvent::Closed { reason, by_hub }) => {
-                    let _ = sink.send(WsMessage::Close(browser_close(&reason))).await;
+                    let (code, message) = browser_close(&reason);
+                    let _ = writer.send_close(code, &message).await;
                     outcome = if by_hub { "hub-close" } else { "gate-close" };
                     break;
                 }
@@ -664,15 +757,15 @@ fn truncated(reason: &CloseReason) -> io::Error {
     io::Error::new(io::ErrorKind::ConnectionReset, format!("the stream closed before its end: {} {}", reason.code.as_str(), reason.message))
 }
 
-/// The browser's Close frame for a reason the stream was closed with.
-fn browser_close(reason: &CloseReason) -> Option<CloseFrame> {
+/// The browser's close code and reason for a reason the stream was closed with.
+fn browser_close(reason: &CloseReason) -> (u16, String) {
     let code = match reason.code {
-        CloseCode::Revoked => close_code::POLICY,
-        CloseCode::Limit => close_code::SIZE,
-        CloseCode::Aborted => close_code::NORMAL,
-        CloseCode::UpstreamError => close_code::ERROR,
+        CloseCode::Revoked => 1008,
+        CloseCode::Limit => 1009,
+        CloseCode::Aborted => 1000,
+        CloseCode::UpstreamError => 1011,
     };
-    Some(CloseFrame { code, reason: reason.message.clone().into() })
+    (code, reason.message.clone())
 }
 
 impl futures_util::Stream for BodyStream {
@@ -972,10 +1065,10 @@ mod tests {
         let stream = StreamId::new(3).expect("non-zero");
         // A piece boundary cut this é: the whole is UTF-8 and arrives as text.
         const WHOLE: [u8; 6] = [0xc3, 0xa9, b'a', 0xe2, 0x82, 0xac];
-        assert_eq!(browser_message(true, WHOLE.to_vec(), "m1", stream), WsMessage::Text("éa€".into()));
-        assert_eq!(browser_message(false, WHOLE.to_vec(), "m1", stream), WsMessage::Binary(Bytes::from_static(&WHOLE)));
+        assert_eq!(browser_message(true, WHOLE.to_vec(), "m1", stream), BrowserMessage::Text("éa€".to_owned()));
+        assert_eq!(browser_message(false, WHOLE.to_vec(), "m1", stream), BrowserMessage::Binary(WHOLE.to_vec()));
         // Not UTF-8 whole: the fallback keeps every byte, as before the pieces.
-        assert_eq!(browser_message(true, vec![b'a', 0xc3], "m1", stream), WsMessage::Binary(Bytes::from_static(&[b'a', 0xc3])));
+        assert_eq!(browser_message(true, vec![b'a', 0xc3], "m1", stream), BrowserMessage::Binary(vec![b'a', 0xc3]));
         // The cap is asked of a piece and of a final frame that completes pieces, never of a
         // data frame alone.
         let piece = StreamEvent::DataMore { payload: Bytes::from_static(&[0; 6]) };
