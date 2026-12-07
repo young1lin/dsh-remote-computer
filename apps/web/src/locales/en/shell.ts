@@ -2,10 +2,11 @@
 export const shell = {
   nav_machines: 'Machines',
   nav_add: 'Add a machine',
+  nav_usage: 'My usage',
   nav_security: 'Sign-in security',
   nav_users: 'Users',
   nav_activity: 'Activity',
-  nav_traffic: 'Traffic',
+  nav_traffic: 'Traffic (all accounts)',
   /** The name of the product in the sidebar's navigation and the wordmark: a name, the same in every language. */
   product: 'Remote Computer',
   role_admin: 'Administrator',

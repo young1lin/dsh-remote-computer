@@ -337,3 +337,24 @@ footer { display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 1
 .shell :is(.pagebody, .panel) table.traffic tbody tr + tr td { border-top: 0.5px solid var(--dsw-alias-border-l2); }
 .shell :is(.pagebody, .panel) table.traffic td.total { font-weight: 500; color: var(--dsw-alias-label-primary); }
 @media (hover: hover) { .shell :is(.pagebody, .panel) table.traffic tbody tr:hover td { background-color: var(--dsw-alias-interactive-bg-hover); } }
+/* ---- The live ECG and the usage cards (2026-12-07, event-bus T9, src/components/TrafficEcg.tsx and
+   src/pages/Usage.tsx): the canvas draws its traces and labels from the CSS tokens (light and dark);
+   the toolbar holds the machine selector, the tunnel toggle and the live badge. The trend chart is an
+   SVG whose fills come from these classes - no inline style anywhere (the Hub's CSP is 'self' only). ---- */
+.shell .ecg { display: flex; flex-direction: column; gap: 10px; }
+.shell .ecgbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.shell .ecgbar > label:first-child { flex: 0 1 240px; min-width: 0; }
+.shell .ecgbar .check { flex: none; }
+.shell .ecgbar .badge { margin-left: auto; }
+.shell .ecgcanvas { display: block; width: 100%; height: 240px; }
+.shell .ecghint { margin: 0; font-size: 12px; line-height: 18px; }
+.shell .sumcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.shell .sumcard .cardbody { display: flex; flex-direction: column; gap: 4px; }
+.shell .sumcard .sumtotal { margin: 0; font-size: 24px; line-height: 32px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.shell .sumcard .sumdetail { margin: 0; font-size: 12px; line-height: 18px; }
+.shell .trend { display: flex; flex-direction: column; gap: 6px; }
+.shell svg.trendchart { display: block; width: 100%; height: 120px; }
+.shell .trendbar-in { fill: var(--dsw-alias-state-success-primary); }
+.shell .trendbar-out { fill: var(--dsw-alias-state-warn-primary); }
+.shell .trendaxis { display: flex; justify-content: space-between; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+

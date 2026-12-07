@@ -12,6 +12,10 @@ import { ApiError } from './api-error.ts';
 
 export { ApiError };
 export { apiMessage as messageOf, joinMessage as joinRefusal } from './api-message.ts';
+
+import { trafficQuery, type AccountTrafficView, type TrafficAggregation, type TrafficQueryParams } from './traffic.ts';
+
+export type { AccountTrafficView, TrafficAggregation, TrafficPeriod, TrafficQueryParams, TrafficTrend, TrafficTrendPoint } from './traffic.ts';
 export interface Whoami {
   account: string;
   sessionExpiresAt: number;
@@ -170,8 +174,10 @@ export interface TrafficMachineRollup extends TrafficCounters {
   machineName: string;
 }
 
-/** GET /api/v0/admin/traffic: the detail rows and the per-account and per-machine rollups. */
-export interface TrafficView {
+/** GET /api/v0/admin/traffic: the detail rows, the per-account and per-machine rollups, and the
+ *  period aggregation (the selected period's summary, the local today/month/lifetime sums and
+ *  the zero-filled 24 h/30 d trend; event-bus T7). */
+export interface TrafficView extends TrafficAggregation {
   rows: TrafficRow[];
   byAccount: TrafficAccountRollup[];
   byMachine: TrafficMachineRollup[];
@@ -268,12 +274,15 @@ export const api = {
    *  administrator (403 admin_required for a member); `before` is the previous page's `next`. */
   adminActivity: (params: { kind?: ActivityGroup | null; account?: number | null; machine?: string | null; before?: number | null; limit?: number }) =>
     request<ActivityPage>('GET', '/api/v0/admin/activity' + activityQuery(params)),
-  /** The cumulative per-account x machine traffic totals (admin only), with per-account and per-machine rollups. */
-  adminTraffic: () => request<TrafficView>('GET', '/api/v0/admin/traffic'),
+  /** The cumulative per-account x machine traffic totals (admin only), with per-account and per-machine rollups
+   *  and the period aggregation; period today|month|all, tzOffset minutes east of UTC. */
+  adminTraffic: (params: TrafficQueryParams = {}) => request<TrafficView>('GET', '/api/v0/admin/traffic' + trafficQuery(params)),
   /** The account's own records: what it did, what was done to it, and the connections of the machines it may open. */
   ownActivity: (params: { before?: number | null; limit?: number }) => request<ActivityPage>('GET', '/api/v0/account/activity' + activityQuery(params)),
   /** The machines this account may open through the Hub. */
   machines: () => request<Machines>('GET', '/api/v0/machines'),
+  /** The account's OWN traffic (member, locked_session): the period aggregation plus own per-machine rows. */
+  accountTraffic: (params: TrafficQueryParams = {}) => request<AccountTrafficView>('GET', '/api/v0/account/traffic' + trafficQuery(params)),
   /** A join ticket for a machine (15 minutes, one use); the lifetime defaults to 90 days. There is no level: the
    *  Hub ignores one if it is sent (owner decision of 2026-12-03). */
   machinesJoin: (body: { name?: string; days?: MachineDays }) => request<JoinTicket>('POST', '/api/v0/machines/join', body),

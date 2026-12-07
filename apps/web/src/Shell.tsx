@@ -14,7 +14,7 @@ import type { Transport } from './transport';
 // read again). No inline style (the Hub's CSP is 'self' only).
 
 /** The pages of the sidebar, in its order. */
-export type Page = 'machines' | 'add' | 'security' | 'users' | 'activity' | 'traffic';
+export type Page = 'machines' | 'add' | 'usage' | 'security' | 'users' | 'activity' | 'traffic';
 
 export interface ShellProps {
   page: Page;
@@ -54,6 +54,15 @@ function IconAddMachine() {
       <rect x="2" y="3" width="12" height="8" rx="2" />
       <path d="M8 5.5v3M6.5 7h3" />
       <path d="M6 13.5h4" />
+    </svg>
+  );
+}
+
+function IconUsage() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" {...stroke}>
+      <path d="M2 2.5v11h12" />
+      <path d="M4.5 10 7 7l2 2 3.5-4.5" />
     </svg>
   );
 }
@@ -107,6 +116,7 @@ function IconSignOut() {
 const NAV: { page: Page; href: string; label: MessageKey; icon: ReactNode; admin?: true }[] = [
   { page: 'machines', href: '/machines', label: 'shell.nav_machines', icon: <IconMachines /> },
   { page: 'add', href: '/add', label: 'shell.nav_add', icon: <IconAddMachine /> },
+  { page: 'usage', href: '/usage', label: 'shell.nav_usage', icon: <IconUsage /> },
   { page: 'security', href: '/security', label: 'shell.nav_security', icon: <IconSecurity /> },
   { page: 'users', href: '/users', label: 'shell.nav_users', icon: <IconUsers />, admin: true },
   { page: 'activity', href: '/activity', label: 'shell.nav_activity', icon: <IconActivity />, admin: true },

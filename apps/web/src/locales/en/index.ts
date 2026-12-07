@@ -3,6 +3,7 @@
 // against this object, so a text missing on either side does not compile.
 import { activity } from './activity.ts';
 import { add } from './add.ts';
+import { bus } from './bus.ts';
 import { errors } from './errors.ts';
 import { machines } from './machines.ts';
 import { prefs } from './prefs.ts';
@@ -11,9 +12,10 @@ import { security } from './security.ts';
 import { shell } from './shell.ts';
 import { signin } from './signin.ts';
 import { traffic } from './traffic.ts';
+import { usage } from './usage.ts';
 import { users } from './users.ts';
 
-const AREAS = { errors, prefs, shell, signin, security, users, machines, add, refusal, activity, traffic } as const;
+const AREAS = { errors, prefs, shell, signin, security, users, machines, add, refusal, activity, traffic, usage, bus } as const;
 
 /** `<area>.<name>` for every text of the app. */
 export type MessageKey = {
