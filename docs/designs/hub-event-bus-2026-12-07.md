@@ -48,6 +48,8 @@ A one-way feed would be cheapest as SSE, but a general bus needs a client **upli
 
 ## 4. Bus protocol
 
+> As-built note (T12): the implementation settled the concrete wire forms — uplink uses §{"t":"subscribe"|"unsubscribe"|"ping"}§ (not §op§), the presence snapshot streams §{"t":"machine.row","row":…}§ per machine, trend points use §tsMs§, and §machine.joined§ carries no §pending§ field (the client infers it). There is no separate §live§ frame; liveness is the subscribe ack + snapshot. The as-built contract and verification are in [the record](../implement/hub-event-bus-2026-12-07.md). Owner decisions D1–D8 and Q4–Q6 are unchanged.
+
 ### 4.1 Endpoint, upgrade, budgets
 
 `GET /api/v0/bus` → axum `WebSocketUpgrade`. Auth + Origin per `3. The bus goes through **axum/tungstenite**, NOT the relay's custom deflate codec (`ws.rs` serves the relayed page hop), so frames travel **uncompressed** (fine for small frames). WS-level ping/pong is answered by tungstenite (`socket.rs:130`). Explicit budgets (T3/T4 assert them): uplink `max_message_size = 4 KiB`; ≤3 topics per subscribe; subscribe-op rate ≤10/s; per-account connection cap 8, global cap 64; per-connection send-queue byte budget **64 KiB** (far below the relay's 16 MiB, `hub.rs:64-65`); broadcast capacity 256. Keepalive is a **WS-level PING every 20s** (2-byte control payload) with a **2-missed-pong deadline** (`conn.rs:51-52` pattern) so a vanished peer is reclaimed ≤~60s; the send loop never holds the subscription lock across `ws.send().await`.
