@@ -375,6 +375,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v0/whoami", get(whoami))
         .route("/api/v0/account/password", post(change_password))
         .route("/api/v0/account/activity", get(own_activity))
+        .route("/api/v0/account/traffic", get(account_traffic))
         .route("/api/v0/admin/activity", get(admin_activity))
         .route("/api/v0/admin/traffic", get(admin_traffic))
         .route("/api/v0/invitation", post(live_invitation))
@@ -2068,9 +2069,13 @@ async fn admin_activity(State(state): State<AppState>, headers: HeaderMap, uri: 
 /// `docs/designs/hub-traffic-2026-12-07.md`), joined with account and machine names, with
 /// per-account and per-machine rollups. `total` is the wire bytes of both hops (browser wire
 /// in/out + tunnel in/out); the original bytes show the compression saving beside it.
-async fn admin_traffic(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn admin_traffic(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
     let (accounts, _) = match admin_session(&state, &headers).await {
         Ok(resolved) => resolved,
+        Err(refusal) => return refusal,
+    };
+    let (period, tz_offset) = match traffic_query(&uri) {
+        Ok(query) => query,
         Err(refusal) => return refusal,
     };
     let account_names: HashMap<i64, String> = match accounts.list().await {
@@ -2120,7 +2125,69 @@ async fn admin_traffic(State(state): State<AppState>, headers: HeaderMap) -> Res
         })
         .collect();
     machine_rows.sort_by(|a, b| a["machineId"].as_str().unwrap_or("").cmp(b["machineId"].as_str().unwrap_or("")));
-    no_store(Json(json!({ "rows": views, "byAccount": account_rows, "byMachine": machine_rows })).into_response())
+    // Backward compatible: the rows and rollups stay; the period summary, local sums and trend
+    // are added beside them (docs/designs/hub-event-bus-2026-12-07.md, section 6, T7).
+    let aggregation = match crate::traffic_store::aggregate(accounts.pool(), None, period, tz_offset, state.hub.now_ms()).await {
+        Ok(aggregation) => aggregation,
+        Err(e) => return account_error(AccountError::Database(e.to_string()), &state.origin),
+    };
+    let mut body = json!({ "rows": views, "byAccount": account_rows, "byMachine": machine_rows });
+    if let Value::Object(fields) = serde_json::to_value(&aggregation).unwrap_or(Value::Null) {
+        for (name, value) in fields {
+            body[name] = value;
+        }
+    }
+    no_store(Json(body).into_response())
+}
+
+/// The period and tzOffset of a traffic pull route: period today|month|all (default all),
+/// tzOffset minutes east of UTC (default 0, validated). The account is never a query parameter -
+/// the member route binds it from the session, the admin route sums every account.
+fn traffic_query(uri: &Uri) -> Result<(crate::traffic_store::Period, i64), Response> {
+    let bad = |what: &str| api_error(StatusCode::BAD_REQUEST, "invalid_request", what, None);
+    let mut period = crate::traffic_store::Period::All;
+    let mut tz_offset = 0i64;
+    for pair in uri.query().unwrap_or_default().split('&').filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match name {
+            "period" => period = crate::traffic_store::Period::parse(value).ok_or_else(|| bad("period must be today, month or all"))?,
+            "tzOffset" => {
+                let minutes = value.parse::<i64>().map_err(|_| bad("tzOffset must be minutes east of UTC"))?;
+                tz_offset = crate::traffic_store::validate_tz_offset(minutes).map_err(|problem| bad(&problem))?;
+            }
+            _ => {}
+        }
+    }
+    Ok((period, tz_offset))
+}
+
+/// `GET /api/v0/account/traffic`: the signed-in account's OWN traffic - the selected period's
+/// summary, the local today/month/lifetime sums, the 24h/30d trend and its per-machine cumulative
+/// rows. The account id is bound from the session only (a forged accountId query is ignored): a
+/// member reads its own counters and nobody else's (T7, the member half of the traffic monitor).
+async fn account_traffic(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+    let (accounts, live) = match locked_session(&state, &headers).await {
+        Ok(resolved) => resolved,
+        Err(refusal) => return refusal,
+    };
+    let (period, tz_offset) = match traffic_query(&uri) {
+        Ok(query) => query,
+        Err(refusal) => return refusal,
+    };
+    let aggregation = match crate::traffic_store::aggregate(accounts.pool(), Some(live.account_id), period, tz_offset, state.hub.now_ms()).await {
+        Ok(aggregation) => aggregation,
+        Err(e) => return account_error(AccountError::Database(e.to_string()), &state.origin),
+    };
+    let machine_names = crate::machine_names::names(accounts.pool()).await.unwrap_or_default();
+    let rows: Vec<Value> = state.hub.tunnels().traffic().snapshot().into_iter().filter(|row| row.account_id == live.account_id).map(|row| {
+        let mut view = traffic_counters(row.values);
+        view["machineId"] = json!(row.machine_id);
+        view["machineName"] = json!(machine_names.get(&row.machine_id).cloned().unwrap_or_else(|| row.machine_id.clone()));
+        view
+    }).collect();
+    let mut body = serde_json::to_value(&aggregation).unwrap_or(Value::Null);
+    body["rows"] = json!(rows);
+    no_store(Json(body).into_response())
 }
 
 /// The six traffic counters and their wire total as JSON fields (shared by rows and rollups).

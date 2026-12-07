@@ -3794,3 +3794,112 @@ async fn activity_push_predicate_and_masking() {
     rig.cleanup().await;
 }
 
+// ===== The traffic pull routes (T7 of docs/designs/hub-event-bus-2026-12-07.md) =====
+
+/// Seed an account x machine's counters and flush them to BOTH tables at the rig's clock, so the
+/// aggregation (today/month/lifetime/trend) has bucket rows to sum.
+async fn seed_traffic(rig: &Rig, account: i64, machine: &str, wire_out: u64, tunnel_in: u64) {
+    let traffic = rig.hub.tunnels().traffic();
+    traffic.entry(account, machine).browser_wire_out.fetch_add(wire_out, Ordering::Relaxed);
+    traffic.entry(account, machine).tunnel_in.fetch_add(tunnel_in, Ordering::Relaxed);
+    traffic_store::flush_deltas(&rig.admin, &traffic.drain_deltas(), rig.hub.now_ms()).await.expect("the deltas flush to both tables");
+}
+
+/// The member traffic route is own-only: it sums the session account's counters and nobody
+/// else's, a forged accountId query is ignored, and the member is refused the admin route.
+#[tokio::test]
+async fn account_traffic_own_only_and_admin_refused() {
+    let Some(rig) = rig("traffic-own", TunnelConfig::default()).await else { return };
+    let member = rig.account_id().await;
+    let other_name = format!("{}-other", rig.name);
+    rig.accounts.add(&other_name).await.unwrap();
+    let other: i64 = sqlx::query_scalar("SELECT id FROM accounts WHERE name = $1").bind(&other_name).fetch_one(&rig.admin).await.unwrap();
+    let other_machine = format!("{}-other-m", rig.machine);
+    seed_traffic(&rig, member, &rig.machine, 100, 40).await; // member total 140
+    seed_traffic(&rig, other, &other_machine, 500, 0).await; // other total 500
+    let cookie = rig.cookie().await;
+    let (status, json) = rig.hub_get("/api/v0/account/traffic", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["total"]["total"], json!(140), "the member's own lifetime total only: {json}");
+    assert_eq!(json["summary"]["total"], json!(140), "the default period is all");
+    assert_eq!(json["period"], json!("all"));
+    assert_eq!(json["rows"].as_array().expect("rows").len(), 1, "only the member's machine");
+    assert_eq!(json["rows"][0]["machineId"], json!(rig.machine));
+    // A forged accountId query is ignored: the account is bound from the session.
+    let (status, json) = rig.hub_get(&format!("/api/v0/account/traffic?accountId={other}"), &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["total"]["total"], json!(140), "the forged accountId changes nothing");
+    // The member is refused the admin route.
+    let (status, _) = rig.hub_get("/api/v0/admin/traffic", &cookie).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a member is not an administrator");
+    sqlx::query("DELETE FROM traffic WHERE machine_id = $1").bind(&other_machine).execute(&rig.admin).await.unwrap();
+    sqlx::query("DELETE FROM traffic_buckets WHERE machine_id = $1").bind(&other_machine).execute(&rig.admin).await.unwrap();
+    sqlx::query("DELETE FROM accounts WHERE name = $1").bind(&other_name).execute(&rig.admin).await.unwrap();
+    rig.cleanup().await;
+}
+
+/// The admin route stays backward compatible (rows/byAccount/byMachine) and gains the period
+/// summary, local sums and trend; period and tzOffset are validated.
+#[tokio::test]
+async fn admin_traffic_backward_compatible_and_period() {
+    let Some(rig) = rig("traffic-admin", TunnelConfig::default()).await else { return };
+    let account = rig.account_id().await;
+    rig.accounts.set_admin(&rig.name, true).await.unwrap();
+    let cookie = rig.cookie().await;
+    seed_traffic(&rig, account, &rig.machine, 100, 40).await; // total 140
+    let (status, json) = rig.hub_get("/api/v0/admin/traffic", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    // Backward compatible: the rows and rollups are unchanged.
+    let row = json["rows"].as_array().expect("rows").iter().find(|r| r["machineId"] == json!(rig.machine)).expect("the row");
+    assert_eq!(row["total"], json!(140));
+    assert!(json["byAccount"].as_array().expect("byAccount").iter().any(|r| r["accountId"] == json!(account) && r["total"] == json!(140)));
+    assert!(json["byMachine"].as_array().expect("byMachine").iter().any(|r| r["machineId"] == json!(rig.machine)));
+    // The added aggregation fields (admin-wide sums race parallel tests in the shared database,
+    // so the lifetime total is at least this rig's; the period and trend shape are exact).
+    assert_eq!(json["period"], json!("all"));
+    assert_eq!(json["tzOffset"], json!(0));
+    assert!(json["summary"]["total"].as_u64().expect("summary") >= 140);
+    assert_eq!(json["trend"]["hourly"].as_array().expect("hourly").len(), 24);
+    assert_eq!(json["trend"]["daily"].as_array().expect("daily").len(), 30);
+    // period=today and a valid tzOffset.
+    let (status, json) = rig.hub_get("/api/v0/admin/traffic?period=today&tzOffset=480", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((json["period"].as_str(), json["tzOffset"].as_i64()), (Some("today"), Some(480)));
+    assert!(json["summary"]["total"].as_u64().expect("today summary") >= 140);
+    // Validation: an out-of-range tzOffset and an unknown period are 400.
+    let (status, _) = rig.hub_get("/api/v0/admin/traffic?tzOffset=9999", &cookie).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = rig.hub_get("/api/v0/admin/traffic?period=bogus", &cookie).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    rig.cleanup().await;
+}
+
+/// The member route summarizes the selected period exactly (own counters), zero-fills the trend,
+/// validates tzOffset, and refuses a request without a session.
+#[tokio::test]
+async fn account_traffic_period_summary_and_validation() {
+    let Some(rig) = rig("traffic-period", TunnelConfig::default()).await else { return };
+    let account = rig.account_id().await;
+    seed_traffic(&rig, account, &rig.machine, 100, 40).await; // total 140
+    let cookie = rig.cookie().await;
+    let (status, json) = rig.hub_get("/api/v0/account/traffic?period=today&tzOffset=480", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!((json["period"].as_str(), json["tzOffset"].as_i64()), (Some("today"), Some(480)));
+    assert_eq!(json["summary"]["total"], json!(140), "today's own bytes");
+    assert_eq!(json["today"]["total"], json!(140));
+    assert_eq!(json["month"]["total"], json!(140));
+    assert_eq!(json["total"]["total"], json!(140));
+    assert_eq!(json["trend"]["hourly"].as_array().expect("hourly").len(), 24);
+    assert_eq!(json["trend"]["daily"].as_array().expect("daily").len(), 30);
+    // period=month selects the month sum.
+    let (status, json) = rig.hub_get("/api/v0/account/traffic?period=month", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["summary"]["total"], json!(140));
+    // Validation and the session gate.
+    let (status, _) = rig.hub_get("/api/v0/account/traffic?tzOffset=-721", &cookie).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = rig.hub_get("/api/v0/account/traffic", "not-a-session").await;
+    assert!(status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN, "no session refused: {status}");
+    rig.cleanup().await;
+}
+
