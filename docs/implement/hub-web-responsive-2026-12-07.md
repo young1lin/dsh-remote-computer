@@ -80,4 +80,5 @@ since the previous public Hub tag. Its source tag uses the Hub release line desc
 
 The traffic authorization test now assigns both fixture roles explicitly. In a fresh database,
 the first account is promoted automatically, so a fixture created first needs to be demoted
-after promoting the other fixture.
+after promoting the other fixture. The login test checks that `whoami` reports the role actually
+assigned to its fixture.

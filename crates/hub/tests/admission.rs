@@ -299,7 +299,13 @@ async fn the_login_takes_the_web_client_only_and_the_device_routes_are_gone() {
     let cookie = rig.cookie().await;
     let (_, _, whoami) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&cookie), None).await;
     assert!(whoami.get("device").is_none(), "whoami names no device: {whoami}");
-    assert_eq!((whoami["admin"].as_bool(), whoami["passkeysAvailable"].as_bool()), (Some(false), Some(false)), "{whoami}");
+    // The first account can be promoted when this fixture starts against an empty database.
+    let is_admin: bool = sqlx::query_scalar("SELECT is_admin FROM accounts WHERE name = $1")
+        .bind(&rig.name)
+        .fetch_one(&rig.admin)
+        .await
+        .unwrap();
+    assert_eq!((whoami["admin"].as_bool(), whoami["passkeysAvailable"].as_bool()), (Some(is_admin), Some(false)), "{whoami}");
     for (method, path) in [("GET", "/api/v0/devices"), ("POST", "/api/v0/devices/revoke"), ("POST", "/api/v0/devices/name")] {
         let mut headers = rig.csrf();
         headers.extend(rig.cookie_header(&cookie));
