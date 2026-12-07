@@ -408,6 +408,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v0/machines/{id}/revoke", post(machine_revoke))
         .route("/api/v0/machines/{id}/enter", get(tunnel::enter::enter))
         .route("/tunnel", get(tunnel_ws))
+        .route("/api/v0/bus", get(crate::bus_ws::bus_ws))
         // A relayed request body streams under the tunnel's credit, not under the default body
         // limit (an upload is as long as the browser sends); the web app reads no body.
         .fallback(dispatch.layer(DefaultBodyLimit::disable()))
@@ -436,7 +437,7 @@ pub(crate) fn cookie_value(headers: &HeaderMap) -> Option<String> {
 }
 
 /// The 403 of an `Origin` that is not the Hub's public origin (`origin_not_allowed`).
-fn origin_not_allowed(sent: &str, origin: &PublicOrigin) -> Response {
+pub(crate) fn origin_not_allowed(sent: &str, origin: &PublicOrigin) -> Response {
     api_error(
         StatusCode::FORBIDDEN,
         "origin_not_allowed",
@@ -469,7 +470,7 @@ fn origin_check(headers: &HeaderMap, origin: &PublicOrigin) -> Option<Response> 
     origin_allowed(headers, origin)
 }
 
-fn api_error(status: StatusCode, code: &str, message: &str, retry_after_ms: Option<u64>) -> Response {
+pub(crate) fn api_error(status: StatusCode, code: &str, message: &str, retry_after_ms: Option<u64>) -> Response {
     let mut body = json!({ "error": code, "message": message });
     if let Some(ms) = retry_after_ms {
         body["retryAfterMs"] = json!(ms);

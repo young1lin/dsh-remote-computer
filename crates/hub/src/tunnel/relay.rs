@@ -70,7 +70,7 @@ use tokio::time;
 use super::registry::{GateSender, SendCredit, StreamEnds, StreamEvent, StreamHandle, StreamKind, StreamOver, StreamOwner, ToGate, Tunnels};
 use super::ws::{self, WsConfig, WsError, WsEvent, WsReader, WsWriter};
 use super::{decode_path_segment, enter, machine_of_path, MACHINE_PATH_PREFIX};
-use crate::accounts::AccountError;
+use crate::accounts::{AccountError, Accounts};
 use crate::client_address::client_ip;
 use crate::machine_grants::{self, Decision};
 use crate::machine_join;
@@ -916,7 +916,7 @@ fn query_value(text: &str) -> String {
 /// or - pending - a join the account issued that a machine took and nobody confirmed yet.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct MachineView {
+pub(crate) struct MachineView {
     id: String,
     name: String,
     online: bool,
@@ -948,16 +948,28 @@ pub async fn machines(State(state): State<AppState>, headers: HeaderMap) -> Resp
         Ok(resolved) => resolved,
         Err(refusal) => return refusal,
     };
-    let now_ms = state.hub.now_ms();
-    let grants = match machine_grants::of_account(accounts.pool(), live.account_id).await {
+    match machines_snapshot(&accounts, state.hub.tunnels(), live.account_id, state.hub.now_ms()).await {
+        Ok(machines) => {
+            let mut response = Json(json!({ "machines": machines })).into_response();
+            response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(refusal) => refusal,
+    }
+}
+
+/// The machines list as data (the bus presence snapshot reads the SAME view the REST route
+/// answers: non-revoked grants including expired, plus the account's own pending joins).
+pub(crate) async fn machines_snapshot(accounts: &Accounts, tunnels: &Tunnels, account_id: i64, now_ms: u64) -> Result<Vec<MachineView>, Response> {
+    let grants = match machine_grants::of_account(accounts.pool(), account_id).await {
         Ok(grants) => grants,
-        Err(e) => return refused(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string()),
+        Err(e) => return Err(refused(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string())),
     };
-    let pending = match machine_join::pending_of_account(accounts.pool(), live.account_id).await {
+    let pending = match machine_join::pending_of_account(accounts.pool(), account_id).await {
         Ok(pending) => pending,
-        Err(e) => return refused(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string()),
+        Err(e) => return Err(refused(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string())),
     };
-    let known = state.hub.tunnels().machines();
+    let known = tunnels.machines();
     // The persisted names (machines table): a machine the in-memory registry does not hold -
     // offline, or a Hub that just restarted - keeps its announced name instead of the raw id.
     let persisted = crate::machine_names::names(accounts.pool()).await.unwrap_or_else(|e| {
@@ -1016,9 +1028,7 @@ pub async fn machines(State(state): State<AppState>, headers: HeaderMap) -> Resp
         }
     }));
     machines.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut response = Json(json!({ "machines": machines })).into_response();
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    Ok(machines)
 }
 
 #[cfg(test)]

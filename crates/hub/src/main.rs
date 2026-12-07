@@ -246,7 +246,7 @@ async fn serve(cfg: Config) -> ExitCode {
         tokio::spawn(record_expired_accesses(state.hub.clone()));
     }
     // A live stream ends when the sign-in or the access that admitted it ends.
-    tokio::spawn(expire_streams(state.hub.clone()));
+    tokio::spawn(dsh_remote_hub::bus_ws::expiry_sweep(state.hub.clone(), state.accounts.clone()));
     log_info!("page tunnel routing=/m/<machine-id>/ heartbeat_ms={} max_streams={}", state.tunnel.config.heartbeat.as_millis(), state.tunnel.config.max_streams);
     log_info!(
         "hub listening addr={} public_origin={} tunnel=/tunnel ping_interval_ms={} max_missed_pongs={} admission={} web_app={}",
@@ -404,20 +404,6 @@ fn now_ms() -> u64 {
 /// Write the audit record of a command-line action that succeeded, at `at_ms`.
 async fn cli_record(pool: &sqlx::PgPool, at_ms: u64, event: Event) {
     audit::record(pool, at_ms, event).await;
-}
-
-/// How often the Hub closes the live streams whose sign-in or access ended: a stream outlives
-/// its end by this much at most.
-const STREAM_EXPIRY_EVERY: Duration = Duration::from_secs(5);
-
-/// The sweep of [`dsh_remote_hub::tunnel::Tunnels::expire_streams`], for the life of the process.
-async fn expire_streams(hub: Arc<Hub>) {
-    let mut ticker = tokio::time::interval(STREAM_EXPIRY_EVERY);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        ticker.tick().await;
-        hub.tunnels().expire_streams(hub.store().pool(), hub.now_ms()).await;
-    }
 }
 
 async fn shutdown_signal() {

@@ -345,6 +345,8 @@ impl Hub {
     /// with `revoked` and `reason`, and its machine cookies name nothing from now on. Returns
     /// how many streams were closed.
     pub fn kick_session(&self, session_hash: &[u8; 32], reason: &'static str) -> usize {
+        // The browser event bus connections of the session close with it (the event-bus design).
+        self.tunnels.bus().kick_session(session_hash, reason);
         self.tunnels.close_streams_of_session(session_hash, page_tunnel::CloseReason::new(page_tunnel::CloseCode::Revoked, reason))
     }
 

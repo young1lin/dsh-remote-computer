@@ -19,7 +19,7 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::log_warn;
@@ -200,6 +200,35 @@ impl Event {
     pub fn kind(&self) -> &'static str {
         self.kind
     }
+}
+
+/// The bus activity envelope of one record for a recipient account (the push and the snapshot
+/// share it): an explicit field whitelist (id, kind, atMs, actorKind, machineId, machineLabel,
+/// ip, detail) with the SAME IP mask as list_own - the address shows only where the recipient
+/// acted itself or a visitor tried it. The account ids and names are redundant for an
+/// own-scoped feed (the actor or the subject is always the recipient) and stay out.
+pub fn activity_envelope(record: &Record, recipient_account_id: i64) -> Value {
+    let ip_visible = record.actor_kind == "visitor" || record.actor_account_id == Some(recipient_account_id);
+    let mut envelope = json!({
+        "t": "activity.record",
+        "id": record.id,
+        "kind": record.kind,
+        "atMs": record.at_ms,
+        "actorKind": record.actor_kind,
+        "detail": record.detail,
+    });
+    if let Some(machine) = &record.machine_id {
+        envelope["machineId"] = json!(machine);
+    }
+    if let Some(label) = &record.machine_label {
+        envelope["machineLabel"] = json!(label);
+    }
+    if ip_visible {
+        if let Some(ip) = &record.ip {
+            envelope["ip"] = json!(ip);
+        }
+    }
+    envelope
 }
 
 /// The event with its machine named as the running Hub knows it (see [`Event::announced_name`]).
