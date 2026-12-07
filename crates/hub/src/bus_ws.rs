@@ -21,7 +21,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::Response;
-use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
@@ -72,7 +72,6 @@ pub(crate) async fn bus_ws(State(state): State<AppState>, ConnectInfo(_peer): Co
 }
 
 type WsSink = SplitSink<WebSocket, Message>;
-type WsStream = SplitStream<WebSocket>;
 
 /// The connection task. Returns when the socket closes, the session ends, or the keepalive
 /// deadline passes; the registration and the receiver are released on the way out.
