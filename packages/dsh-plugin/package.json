@@ -1,6 +1,6 @@
 {
   "name": "@young1lin/dsh-remote-computer",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "DSH Remote Computer plugin: join this machine to the Hub with a one-time link and relay this DSH's own web page through the Hub",
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -11,7 +11,9 @@
     "url": "git+https://github.com/young1lin/dsh-remote-computer.git",
     "directory": "packages/dsh-plugin"
   },
-  "bugs": { "url": "https://github.com/young1lin/dsh-remote-computer/issues" },
+  "bugs": {
+    "url": "https://github.com/young1lin/dsh-remote-computer/issues"
+  },
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
