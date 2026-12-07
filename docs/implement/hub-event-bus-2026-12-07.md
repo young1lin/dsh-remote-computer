@@ -1,6 +1,6 @@
 # Hub Event Bus + Live Traffic — Implementation Record (2026-12-07)
 
-Status: **implemented and gate-verified on the worktree branch `hub-event-bus`; NOT deployed, NOT pushed.** The design is [hub-event-bus-2026-12-07](../designs/hub-event-bus-2026-12-07.md) (v2, five-agent reviewed; section 14 = adjudication). This record states what was built, what was verified, the as-built wire deltas from the design proposal, and what was NOT covered.
+Status: **implemented, gate-verified, merged into main (`3137922`) and DEPLOYED to the swiss `test` server as Hub v0.1.7 (`fcc5baa`); NOT pushed to any git remote.** The design is [hub-event-bus-2026-12-07](../designs/hub-event-bus-2026-12-07.md) (v2, five-agent reviewed; section 14 = adjudication). This record states what was built, what was verified, the as-built wire deltas from the design proposal, and what was NOT covered.
 
 ## What changed
 
