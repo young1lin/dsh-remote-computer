@@ -108,6 +108,7 @@ pub mod sessions;
 pub mod store;
 pub mod totp;
 pub mod traffic;
+pub mod traffic_sampler;
 pub mod traffic_store;
 pub mod tunnel;
 pub mod web;

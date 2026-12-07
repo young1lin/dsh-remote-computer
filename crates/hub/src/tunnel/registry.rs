@@ -374,16 +374,30 @@ struct Table {
 }
 
 /// The registry. Clones share the table.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Tunnels {
     table: Arc<Mutex<Table>>,
     traffic: Arc<Traffic>,
     bus: Arc<crate::bus::Bus>,
+    sampler: Arc<crate::traffic_sampler::Sampler>,
+}
+
+impl Default for Tunnels {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Tunnels {
     pub fn new() -> Self {
-        Tunnels::default()
+        let traffic = Arc::new(Traffic::default());
+        let sampler = Arc::new(crate::traffic_sampler::Sampler::new(traffic.clone()));
+        Tunnels { table: Arc::new(Mutex::new(Table::default())), traffic, bus: Arc::new(crate::bus::Bus::default()), sampler }
+    }
+
+    /// The live traffic sampler (the bus traffic topic's rings and rates).
+    pub fn sampler(&self) -> Arc<crate::traffic_sampler::Sampler> {
+        self.sampler.clone()
     }
 
     /// The traffic registry (per-account × machine byte counters).

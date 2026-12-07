@@ -37,6 +37,7 @@ use dsh_remote_hub::{
     machine_grants,
     router::{AppState, PublicOrigin},
     store::{describe, Store, StoreError},
+    traffic_sampler,
     traffic_store,
     tunnel::TunnelState,
     webauthn::{PasskeyPolicy, RelyingParty},
@@ -222,6 +223,11 @@ async fn serve(cfg: Config) -> ExitCode {
             }
             Err(e) => log_warn!("traffic not seeded error=\"{e}\""),
         }
+        // The live sampler starts AFTER the seed: its first tick baselines the restored
+        // totals (no seed spike), then it publishes per-account rates to the bus every second
+        // (docs/designs/hub-event-bus-2026-12-07.md, section 5.1).
+        let sampler_hub = hub.clone();
+        tokio::spawn(traffic_sampler::run(hub.tunnels().sampler(), hub.tunnels().bus(), move || sampler_hub.now_ms()));
         tokio::spawn(flush_traffic(hub.clone()));
         // What the command line ends in its own process (a deleted or disabled account, a
         // revoked session, the machines a deletion removed) it NOTIFYs; this Hub ends their
