@@ -57,6 +57,7 @@ use base64::Engine;
 use bytes::Bytes;
 use dsh_remote_hub::{
     accounts::{Accounts, PasswordPolicy},
+    audit::{self, kind, Actor, Event},
     conn::{ConnConfig, SESSION_HELLO_REFUSED},
     dotenv,
     hub::{Admission, Hub, CLOSE_ADMISSION, CLOSE_REPLACED},
@@ -297,7 +298,20 @@ async fn rig(tag: &str, config: TunnelConfig) -> Option<Rig> {
     let listener_hub = hub.clone();
     tokio::spawn(machine_grants::listen(admin.clone(), move |change| {
         listener_hub.tunnels().on_grant_change(change);
+        let now = listener_hub.now_ms();
+        if change.revoked {
+            if !matches!(change.by.as_deref(), Some("web") | Some("machine")) {
+                listener_hub.tunnels().revoke_presence(&change.machine_id, change.account_id, now);
+            }
+        } else {
+            listener_hub.tunnels().bus().publish_text(change.account_id, json!({ "t": "presence.invalidate", "machineId": change.machine_id, "at": now }));
+        }
     }));
+    // The event-bus wiring the running Hub spawns (the rig drives the same lib functions):
+    // the live traffic sampler and the shared expiry sweep (streams + bus connections).
+    let sampler_hub = hub.clone();
+    tokio::spawn(dsh_remote_hub::traffic_sampler::run(hub.tunnels().sampler(), hub.tunnels().bus(), move || sampler_hub.now_ms()));
+    tokio::spawn(dsh_remote_hub::bus_ws::expiry_sweep(hub.clone(), Some(accounts.clone())));
     Some(Rig {
         app,
         hub,
@@ -3331,3 +3345,561 @@ async fn admin_traffic_reports_rows_and_rollups() {
     assert!(status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN, "no session is refused: {status}");
     rig.cleanup().await;
 }
+// ===== The browser event bus (T4 of docs/designs/hub-event-bus-2026-12-07.md) =====
+
+/// Open the bus WebSocket with the Hub cookie and an Origin (None omits it). Returns the
+/// socket on 101, or the refusal status. The Origin must be the public origin, not the TCP
+/// port the rig happens to serve on.
+async fn bus_connect(rig: &Rig, cookie: &str, origin: Option<&str>) -> Result<Ws, u16> {
+    let stream = tokio::net::TcpStream::connect(rig.addr).await.expect("the rig is served");
+    let mut builder = Request::builder()
+        .uri(format!("ws://{}/api/v0/bus", rig.addr))
+        .header(header::HOST, "127.0.0.1:50590")
+        .header(header::COOKIE, format!("{}={cookie}", sessions::COOKIE_NAME))
+        .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Upgrade", "websocket")
+        .header("Connection", "Upgrade");
+    if let Some(origin) = origin {
+        builder = builder.header(header::ORIGIN, origin);
+    }
+    let request = builder.body(()).expect("a request");
+    match tokio_tungstenite::client_async(request, tokio_tungstenite::MaybeTlsStream::Plain(stream)).await {
+        Ok((ws, _)) => Ok(ws),
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => Err(response.status().as_u16()),
+        Err(e) => panic!("the bus handshake failed: {e}"),
+    }
+}
+
+/// The next text frame as JSON (a close or binary fails the read).
+async fn bus_json(stream: &mut WsStream) -> Value {
+    let message = tokio::time::timeout(WAIT, stream.next()).await.expect("a frame within the wait").expect("the socket stays open").expect("no ws error");
+    match message {
+        WsMessage::Text(text) => serde_json::from_str(&text).expect("JSON"),
+        other => panic!("expected a text frame, got {other:?}"),
+    }
+}
+
+/// Read frames until a text one satisfies the predicate (binary samples and other text skip).
+async fn bus_until(stream: &mut WsStream, mut pred: impl FnMut(&Value) -> bool) -> Value {
+    loop {
+        let message = tokio::time::timeout(WAIT, stream.next()).await.expect("a frame within the wait").expect("the socket stays open").expect("no ws error");
+        if let WsMessage::Text(text) = message {
+            let value: Value = serde_json::from_str(&text).expect("JSON");
+            if pred(&value) {
+                return value;
+            }
+        }
+    }
+}
+
+/// The bus refuses a missing cookie, a missing or foreign Origin (CSWSH: a same-site neighbor
+/// port is same-site but cross-origin), and an account without a second factor; the public
+/// origin opens it.
+#[tokio::test]
+async fn bus_auth_origin_and_factor() {
+    let Some(rig) = rig("bus-auth", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    let no_cookie = bus_connect(&rig, "not-a-session", Some(ORIGIN)).await;
+    assert!(matches!(no_cookie, Err(401) | Err(403)), "no session refused: {no_cookie:?}");
+    assert_eq!(bus_connect(&rig, &cookie, None).await.unwrap_err(), 403, "missing Origin refused");
+    assert_eq!(bus_connect(&rig, &cookie, Some("http://evil.example")).await.unwrap_err(), 403);
+    // CSWSH: a same-site neighbor (same IP, different port) is same-site, cross-origin.
+    assert_eq!(bus_connect(&rig, &cookie, Some("http://127.0.0.1:50591")).await.unwrap_err(), 403, "the neighbor port is cross-origin");
+    let ws = bus_connect(&rig, &cookie, Some(ORIGIN)).await.expect("the bus opens");
+    drop(ws);
+    // An account without a second factor: locked_session refuses 403 second_factor_required.
+    let plain = format!("{}-plain", rig.name);
+    rig.accounts.add(&plain).await.unwrap();
+    rig.accounts.set_password(&plain, PASSWORD).await.unwrap();
+    let (status, _, plain_cookie) = rig.login_cookie(json!({ "account": plain, "password": PASSWORD, "keep": false, "client": "web" })).await;
+    assert_eq!(status, StatusCode::OK);
+    let plain_cookie = plain_cookie.expect("a cookie");
+    assert_eq!(bus_connect(&rig, &plain_cookie, Some(ORIGIN)).await.unwrap_err(), 403, "no factor refused");
+    sqlx::query("DELETE FROM account_sessions WHERE account_id = (SELECT id FROM accounts WHERE name = $1)").bind(&plain).execute(&rig.admin).await.unwrap();
+    sqlx::query("DELETE FROM accounts WHERE name = $1").bind(&plain).execute(&rig.admin).await.unwrap();
+    rig.cleanup().await;
+}
+
+/// Subscribe delivers the ack and the snapshot (the presence rows are the REST machines list);
+/// a forged accountId field, a foreign machine filter and too many topics are refused.
+#[tokio::test]
+async fn bus_subscribe_filter_and_snapshot() {
+    let Some(rig) = rig("bus-sub", TunnelConfig::default()).await else { return };
+    let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.cookie().await;
+    rig.grant().await;
+    let account = rig.account_id().await;
+    let ws = bus_connect(&rig, &cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "id": "s1", "topics": ["presence", "traffic", "activity"] }).to_string())).await.unwrap();
+    let ack = bus_json(&mut stream).await;
+    assert_eq!(ack["t"], json!("subscribed"));
+    assert_eq!(ack["id"], json!("s1"));
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.begin") && v["topic"] == json!("presence")).await;
+    let row = bus_until(&mut stream, |v| v["t"] == json!("machine.row")).await;
+    assert_eq!(row["row"]["id"], json!(rig.machine));
+    assert_eq!(row["row"]["online"], json!(true));
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end") && v["topic"] == json!("presence")).await;
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end") && v["topic"] == json!("traffic")).await;
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end") && v["topic"] == json!("activity")).await;
+    let (_, rest) = rig.hub_get("/api/v0/machines", &cookie).await;
+    assert_eq!(rest["machines"][0]["id"], json!(rig.machine), "the snapshot matches the REST list");
+    // A forged accountId field is refused (the account is bound by the session).
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["presence"], "accountId": account + 1 }).to_string())).await.unwrap();
+    assert_eq!(bus_until(&mut stream, |v| v["t"] == json!("error")).await["code"], json!("invalid_request"));
+    // A foreign machine filter is refused.
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["presence"], "machine": "dsh-foreign" }).to_string())).await.unwrap();
+    assert_eq!(bus_until(&mut stream, |v| v["t"] == json!("error")).await["code"], json!("machine_not_allowed"));
+    // More than three topics.
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["presence", "traffic", "activity", "presence"] }).to_string())).await.unwrap();
+    assert_eq!(bus_until(&mut stream, |v| v["t"] == json!("error")).await["code"], json!("too_many_topics"));
+    sink.send(WsMessage::text(json!({ "t": "ping" }).to_string())).await.unwrap();
+    assert_eq!(bus_until(&mut stream, |v| v["t"] == json!("pong")).await["t"], json!("pong"));
+    rig.cleanup().await;
+}
+
+/// A logout closes the bus connection of the session (kick_session), and the expiry sweep
+/// closes a connection whose sign-in expired (re-resolving the full LiveSession).
+#[tokio::test]
+async fn bus_logout_and_expiry_close() {
+    let Some(rig) = rig("bus-close", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    let ws = bus_connect(&rig, &cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["presence"] }).to_string())).await.unwrap();
+    bus_until(&mut stream, |v| v["t"] == json!("subscribed")).await;
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end")).await;
+    assert_eq!(rig.hub.tunnels().bus().conn_count(), 1);
+    rig.accounts.logout(&cookie).await.unwrap();
+    let closed = tokio::time::timeout(WAIT, stream.next()).await.expect("the close within the wait").expect("a frame").expect("no error");
+    assert!(matches!(closed, WsMessage::Close(_)), "logout closes the bus: {closed:?}");
+    tokio::time::timeout(WAIT, async { while rig.hub.tunnels().bus().conn_count() > 0 { tokio::time::sleep(Duration::from_millis(10)).await } }).await.expect("the registration released");
+
+    // A fresh connection whose sign-in expires: the sweep closes it.
+    let cookie2 = rig.cookie().await;
+    let ws2 = bus_connect(&rig, &cookie2, Some(ORIGIN)).await.expect("the bus opens again");
+    let (_sink2, mut stream2) = ws2.split();
+    let live = rig.accounts.whoami(&cookie2).await.unwrap();
+    rig.now.store(live.expires_at_ms + 1, Ordering::SeqCst);
+    let closed = rig.hub.tunnels().bus().expire_connections(Some(&rig.accounts), rig.hub.now_ms()).await;
+    assert_eq!(closed, 1, "the expired sign-in closes");
+    let frame = tokio::time::timeout(WAIT, stream2.next()).await.expect("the close within the wait").expect("a frame").expect("no error");
+    assert!(matches!(frame, WsMessage::Close(_)), "expiry closes the bus: {frame:?}");
+    rig.cleanup().await;
+}
+
+/// A grant revoke drops that ONE machine's presence subscription; the other machine's
+/// subscription and the bus connection stay (the own traffic continues regardless).
+#[tokio::test]
+async fn bus_grant_revoke_filters_one_machine() {
+    let Some(rig) = rig("bus-revoke", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    let account = rig.account_id().await;
+    let machine2 = format!("{}-second", rig.machine);
+    machine_grants::grant(&rig.admin, &rig.machine, account, Some("test"), None).await.unwrap();
+    machine_grants::grant(&rig.admin, &machine2, account, Some("test"), None).await.unwrap();
+    let ws = bus_connect(&rig, &cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "id": "a", "topics": ["presence"], "machine": rig.machine }).to_string())).await.unwrap();
+    bus_until(&mut stream, |v| v["t"] == json!("subscribed")).await;
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "id": "b", "topics": ["presence"], "machine": machine2 }).to_string())).await.unwrap();
+    bus_until(&mut stream, |v| v["t"] == json!("subscribed")).await;
+    let bus = rig.hub.tunnels().bus();
+    assert_eq!(bus.conn_count(), 1);
+    let dropped = bus.revoke_machine(account, &rig.machine);
+    assert_eq!(dropped, 1);
+    bus.publish_text(account, json!({ "t": "presence.invalidate", "machineId": rig.machine, "at": rig.hub.now_ms() }));
+    bus.publish_text(account, json!({ "t": "machine.online", "machineId": machine2, "name": "second", "at": rig.hub.now_ms() + 1 }));
+    let event = bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
+    assert_eq!(event["machineId"], json!(machine2), "the other machine continues");
+    assert_eq!(bus.conn_count(), 1, "the bus stays open");
+    // A presence event for the revoked machine is not delivered (its subscription is gone).
+    bus.publish_text(account, json!({ "t": "machine.online", "machineId": rig.machine, "name": "first", "at": rig.hub.now_ms() + 2 }));
+    sink.send(WsMessage::text(json!({ "t": "ping" }).to_string())).await.unwrap();
+    assert_eq!(bus_until(&mut stream, |v| v["t"] == json!("pong")).await["t"], json!("pong"), "no revoked-machine event arrived before the pong");
+    sqlx::query("DELETE FROM machine_grants WHERE machine_id = $1").bind(&machine2).execute(&rig.admin).await.unwrap();
+    rig.cleanup().await;
+}
+
+/// A broadcast lag sends a resync signal and the connection recovers (no permanent stale):
+/// a fresh event after the resync still arrives.
+#[tokio::test]
+async fn bus_lag_sends_resync_and_recovers() {
+    let Some(rig) = rig("bus-lag", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    let account = rig.account_id().await;
+    let ws = bus_connect(&rig, &cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["presence"] }).to_string())).await.unwrap();
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end")).await;
+    let bus = rig.hub.tunnels().bus();
+    let now = rig.hub.now_ms();
+    for i in 0..400 {
+        bus.publish_text(account, json!({ "t": "machine.online", "machineId": format!("m{i}"), "at": now + i }));
+    }
+    let resync = bus_until(&mut stream, |v| v["t"] == json!("resync")).await;
+    assert!(resync["topics"].as_array().expect("topics").iter().any(|t| *t == json!("presence")));
+    bus.publish_text(account, json!({ "t": "machine.online", "machineId": "fresh", "at": now + 1000 }));
+    let event = bus_until(&mut stream, |v| v["t"] == json!("machine.online") && v["machineId"] == json!("fresh")).await;
+    assert_eq!(event["machineId"], json!("fresh"));
+    rig.cleanup().await;
+}
+
+/// The bus carries nothing beyond the account's own machines, activity and traffic: an event
+/// published to another account's channel never reaches this connection.
+#[tokio::test]
+async fn bus_is_account_scoped() {
+    let Some(rig) = rig("bus-scope", TunnelConfig::default()).await else { return };
+    let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let cookie = rig.cookie().await;
+    rig.grant().await;
+    let account = rig.account_id().await;
+    let ws = bus_connect(&rig, &cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["presence", "activity"] }).to_string())).await.unwrap();
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end") && v["topic"] == json!("activity")).await;
+    let bus = rig.hub.tunnels().bus();
+    let now = rig.hub.now_ms();
+    bus.publish_text(account + 1, json!({ "t": "machine.online", "machineId": "foreign", "at": now }));
+    bus.publish_text(account + 1, json!({ "t": "activity.record", "id": 999, "kind": "sign_in.ok", "atMs": now }));
+    bus.publish_text(account, json!({ "t": "machine.online", "machineId": rig.machine, "at": now + 1 }));
+    let event = bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
+    assert_eq!(event["machineId"], json!(rig.machine), "only the own account's event arrives");
+    sink.send(WsMessage::text(json!({ "t": "ping" }).to_string())).await.unwrap();
+    bus_until(&mut stream, |v| v["t"] == json!("pong")).await;
+    rig.cleanup().await;
+}
+
+// ===== The presence producer (T5 of docs/designs/hub-event-bus-2026-12-07.md) =====
+
+/// Subscribe the bus presence topic and drain its snapshot, leaving the stream at the live edge.
+async fn bus_presence(rig: &Rig, cookie: &str) -> (WsSink, WsStream) {
+    let ws = bus_connect(rig, cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["presence"] }).to_string())).await.unwrap();
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end") && v["topic"] == json!("presence")).await;
+    // The clock advances past the snapshot read (as a real clock does): a producer event after
+    // this is strictly newer than the snapshot, so the snapshot dedupe passes it.
+    rig.now.fetch_add(1, Ordering::SeqCst);
+    (sink, stream)
+}
+
+/// machine.online reaches the grant holder; the audience is exactly the machines-list holders.
+#[tokio::test]
+async fn presence_online_reaches_the_grant_holder() {
+    let Some(rig) = rig("pres-online", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    rig.grant().await;
+    let account = rig.account_id().await;
+    assert_eq!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await, vec![account]);
+    let (_sink, mut stream) = bus_presence(&rig, &cookie).await;
+    let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let event = bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
+    assert_eq!(event["machineId"], json!(rig.machine));
+    assert_eq!(event["name"], json!("The fake gate's machine"), "the announced name");
+    rig.cleanup().await;
+}
+
+/// A pending join is visible only to its issuer: machine.joined carries joinId and matchCode and
+/// reaches the issuer's bus; the confirmation then publishes machine.confirmed.
+#[tokio::test]
+async fn presence_joined_pending_visible_only_to_issuer() {
+    let Some(rig) = rig("pres-joined", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    let account = rig.account_id().await;
+    let (status, body) = hub_post(&rig, "/api/v0/machines/join", &cookie, json!({ "name": "Laptop" }).to_string().into_bytes()).await;
+    assert_eq!(status, StatusCode::OK);
+    let issued: Value = serde_json::from_slice(&body).unwrap();
+    let ticket = issued["ticket"].as_str().unwrap().to_owned();
+    let join_id = issued["joinId"].as_str().unwrap().to_owned();
+    let (_sink, mut stream) = bus_presence(&rig, &cookie).await;
+    // Before the machine takes the ticket the pending row names no machine: the audience is empty.
+    assert!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await.is_empty(), "no audience before the take");
+    let key = Key::new(71);
+    let (mut gsink, mut gstream) = gate_socket(&rig, &key.gate_hello(&rig.machine, 1, rig.hub.now_ms(), Some(&ticket))).await;
+    text_frame(&mut gstream, "welcome").await;
+    gsink.send(WsMessage::text(serde_json::to_string(&ConnectionMessage::machine(rig.machine.clone(), "Laptop", json!({ "dsh": "test" }))).unwrap())).await.unwrap();
+    text_frame(&mut gstream, "tunnel-ready").await;
+    // The take names the machine: the pending audience is its issuer alone.
+    assert_eq!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await, vec![account]);
+    let joined = bus_until(&mut stream, |v| v["t"] == json!("machine.joined")).await;
+    assert_eq!(joined["machineId"], json!(rig.machine));
+    assert_eq!(joined["joinId"], json!(join_id));
+    let code = machine_join::match_code(&sessions::token_hash(&ticket), &key.bytes());
+    assert_eq!(joined["matchCode"], json!(code));
+    // The confirmation grants the account and publishes machine.confirmed.
+    rig.proved(&cookie).await;
+    let (status, body) = hub_post(&rig, "/api/v0/machines/join/confirm", &cookie, json!({ "machineId": rig.machine, "matchCode": code }).to_string().into_bytes()).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let confirmed = bus_until(&mut stream, |v| v["t"] == json!("machine.confirmed")).await;
+    assert_eq!(confirmed["machineId"], json!(rig.machine));
+    assert_eq!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await, vec![account]);
+    rig.cleanup().await;
+}
+
+/// machine.left reaches the former holder: the audience is captured BEFORE the leave deletes the
+/// grants, so the holder still hears of it though the audience is empty afterwards.
+#[tokio::test]
+async fn presence_left_reaches_the_former_holder() {
+    let Some(rig) = rig("pres-left", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    rig.grant().await;
+    let (_sink, mut stream) = bus_presence(&rig, &cookie).await;
+    let mut gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
+    gate.outbox.send(json!({ "t": "machine-leave" }).to_string()).await.expect("queued");
+    let left = bus_until(&mut stream, |v| v["t"] == json!("machine.left")).await;
+    assert_eq!(left["machineId"], json!(rig.machine));
+    let (code, _) = gate.closed().await;
+    assert_eq!(code, 1008);
+    assert!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await.is_empty(), "the grants are gone after the leave");
+    rig.cleanup().await;
+}
+
+/// machine.removed reaches the former holder when the Hub revokes the machine (the audience is
+/// captured before the leave deletes the grants).
+#[tokio::test]
+async fn presence_removed_reaches_the_former_holder() {
+    let Some(rig) = rig("pres-removed", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    rig.grant().await;
+    let (_sink, mut stream) = bus_presence(&rig, &cookie).await;
+    let mut gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
+    rig.proved(&cookie).await;
+    let path = format!("/api/v0/machines/{}/revoke", rig.machine);
+    let (status, _) = hub_post(&rig, &path, &cookie, b"{}".to_vec()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let removed = bus_until(&mut stream, |v| v["t"] == json!("machine.removed")).await;
+    assert_eq!(removed["machineId"], json!(rig.machine));
+    let (code, _) = gate.closed().await;
+    assert_eq!(code, 1008);
+    rig.cleanup().await;
+}
+
+/// An expired grant is still in the audience (the machines list shows it as expired): its holder
+/// receives the machine's presence, and the snapshot row is marked expired.
+#[tokio::test]
+async fn presence_expired_grant_still_listed() {
+    let Some(rig) = rig("pres-expired", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    let account = rig.account_id().await;
+    let now = rig.hub.now_ms();
+    machine_grants::grant(&rig.admin, &rig.machine, account, Some("test"), Some((now - 1_000) as i64)).await.unwrap();
+    assert_eq!(dsh_remote_hub::tunnel::registry::Tunnels::presence_audience(&rig.admin, &rig.machine).await, vec![account], "an expired grant is still listed");
+    let ws = bus_connect(&rig, &cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["presence"] }).to_string())).await.unwrap();
+    let row = bus_until(&mut stream, |v| v["t"] == json!("machine.row")).await;
+    assert_eq!(row["row"]["id"], json!(rig.machine));
+    assert_eq!(row["row"]["expired"], json!(true), "the snapshot row is expired");
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end")).await;
+    rig.now.fetch_add(1, Ordering::SeqCst);
+    let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let event = bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
+    assert_eq!(event["machineId"], json!(rig.machine), "the expired holder still receives presence");
+    rig.cleanup().await;
+}
+
+// ===== The activity producer (T6 of docs/designs/hub-event-bus-2026-12-07.md) =====
+
+/// A subject-self record arrives on the member's bus with the gate's IP masked: the machine
+/// revokes the member's access (actor=machine, subject=member), the member hears of it, and the
+/// gate's address never reaches the member.
+#[tokio::test]
+async fn activity_subject_self_arrives_and_gate_ip_masked() {
+    let Some(rig) = rig("act-subject", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    rig.grant().await;
+    let member = rig.account_id().await;
+    let ws = bus_connect(&rig, &cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["activity"] }).to_string())).await.unwrap();
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end") && v["topic"] == json!("activity")).await;
+    rig.now.fetch_add(1, Ordering::SeqCst);
+    let mut gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    gate.outbox.send(json!({ "t": "revoke-access", "account": member.to_string() }).to_string()).await.expect("queued");
+    let record = bus_until(&mut stream, |v| v["t"] == json!("activity.record") && v["kind"] == json!(kind::ACCESS_REVOKED)).await;
+    assert_eq!(record["kind"], json!(kind::ACCESS_REVOKED));
+    assert!(record["id"].as_i64().is_some(), "the record id is included");
+    assert!(record.get("ip").is_none(), "the gate's IP never reaches the member: {record}");
+    assert_eq!(record["actorKind"], json!("machine"));
+    // revoke-access ends the account's streams, not the machine's tunnel: the gate stays open.
+    drop(gate);
+    rig.cleanup().await;
+}
+
+/// The push predicate and masking, exercised through the record hook and raw account receivers:
+/// subject-self arrives (IP masked), actor-self/subject-self arrives (own IP shown), a
+/// cross-account record never reaches the member, an admin actor-self/subject-other record stays
+/// pull for the actor but reaches the subject, and a renewal is not pushed.
+#[tokio::test]
+async fn activity_push_predicate_and_masking() {
+    let Some(rig) = rig("act-predicate", TunnelConfig::default()).await else { return };
+    let bus = rig.hub.tunnels().bus();
+    let member = rig.account_id().await;
+    let other = member + 100_000; // a synthetic second account (the push needs no account row)
+    let mut member_rx = bus.receiver(member);
+    let mut other_rx = bus.receiver(other);
+    let pool = rig.accounts.pool();
+    let now = rig.hub.now_ms();
+    let ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7));
+    let text = |rx: &mut tokio::sync::broadcast::Receiver<Arc<dsh_remote_hub::bus::BusEvent>>| -> Value {
+        loop {
+            match rx.try_recv() {
+                Ok(event) => match &*event {
+                    dsh_remote_hub::bus::BusEvent::Text(value) => return value.clone(),
+                    dsh_remote_hub::bus::BusEvent::Sample(_) => continue,
+                },
+                Err(e) => panic!("expected a published record: {e}"),
+            }
+        }
+    };
+    let silent = |rx: &mut tokio::sync::broadcast::Receiver<Arc<dsh_remote_hub::bus::BusEvent>>| {
+        match rx.try_recv() {
+            Ok(event) => panic!("expected silence, got {event:?}"),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+        }
+    };
+    // subject-self, actor-other (a machine): the member hears of it, the gate IP masked.
+    assert!(audit::record(pool, now, Event::new(kind::ACCESS_REVOKED, Actor::Machine(rig.machine.clone())).subject(member).ip(ip), Some(&bus)).await);
+    let ev = text(&mut member_rx);
+    assert_eq!((ev["t"].as_str(), ev["kind"].as_str()), (Some("activity.record"), Some(kind::ACCESS_REVOKED)));
+    assert!(ev.get("ip").is_none(), "actor-other IP masked");
+    silent(&mut other_rx);
+    // actor-self/subject-self: the member's own sign-in, its own IP shown.
+    assert!(audit::record(pool, now, Event::new(kind::SIGN_IN_OK, Actor::Account(member)).subject(member).ip(ip), Some(&bus)).await);
+    let ev = text(&mut member_rx);
+    assert_eq!(ev["kind"], json!(kind::SIGN_IN_OK));
+    assert_eq!(ev["ip"], json!(ip.to_string()), "the own IP is shown");
+    // cross-account: another account's own sign-in never reaches the member.
+    assert!(audit::record(pool, now, Event::new(kind::SIGN_IN_OK, Actor::Account(other)).subject(other).ip(ip), Some(&bus)).await);
+    silent(&mut member_rx);
+    assert_eq!(text(&mut other_rx)["kind"], json!(kind::SIGN_IN_OK));
+    // admin actor-self/subject-other: the actor does not get the push (it stays pull), the subject does.
+    assert!(audit::record(pool, now, Event::new(kind::ACCESS_REVOKED, Actor::Account(member)).subject(other).ip(ip), Some(&bus)).await);
+    silent(&mut member_rx);
+    let ev = text(&mut other_rx);
+    assert_eq!(ev["kind"], json!(kind::ACCESS_REVOKED));
+    assert!(ev.get("ip").is_none(), "the admin actor's IP is masked for the subject");
+    // a renewal is not pushed (best-effort boundary): it appears on the next REST resync.
+    assert!(audit::record(pool, now, Event::new(kind::ACCESS_RENEWED, Actor::Account(member)).subject(member).machine(&rig.machine), Some(&bus)).await);
+    silent(&mut member_rx);
+    // The CLI path (no bus) writes the record but pushes nothing.
+    assert!(audit::record(pool, now, Event::new(kind::SIGN_OUT, Actor::Account(member)).subject(member), None).await);
+    silent(&mut member_rx);
+    rig.cleanup().await;
+}
+
+// ===== The traffic pull routes (T7 of docs/designs/hub-event-bus-2026-12-07.md) =====
+
+/// Seed an account x machine's counters and flush them to BOTH tables at the rig's clock, so the
+/// aggregation (today/month/lifetime/trend) has bucket rows to sum.
+async fn seed_traffic(rig: &Rig, account: i64, machine: &str, wire_out: u64, tunnel_in: u64) {
+    let traffic = rig.hub.tunnels().traffic();
+    traffic.entry(account, machine).browser_wire_out.fetch_add(wire_out, Ordering::Relaxed);
+    traffic.entry(account, machine).tunnel_in.fetch_add(tunnel_in, Ordering::Relaxed);
+    traffic_store::flush_deltas(&rig.admin, &traffic.drain_deltas(), rig.hub.now_ms()).await.expect("the deltas flush to both tables");
+}
+
+/// The member traffic route is own-only: it sums the session account's counters and nobody
+/// else's, a forged accountId query is ignored, and the member is refused the admin route.
+#[tokio::test]
+async fn account_traffic_own_only_and_admin_refused() {
+    let Some(rig) = rig("traffic-own", TunnelConfig::default()).await else { return };
+    let member = rig.account_id().await;
+    let other_name = format!("{}-other", rig.name);
+    rig.accounts.add(&other_name).await.unwrap();
+    let other: i64 = sqlx::query_scalar("SELECT id FROM accounts WHERE name = $1").bind(&other_name).fetch_one(&rig.admin).await.unwrap();
+    let other_machine = format!("{}-other-m", rig.machine);
+    seed_traffic(&rig, member, &rig.machine, 100, 40).await; // member total 140
+    seed_traffic(&rig, other, &other_machine, 500, 0).await; // other total 500
+    let cookie = rig.cookie().await;
+    let (status, json) = rig.hub_get("/api/v0/account/traffic", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["total"]["total"], json!(140), "the member's own lifetime total only: {json}");
+    assert_eq!(json["summary"]["total"], json!(140), "the default period is all");
+    assert_eq!(json["period"], json!("all"));
+    assert_eq!(json["rows"].as_array().expect("rows").len(), 1, "only the member's machine");
+    assert_eq!(json["rows"][0]["machineId"], json!(rig.machine));
+    // A forged accountId query is ignored: the account is bound from the session.
+    let (status, json) = rig.hub_get(&format!("/api/v0/account/traffic?accountId={other}"), &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["total"]["total"], json!(140), "the forged accountId changes nothing");
+    // The member is refused the admin route.
+    let (status, _) = rig.hub_get("/api/v0/admin/traffic", &cookie).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a member is not an administrator");
+    sqlx::query("DELETE FROM traffic WHERE machine_id = $1").bind(&other_machine).execute(&rig.admin).await.unwrap();
+    sqlx::query("DELETE FROM traffic_buckets WHERE machine_id = $1").bind(&other_machine).execute(&rig.admin).await.unwrap();
+    sqlx::query("DELETE FROM accounts WHERE name = $1").bind(&other_name).execute(&rig.admin).await.unwrap();
+    rig.cleanup().await;
+}
+
+/// The admin route stays backward compatible (rows/byAccount/byMachine) and gains the period
+/// summary, local sums and trend; period and tzOffset are validated.
+#[tokio::test]
+async fn admin_traffic_backward_compatible_and_period() {
+    let Some(rig) = rig("traffic-admin", TunnelConfig::default()).await else { return };
+    let account = rig.account_id().await;
+    rig.accounts.set_admin(&rig.name, true).await.unwrap();
+    let cookie = rig.cookie().await;
+    seed_traffic(&rig, account, &rig.machine, 100, 40).await; // total 140
+    let (status, json) = rig.hub_get("/api/v0/admin/traffic", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    // Backward compatible: the rows and rollups are unchanged.
+    let row = json["rows"].as_array().expect("rows").iter().find(|r| r["machineId"] == json!(rig.machine)).expect("the row");
+    assert_eq!(row["total"], json!(140));
+    assert!(json["byAccount"].as_array().expect("byAccount").iter().any(|r| r["accountId"] == json!(account) && r["total"] == json!(140)));
+    assert!(json["byMachine"].as_array().expect("byMachine").iter().any(|r| r["machineId"] == json!(rig.machine)));
+    // The added aggregation fields (admin-wide sums race parallel tests in the shared database,
+    // so the lifetime total is at least this rig's; the period and trend shape are exact).
+    assert_eq!(json["period"], json!("all"));
+    assert_eq!(json["tzOffset"], json!(0));
+    assert!(json["summary"]["total"].as_u64().expect("summary") >= 140);
+    assert_eq!(json["trend"]["hourly"].as_array().expect("hourly").len(), 24);
+    assert_eq!(json["trend"]["daily"].as_array().expect("daily").len(), 30);
+    // period=today and a valid tzOffset.
+    let (status, json) = rig.hub_get("/api/v0/admin/traffic?period=today&tzOffset=480", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((json["period"].as_str(), json["tzOffset"].as_i64()), (Some("today"), Some(480)));
+    assert!(json["summary"]["total"].as_u64().expect("today summary") >= 140);
+    // Validation: an out-of-range tzOffset and an unknown period are 400.
+    let (status, _) = rig.hub_get("/api/v0/admin/traffic?tzOffset=9999", &cookie).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = rig.hub_get("/api/v0/admin/traffic?period=bogus", &cookie).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    rig.cleanup().await;
+}
+
+/// The member route summarizes the selected period exactly (own counters), zero-fills the trend,
+/// validates tzOffset, and refuses a request without a session.
+#[tokio::test]
+async fn account_traffic_period_summary_and_validation() {
+    let Some(rig) = rig("traffic-period", TunnelConfig::default()).await else { return };
+    let account = rig.account_id().await;
+    seed_traffic(&rig, account, &rig.machine, 100, 40).await; // total 140
+    let cookie = rig.cookie().await;
+    let (status, json) = rig.hub_get("/api/v0/account/traffic?period=today&tzOffset=480", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!((json["period"].as_str(), json["tzOffset"].as_i64()), (Some("today"), Some(480)));
+    assert_eq!(json["summary"]["total"], json!(140), "today's own bytes");
+    assert_eq!(json["today"]["total"], json!(140));
+    assert_eq!(json["month"]["total"], json!(140));
+    assert_eq!(json["total"]["total"], json!(140));
+    assert_eq!(json["trend"]["hourly"].as_array().expect("hourly").len(), 24);
+    assert_eq!(json["trend"]["daily"].as_array().expect("daily").len(), 30);
+    // period=month selects the month sum.
+    let (status, json) = rig.hub_get("/api/v0/account/traffic?period=month", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["summary"]["total"], json!(140));
+    // Validation and the session gate.
+    let (status, _) = rig.hub_get("/api/v0/account/traffic?tzOffset=-721", &cookie).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = rig.hub_get("/api/v0/account/traffic", "not-a-session").await;
+    assert!(status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN, "no session refused: {status}");
+    rig.cleanup().await;
+}
+

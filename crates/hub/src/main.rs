@@ -37,6 +37,7 @@ use dsh_remote_hub::{
     machine_grants,
     router::{AppState, PublicOrigin},
     store::{describe, Store, StoreError},
+    traffic_sampler,
     traffic_store,
     tunnel::TunnelState,
     webauthn::{PasskeyPolicy, RelyingParty},
@@ -207,6 +208,17 @@ async fn serve(cfg: Config) -> ExitCode {
             if closed > 0 {
                 log_info!("machine grant change ended streams machine={} account={} revoked={} streams={closed}", change.machine_id, change.account_id, change.revoked);
             }
+            // The presence tap: a command-line revoke ends the account's presence of the machine
+            // (a web/machine revoke publishes at its own call site); a grant tells the account to
+            // refetch its machines list.
+            let now = grants_hub.now_ms();
+            if change.revoked {
+                if !matches!(change.by.as_deref(), Some("web") | Some("machine")) {
+                    grants_hub.tunnels().revoke_presence(&change.machine_id, change.account_id, now);
+                }
+            } else {
+                grants_hub.tunnels().bus().publish_text(change.account_id, serde_json::json!({ "t": "presence.invalidate", "machineId": change.machine_id, "at": now }));
+            }
         }));
         // Traffic: seed the cumulative per-account x machine totals from the table so they
         // continue across a restart, then flush counter deltas every few seconds
@@ -222,6 +234,11 @@ async fn serve(cfg: Config) -> ExitCode {
             }
             Err(e) => log_warn!("traffic not seeded error=\"{e}\""),
         }
+        // The live sampler starts AFTER the seed: its first tick baselines the restored
+        // totals (no seed spike), then it publishes per-account rates to the bus every second
+        // (docs/designs/hub-event-bus-2026-12-07.md, section 5.1).
+        let sampler_hub = hub.clone();
+        tokio::spawn(traffic_sampler::run(hub.tunnels().sampler(), hub.tunnels().bus(), move || sampler_hub.now_ms()));
         tokio::spawn(flush_traffic(hub.clone()));
         // What the command line ends in its own process (a deleted or disabled account, a
         // revoked session, the machines a deletion removed) it NOTIFYs; this Hub ends their
@@ -240,7 +257,7 @@ async fn serve(cfg: Config) -> ExitCode {
         tokio::spawn(record_expired_accesses(state.hub.clone()));
     }
     // A live stream ends when the sign-in or the access that admitted it ends.
-    tokio::spawn(expire_streams(state.hub.clone()));
+    tokio::spawn(dsh_remote_hub::bus_ws::expiry_sweep(state.hub.clone(), state.accounts.clone()));
     log_info!("page tunnel routing=/m/<machine-id>/ heartbeat_ms={} max_streams={}", state.tunnel.config.heartbeat.as_millis(), state.tunnel.config.max_streams);
     log_info!(
         "hub listening addr={} public_origin={} tunnel=/tunnel ping_interval_ms={} max_missed_pongs={} admission={} web_app={}",
@@ -336,6 +353,12 @@ async fn sweep_sessions(hub: Arc<Hub>, retention_days: i32, audit_days: i64) {
                 Ok(deleted) => log_info!("audit records pruned deleted={deleted} retention_days={audit_days}"),
                 Err(e) => log_warn!("audit prune failed error=\"{e}\""),
             }
+            // The hourly traffic buckets keep 90 days (the event-bus design, section 5.2).
+            match traffic_store::prune_buckets(pool, hub.now_ms()).await {
+                Ok(0) => {}
+                Ok(deleted) => log_info!("traffic buckets pruned deleted={deleted} retention_days={}", traffic_store::BUCKET_RETENTION_DAYS),
+                Err(e) => log_warn!("traffic bucket prune failed error=\"{e}\""),
+            }
         }
     }
 }
@@ -375,7 +398,9 @@ async fn flush_traffic(hub: Arc<Hub>) {
         if deltas.is_empty() {
             continue;
         }
-        if let Err(e) = traffic_store::upsert_deltas(pool, &deltas, hub.now_ms()).await {
+        // Both tables in one transaction: the cumulative totals and the current hour bucket
+        // (docs/designs/hub-event-bus-2026-12-07.md, section 5.2).
+        if let Err(e) = traffic_store::flush_deltas(pool, &deltas, hub.now_ms()).await {
             log_warn!("traffic flush failed error=\"{e}\"");
             traffic.restore_deltas(&deltas);
         }
@@ -389,21 +414,8 @@ fn now_ms() -> u64 {
 
 /// Write the audit record of a command-line action that succeeded, at `at_ms`.
 async fn cli_record(pool: &sqlx::PgPool, at_ms: u64, event: Event) {
-    audit::record(pool, at_ms, event).await;
-}
-
-/// How often the Hub closes the live streams whose sign-in or access ended: a stream outlives
-/// its end by this much at most.
-const STREAM_EXPIRY_EVERY: Duration = Duration::from_secs(5);
-
-/// The sweep of [`dsh_remote_hub::tunnel::Tunnels::expire_streams`], for the life of the process.
-async fn expire_streams(hub: Arc<Hub>) {
-    let mut ticker = tokio::time::interval(STREAM_EXPIRY_EVERY);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        ticker.tick().await;
-        hub.tunnels().expire_streams(hub.store().pool(), hub.now_ms()).await;
-    }
+    // The command line runs in its own process with no bus: its records appear on the next resync.
+    audit::record(pool, at_ms, event, None).await;
 }
 
 async fn shutdown_signal() {

@@ -374,20 +374,51 @@ struct Table {
 }
 
 /// The registry. Clones share the table.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Tunnels {
     table: Arc<Mutex<Table>>,
     traffic: Arc<Traffic>,
+    bus: Arc<crate::bus::Bus>,
+    sampler: Arc<crate::traffic_sampler::Sampler>,
+}
+
+impl Default for Tunnels {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Tunnels {
     pub fn new() -> Self {
-        Tunnels::default()
+        let traffic = Arc::new(Traffic::default());
+        let sampler = Arc::new(crate::traffic_sampler::Sampler::new(traffic.clone()));
+        Tunnels { table: Arc::new(Mutex::new(Table::default())), traffic, bus: Arc::new(crate::bus::Bus::default()), sampler }
+    }
+
+    /// The live traffic sampler (the bus traffic topic's rings and rates).
+    pub fn sampler(&self) -> Arc<crate::traffic_sampler::Sampler> {
+        self.sampler.clone()
     }
 
     /// The traffic registry (per-account × machine byte counters).
     pub fn traffic(&self) -> Arc<Traffic> {
         self.traffic.clone()
+    }
+
+    /// The per-account browser event bus (docs/designs/hub-event-bus-2026-12-07.md): the
+    /// producers publish to it, GET /api/v0/bus subscribes, kick_session and the expiry sweep
+    /// close its connections.
+    pub fn bus(&self) -> Arc<crate::bus::Bus> {
+        self.bus.clone()
+    }
+
+    /// The in-memory grants of an account (the tests and the mode without PostgreSQL): the
+    /// machine ids with their expiry.
+    pub fn memory_grants_of(&self, account_id: i64) -> Vec<(String, Option<u64>)> {
+        self.lock().memory.iter()
+            .filter(|((_, a), grant)| *a == account_id && !grant.revoked)
+            .map(|((m, _), grant)| (m.clone(), grant.expires_at_ms.map(|ms| ms.max(0) as u64)))
+            .collect()
     }
 
     /// The tunnel `conn_id` serves `machine` from now on. One tunnel per machine id: a tunnel
@@ -684,6 +715,51 @@ impl Tunnels {
         (closed, told)
     }
 
+    /// The accounts whose machines list holds this machine: its non-revoked grants (an expired
+    /// grant included, listed as expired) plus the issuers of its pending joins - exactly the
+    /// audience of GET /api/v0/machines for the machine. Best-effort: a store that does not
+    /// answer returns the empty audience.
+    pub async fn presence_audience(pool: &PgPool, machine_id: &str) -> Vec<i64> {
+        let mut accounts: Vec<i64> = sqlx::query_scalar("SELECT account_id FROM machine_grants WHERE machine_id = $1 AND revoked_at IS NULL")
+            .bind(machine_id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+        let pending: Vec<i64> = sqlx::query_scalar("SELECT account_id FROM machine_join_tickets WHERE machine_id = $1 AND confirmed_at_ms IS NULL")
+            .bind(machine_id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+        accounts.extend(pending);
+        accounts.sort_unstable();
+        accounts.dedup();
+        accounts
+    }
+
+    /// Publish a presence event to every account that holds the machine in its machines list
+    /// (the presence producer of docs/designs/hub-event-bus-2026-12-07.md, section 6).
+    pub async fn publish_presence(&self, pool: Option<&PgPool>, machine_id: &str, event: serde_json::Value) {
+        let Some(pool) = pool else { return };
+        let audience = Self::presence_audience(pool, machine_id).await;
+        self.publish_presence_to(&audience, event);
+    }
+
+    /// Publish a presence event to a known audience - one captured BEFORE a mutation removed
+    /// the grants (a leave, a revoke), so the former holders still hear of it.
+    pub fn publish_presence_to(&self, accounts: &[i64], event: serde_json::Value) {
+        for account in accounts {
+            self.bus.publish_text(*account, event.clone());
+        }
+    }
+
+    /// One account's access to a machine ended (a revoke): its presence subscription of the
+    /// machine goes and its channel is told to refetch the machines list. The bus stays open;
+    /// the account's own traffic continues regardless of the grant state.
+    pub fn revoke_presence(&self, machine_id: &str, account_id: i64, now_ms: u64) {
+        self.bus.revoke_machine(account_id, machine_id);
+        self.bus.publish_text(account_id, serde_json::json!({ "t": "presence.invalidate", "machineId": machine_id, "at": now_ms }));
+    }
+
     /// The in-memory grant store of a Hub without PostgreSQL: grant access until
     /// `expires_at_ms` (`None`: never). There is no level (the owner's decision of 2026-12-03).
     pub fn grant_memory(&self, machine_id: &str, account_id: i64, expires_at_ms: Option<i64>) {
@@ -765,12 +841,14 @@ impl Tunnels {
                         row.ends.access_ms = access_ms;
                     }
                     log_info!("tunnel stream access renewed machine={machine_id} account={account_id} until_ms={}", access_ms.map_or("never".to_owned(), |ms| ms.to_string()));
+                    self.bus.publish_text(account_id, serde_json::json!({ "t": "presence.invalidate", "machineId": machine_id, "at": now_ms }));
                 }
                 None => {
                     let mut table = self.lock();
                     let gone = close_where(&mut table, |row| row.owner.account_id == account_id && row.machine == machine_id && row.ends.access_ms.is_some_and(|ends| ends <= now_ms), CloseReason::new(CloseCode::Revoked, CLOSE_ACCESS_EXPIRED));
                     log_info!("tunnel streams expired machine={machine_id} account={account_id} count={gone} reason=access_expired");
                     closed += gone;
+                    self.bus.publish_text(account_id, serde_json::json!({ "t": "presence.invalidate", "machineId": machine_id, "at": now_ms }));
                 }
             }
         }

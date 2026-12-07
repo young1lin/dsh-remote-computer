@@ -6,7 +6,10 @@ the passkeys, each removable by the account after a proof, the account's own pas
 activity) and, for an administrator, Users
 (`/users`: create an account with its invitation link, delete, overwrite a password, reset a second
 factor, issue a link of either kind, make administrator)
-and Activity (`/activity`: the Hub's whole audit trail, by group, account or machine). Vite + React +
+and Activity (`/activity`: the Hub's whole audit trail, by group, account or machine). Every account
+also gets My usage (`/usage`: the live ECG of its own traffic over the Hub event bus, and its
+daily/monthly totals); an administrator's Traffic (`/traffic`) stays the cross-account REST pull.
+Vite + React +
 TypeScript; no router, no state library, and no runtime dependency beyond React and the QR code
 of the authenticator setup (`qrcode`).
 
@@ -21,7 +24,10 @@ create form asks for no password: the person sets it at the link (`src/register-
 - `pnpm install` once, then `pnpm build`: typecheck, then `dist/` (git-ignored).
 - `crates/hub/build.rs` embeds `dist/` into the Hub binary at compile time; build the app before
   the Hub. Without `dist/` the Hub embeds a placeholder page.
-- `pnpm dev`: Vite's dev server with `/api` relayed to the Hub on `http://127.0.0.1:50590`.
+- `pnpm dev`: Vite's dev server with `/api` relayed to the Hub on `http://127.0.0.1:50590`; the
+  event bus (`/api/v0/bus`) is a WebSocket and its proxy entry carries `ws: true`. The Hub's origin
+  check refuses the Vite origin unless the Hub runs with `--public-origin` matching it (e.g.
+  `http://localhost:5173`); served from the Hub's own origin, no flag is needed.
 - `pnpm test`: the pure helpers (`src/*.test.ts`) under `node --test`: the dictionaries' key and
   placeholder parity, the locale store, the theme store, the pre-paint script and the requests `api` makes
   (`api.test.ts`: the removal of a passkey by its id, the header of every mutating request) among them.

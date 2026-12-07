@@ -4,6 +4,7 @@
 import { flatten, type MessageKey } from '../en/index.ts';
 import { activity } from './activity.ts';
 import { add } from './add.ts';
+import { bus } from './bus.ts';
 import { errors } from './errors.ts';
 import { machines } from './machines.ts';
 import { prefs } from './prefs.ts';
@@ -12,7 +13,8 @@ import { security } from './security.ts';
 import { shell } from './shell.ts';
 import { signin } from './signin.ts';
 import { traffic } from './traffic.ts';
+import { usage } from './usage.ts';
 import { users } from './users.ts';
 
 /** The Chinese texts, by key: every area with every English key (flatten's type refuses a missing one). */
-export const zh: Readonly<Record<MessageKey, string>> = flatten({ errors, prefs, shell, signin, security, users, machines, add, refusal, activity, traffic });
+export const zh: Readonly<Record<MessageKey, string>> = flatten({ errors, prefs, shell, signin, security, users, machines, add, refusal, activity, traffic, usage, bus });

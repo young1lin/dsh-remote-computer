@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, joinRefusal, messageOf, type JoinTicket, type MachineDays, type MachineSummary } from '../api';
+import { getBus } from '../bus';
+import { rowToSummary, summaryFromJoined } from '../presence';
 import type { Session } from '../session';
 import { intlTag, useLocale, useT, type Locale } from '../i18n';
 import type { Transport } from '../transport';
@@ -9,8 +11,8 @@ import { LifetimeField, lifetimeLabel } from './LifetimeField';
 // The way a machine joins (owner decision of 2026-12-03 19:45: one link): the account names what it may do
 // on the machine and, optionally, a name, and the Hub answers a join ticket once (15 minutes, one use) with the
 // link for the Remote Computer plugin on that machine, for the lifetime the account chose (owner rule of
-// 2026-12-03 21:10: 7, 30, 90, 365 days or never). While the link is shown the page watches the machine list for
-// the machine that joined with it (the pending row with the ticket's joinId); its six-digit code binds the ticket
+// 2026-12-03 21:10: 7, 30, 90, 365 days or never). While the link is shown the page watches the bus presence feed
+// for the machine that joined with it (the pending row with the ticket's joinId, event-bus T10); its six-digit code binds the ticket
 // and that machine's device key (Q5 of the 2026-12-04 flow review), so it appears only then, and the plugin shows
 // the same digits only on the machine that took the ticket. The account compares and confirms or rejects. The
 // ticket lives in this page's state only: it is not logged, not stored and not put in an address bar; a link opened
@@ -70,31 +72,52 @@ export function AddMachinePage({ transport, session, onSignedOut }: { transport:
     return () => clearTimeout(timer);
   }, [copied]);
 
-  // While the link is shown, the list is read every two seconds for the machine that joined with it (owner rule of
-  // 2026-12-03 21:10): the pending row with this ticket's joinId. The looks end when it joins, the link runs out,
-  // the account answered, or the page is left.
+  const joinedRef = useRef<MachineSummary | null>(joined);
+  joinedRef.current = joined;
+
+  // While the link is shown, the bus presence topic watches for the machine that joined with it
+  // (event-bus T10, replacing the two-second list poll; owner rule of 2026-12-03 21:10): the pending
+  // row whose joinId is this ticket's. The snapshot covers a join that landed before the subscribe
+  // (or during a reconnect), the joined delta one after it. Once joined, an invalidate of that
+  // machine re-reads its row (the allowlist may have changed the code), and a rejection or removal
+  // elsewhere clears it. The watch ends when the account answered, the link ran out, or the page is left.
   useEffect(() => {
-    if (!ticket || joined || settled || over) return;
-    let cancelled = false;
-    const look = async () => {
-      if (Date.now() > ticket.expiresAt) {
-        setOver(true);
+    if (!ticket || settled || over) return;
+    return getBus().subscribe(['presence'], 'all', (delivery) => {
+      if (delivery.kind !== 'event') return;
+      const event = delivery.event;
+      const current = joinedRef.current;
+      if (current === null) {
+        if (event.t === 'machine.joined' && event.joinId === ticket.joinId) setJoined(summaryFromJoined(event));
+        else if (event.t === 'machine.row' && event.row.pending && event.row.joinId === ticket.joinId) setJoined(rowToSummary(event.row));
         return;
       }
-      try {
-        const found = await api.machines();
-        if (cancelled) return;
-        const row = found.machines.find((machine) => machine.pending && machine.joinId === ticket.joinId);
-        if (row) setJoined(row);
-      } catch {
-        // A look that failed changes nothing; the next one looks again.
+      if (event.t === 'presence.invalidate' && event.machineId === current.id) {
+        api
+          .machines()
+          .then((found) => {
+            const row = found.machines.find((machine) => machine.pending && machine.joinId === ticket.joinId);
+            if (row) setJoined(row);
+          })
+          .catch(() => {
+            // A failed re-read keeps the row the bus last gave.
+          });
+      } else if ((event.t === 'machine.rejected' || event.t === 'machine.removed' || event.t === 'machine.left') && event.machineId === current.id) {
+        setJoined(null);
       }
-    };
-    const timer = setInterval(() => void look(), 2000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
+    });
+  }, [ticket, settled, over]);
+
+  // The link's own end: one timeout at the ticket's expiry (what the poll's clock check did, once).
+  useEffect(() => {
+    if (!ticket || joined || settled || over) return;
+    const remaining = ticket.expiresAt - Date.now();
+    if (remaining <= 0) {
+      setOver(true);
+      return;
+    }
+    const timer = setTimeout(() => setOver(true), remaining);
+    return () => clearTimeout(timer);
   }, [ticket, joined, settled, over]);
 
   function reset() {

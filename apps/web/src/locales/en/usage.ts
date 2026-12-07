@@ -1,0 +1,20 @@
+// The usage page (src/pages/Usage.tsx): the account's own live ECG and its daily/monthly cards.
+export const usage = {
+  title: 'My usage',
+  intro: 'Your own traffic through the Hub: the live rate of your machines, and your daily and monthly totals.',
+  refresh: 'Refresh',
+  today: 'Today',
+  month: 'This month',
+  all_time: 'All time',
+  in: 'In',
+  out: 'Out',
+  machine: 'Machine',
+  all_machines: 'All my machines',
+  tunnel_overlay: 'Tunnel overlay',
+  live_rate: 'Live rate',
+  ecg_hint: 'Browser wire bytes per second, the last three minutes. The tunnel overlay adds the gate hop.',
+  ecg_aria: 'Live traffic chart, {machine}',
+  trend_24h: 'Last 24 hours',
+  trend_empty: 'No traffic in this window yet.',
+  empty: 'No traffic recorded yet. Open a machine through the Hub and the counters rise.',
+} as const;

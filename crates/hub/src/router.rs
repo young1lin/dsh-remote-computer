@@ -375,6 +375,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v0/whoami", get(whoami))
         .route("/api/v0/account/password", post(change_password))
         .route("/api/v0/account/activity", get(own_activity))
+        .route("/api/v0/account/traffic", get(account_traffic))
         .route("/api/v0/admin/activity", get(admin_activity))
         .route("/api/v0/admin/traffic", get(admin_traffic))
         .route("/api/v0/invitation", post(live_invitation))
@@ -408,6 +409,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v0/machines/{id}/revoke", post(machine_revoke))
         .route("/api/v0/machines/{id}/enter", get(tunnel::enter::enter))
         .route("/tunnel", get(tunnel_ws))
+        .route("/api/v0/bus", get(crate::bus_ws::bus_ws))
         // A relayed request body streams under the tunnel's credit, not under the default body
         // limit (an upload is as long as the browser sends); the web app reads no body.
         .fallback(dispatch.layer(DefaultBodyLimit::disable()))
@@ -436,7 +438,7 @@ pub(crate) fn cookie_value(headers: &HeaderMap) -> Option<String> {
 }
 
 /// The 403 of an `Origin` that is not the Hub's public origin (`origin_not_allowed`).
-fn origin_not_allowed(sent: &str, origin: &PublicOrigin) -> Response {
+pub(crate) fn origin_not_allowed(sent: &str, origin: &PublicOrigin) -> Response {
     api_error(
         StatusCode::FORBIDDEN,
         "origin_not_allowed",
@@ -469,7 +471,7 @@ fn origin_check(headers: &HeaderMap, origin: &PublicOrigin) -> Option<Response> 
     origin_allowed(headers, origin)
 }
 
-fn api_error(status: StatusCode, code: &str, message: &str, retry_after_ms: Option<u64>) -> Response {
+pub(crate) fn api_error(status: StatusCode, code: &str, message: &str, retry_after_ms: Option<u64>) -> Response {
     let mut body = json!({ "error": code, "message": message });
     if let Some(ms) = retry_after_ms {
         body["retryAfterMs"] = json!(ms);
@@ -843,6 +845,7 @@ async fn machines_join_confirm(State(state): State<AppState>, ConnectInfo(peer):
             log_info!("machine join confirmed machine={} account_id={} expires_at_ms={} gate_told={told}", confirmed.machine_id, live.account_id, confirmed.expires_at_ms.map(|ms| ms.to_string()).unwrap_or_default());
             let event = Event::new(kind::MACHINE_CONFIRMED, Actor::Account(live.account_id)).subject(live.account_id).machine(&confirmed.machine_id).ip(peer_ip(peer, &headers));
             record(&state, event.detail(json!({ "expiresAtMs": confirmed.expires_at_ms }))).await;
+            state.hub.tunnels().publish_presence(Some(accounts.pool()), &confirmed.machine_id, json!({ "t": "machine.confirmed", "machineId": confirmed.machine_id, "expiresAtMs": confirmed.expires_at_ms, "at": now })).await;
             no_store(Json(json!({ "machineId": confirmed.machine_id, "expiresAtMs": confirmed.expires_at_ms })).into_response())
         }
         Err(machine_join::ConfirmError::NotFound) => api_error(StatusCode::NOT_FOUND, "join_not_found", "No pending join of this account for that ticket or machine", None),
@@ -903,6 +906,7 @@ async fn machines_join_reject(State(state): State<AppState>, ConnectInfo(peer): 
                 event = event.machine(machine_id).announced_name(announced);
             }
             record(&state, event).await;
+            state.hub.tunnels().publish_presence_to(&[live.account_id], json!({ "t": "machine.rejected", "machineId": removed.machine_id, "at": state.hub.now_ms() }));
             no_store(Json(json!({ "machineId": removed.machine_id })).into_response())
         }
         Err(machine_join::ConfirmError::NotFound) => api_error(StatusCode::NOT_FOUND, "join_not_found", "No pending join of this account for that ticket or machine", None),
@@ -983,6 +987,7 @@ async fn machine_renew(State(state): State<AppState>, ConnectInfo(peer): Connect
             log_info!("machine access renewed machine={machine_id} account_id={} expires_at_ms={} by=web", live.account_id, expires_at_ms.map(|ms| ms.to_string()).unwrap_or_default());
             let event = Event::new(kind::ACCESS_RENEWED, Actor::Account(live.account_id)).subject(live.account_id).machine(&machine_id).ip(peer_ip(peer, &headers));
             record(&state, event.detail(json!({ "expiresAtMs": expires_at_ms }))).await;
+            state.hub.tunnels().bus().publish_text(live.account_id, json!({ "t": "presence.invalidate", "machineId": machine_id.clone(), "at": now }));
             no_store(Json(json!({ "machineId": machine_id, "expiresAtMs": expires_at_ms })).into_response())
         }
         Ok(None) => api_error(StatusCode::NOT_FOUND, "machine_not_found", "This account holds no access on the machine", None),
@@ -1021,6 +1026,7 @@ async fn machine_grant_revoke(State(state): State<AppState>, ConnectInfo(peer): 
         Ok(Some(_)) => {
             access_revoked(state.hub.tunnels(), &machine_id, live.account_id, &live.account, "web");
             record(&state, Event::new(kind::ACCESS_REVOKED, Actor::Account(live.account_id)).subject(live.account_id).machine(&machine_id).ip(peer_ip(peer, &headers))).await;
+            state.hub.tunnels().revoke_presence(&machine_id, live.account_id, state.hub.now_ms());
             no_content(None)
         }
         Ok(None) => api_error(StatusCode::NOT_FOUND, "machine_not_found", "This account holds no access to the machine", None),
@@ -1082,6 +1088,8 @@ async fn machine_revoke(State(state): State<AppState>, ConnectInfo(peer): Connec
     // The label goes with the allowlist row and the announced name with the registry: read both first.
     let label = row.as_ref().map(|row| row.label.clone());
     let announced = state.hub.tunnels().machine(&machine_id).map(|info| info.name);
+    // The audience BEFORE the leave deletes the grants: every former holder hears of it.
+    let audience = tunnel::registry::Tunnels::presence_audience(accounts.pool(), &machine_id).await;
     match machine_join::leave(accounts.pool(), &machine_id).await {
         Ok(removed) => log_info!("machine revoked machine={machine_id} allowlist_rows={} access_rows={}", removed.allowlist_rows, removed.grant_rows),
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string(), None),
@@ -1093,6 +1101,10 @@ async fn machine_revoke(State(state): State<AppState>, ConnectInfo(peer): Connec
     log_info!("machine revoked machine={machine_id} by_account={} registrar={registrar} holder={holder}", live.account_id);
     let removed = Event::new(kind::MACHINE_REMOVED, Actor::Account(live.account_id)).machine_labelled(&machine_id, label.as_deref()).announced_name(announced);
     record(&state, removed.ip(peer_ip(peer, &headers))).await;
+    state.hub.tunnels().publish_presence_to(&audience, json!({ "t": "machine.removed", "machineId": machine_id.clone(), "at": state.hub.now_ms() }));
+    for account in &audience {
+        state.hub.tunnels().bus().revoke_machine(*account, &machine_id);
+    }
     no_content(None)
 }
 
@@ -1101,7 +1113,8 @@ async fn machine_revoke(State(state): State<AppState>, ConnectInfo(peer): Connec
 /// logged and counted by [`audit::record`], and the answer stays the action's.
 pub(crate) async fn record(state: &AppState, event: Event) {
     if let Some(accounts) = state.accounts.as_ref() {
-        audit::record(accounts.pool(), state.hub.now_ms(), audit::named_by(&state.hub, event)).await;
+        let bus = state.hub.tunnels().bus();
+        audit::record(accounts.pool(), state.hub.now_ms(), audit::named_by(&state.hub, event), Some(&bus)).await;
     }
 }
 
@@ -2056,9 +2069,13 @@ async fn admin_activity(State(state): State<AppState>, headers: HeaderMap, uri: 
 /// `docs/designs/hub-traffic-2026-12-07.md`), joined with account and machine names, with
 /// per-account and per-machine rollups. `total` is the wire bytes of both hops (browser wire
 /// in/out + tunnel in/out); the original bytes show the compression saving beside it.
-async fn admin_traffic(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn admin_traffic(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
     let (accounts, _) = match admin_session(&state, &headers).await {
         Ok(resolved) => resolved,
+        Err(refusal) => return refusal,
+    };
+    let (period, tz_offset) = match traffic_query(&uri) {
+        Ok(query) => query,
         Err(refusal) => return refusal,
     };
     let account_names: HashMap<i64, String> = match accounts.list().await {
@@ -2108,7 +2125,69 @@ async fn admin_traffic(State(state): State<AppState>, headers: HeaderMap) -> Res
         })
         .collect();
     machine_rows.sort_by(|a, b| a["machineId"].as_str().unwrap_or("").cmp(b["machineId"].as_str().unwrap_or("")));
-    no_store(Json(json!({ "rows": views, "byAccount": account_rows, "byMachine": machine_rows })).into_response())
+    // Backward compatible: the rows and rollups stay; the period summary, local sums and trend
+    // are added beside them (docs/designs/hub-event-bus-2026-12-07.md, section 6, T7).
+    let aggregation = match crate::traffic_store::aggregate(accounts.pool(), None, period, tz_offset, state.hub.now_ms()).await {
+        Ok(aggregation) => aggregation,
+        Err(e) => return account_error(AccountError::Database(e.to_string()), &state.origin),
+    };
+    let mut body = json!({ "rows": views, "byAccount": account_rows, "byMachine": machine_rows });
+    if let Value::Object(fields) = serde_json::to_value(&aggregation).unwrap_or(Value::Null) {
+        for (name, value) in fields {
+            body[name] = value;
+        }
+    }
+    no_store(Json(body).into_response())
+}
+
+/// The period and tzOffset of a traffic pull route: period today|month|all (default all),
+/// tzOffset minutes east of UTC (default 0, validated). The account is never a query parameter -
+/// the member route binds it from the session, the admin route sums every account.
+fn traffic_query(uri: &Uri) -> Result<(crate::traffic_store::Period, i64), Response> {
+    let bad = |what: &str| api_error(StatusCode::BAD_REQUEST, "invalid_request", what, None);
+    let mut period = crate::traffic_store::Period::All;
+    let mut tz_offset = 0i64;
+    for pair in uri.query().unwrap_or_default().split('&').filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match name {
+            "period" => period = crate::traffic_store::Period::parse(value).ok_or_else(|| bad("period must be today, month or all"))?,
+            "tzOffset" => {
+                let minutes = value.parse::<i64>().map_err(|_| bad("tzOffset must be minutes east of UTC"))?;
+                tz_offset = crate::traffic_store::validate_tz_offset(minutes).map_err(|problem| bad(&problem))?;
+            }
+            _ => {}
+        }
+    }
+    Ok((period, tz_offset))
+}
+
+/// `GET /api/v0/account/traffic`: the signed-in account's OWN traffic - the selected period's
+/// summary, the local today/month/lifetime sums, the 24h/30d trend and its per-machine cumulative
+/// rows. The account id is bound from the session only (a forged accountId query is ignored): a
+/// member reads its own counters and nobody else's (T7, the member half of the traffic monitor).
+async fn account_traffic(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+    let (accounts, live) = match locked_session(&state, &headers).await {
+        Ok(resolved) => resolved,
+        Err(refusal) => return refusal,
+    };
+    let (period, tz_offset) = match traffic_query(&uri) {
+        Ok(query) => query,
+        Err(refusal) => return refusal,
+    };
+    let aggregation = match crate::traffic_store::aggregate(accounts.pool(), Some(live.account_id), period, tz_offset, state.hub.now_ms()).await {
+        Ok(aggregation) => aggregation,
+        Err(e) => return account_error(AccountError::Database(e.to_string()), &state.origin),
+    };
+    let machine_names = crate::machine_names::names(accounts.pool()).await.unwrap_or_default();
+    let rows: Vec<Value> = state.hub.tunnels().traffic().snapshot().into_iter().filter(|row| row.account_id == live.account_id).map(|row| {
+        let mut view = traffic_counters(row.values);
+        view["machineId"] = json!(row.machine_id);
+        view["machineName"] = json!(machine_names.get(&row.machine_id).cloned().unwrap_or_else(|| row.machine_id.clone()));
+        view
+    }).collect();
+    let mut body = serde_json::to_value(&aggregation).unwrap_or(Value::Null);
+    body["rows"] = json!(rows);
+    no_store(Json(body).into_response())
 }
 
 /// The six traffic counters and their wire total as JSON fields (shared by rows and rollups).

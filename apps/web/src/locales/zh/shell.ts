@@ -4,10 +4,11 @@ import { shell as english } from '../en/shell.ts';
 export const shell: Record<keyof typeof english, string> = {
   nav_machines: '机器',
   nav_add: '添加机器',
+  nav_usage: '我的用量',
   nav_security: '登录安全',
   nav_users: '用户',
   nav_activity: '动态',
-  nav_traffic: '流量',
+  nav_traffic: '流量（全部账号）',
   product: 'Remote Computer',
   role_admin: '管理员',
   role_member: '成员',

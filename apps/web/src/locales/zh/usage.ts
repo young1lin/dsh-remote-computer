@@ -1,0 +1,20 @@
+// 用量页（src/pages/Usage.tsx）：账号自己的实时流量图与当日/当月卡片。
+export const usage = {
+  title: '我的用量',
+  intro: '你自己通过 Hub 的流量：机器的实时速率，以及当日和当月总量。',
+  refresh: '刷新',
+  today: '今天',
+  month: '本月',
+  all_time: '全部',
+  in: '入',
+  out: '出',
+  machine: '机器',
+  all_machines: '我的全部机器',
+  tunnel_overlay: '隧道叠加',
+  live_rate: '实时速率',
+  ecg_hint: '浏览器线路的每秒字节数（最近三分钟）。隧道叠加显示 gate 那一跳。',
+  ecg_aria: '实时流量图，{machine}',
+  trend_24h: '最近 24 小时',
+  trend_empty: '这个时间段还没有流量。',
+  empty: '还没有流量记录。通过 Hub 打开一台机器，计数就会增长。',
+} as const;

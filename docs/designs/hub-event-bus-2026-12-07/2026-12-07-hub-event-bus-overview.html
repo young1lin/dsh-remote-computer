@@ -1,0 +1,1016 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="generator" content="drc-document v2">
+<title>Push live account-scoped events over one WebSocket bus, and turn traffic into a real-time ECG with daily and monthly totals</title>
+<style>
+/* drc-document design system v2 — THE single source of truth for every generated HTML.
+   Rule: build_docs.py inlines this file byte-identical as the only <style> block; pages add no CSS.
+   To restyle: edit this file, then rebuild the examples and re-run check_docs.py. Never fork.
+   Class names are fixed by templates/HTML-CONTRACT.md — extend that file first.
+   VOICE   an engineering document its owner reads in order to decide, verify or integrate
+   IDEA    paper and blue-black ink, one highlighter yellow, one marking red
+   COLOUR  white paper, navy ink, highlighter for attention, red pen for risk, tinted participants
+   TYPE    Noto Serif SC for display, Noto Sans SC for text, JetBrains Mono for code and numbers
+   LAYOUT  sticky doc-set bar, yellow hero, sticky contents on the left, one reading column */
+
+:root {
+  color-scheme: light;
+  /* paper and ink */
+  --bg: #ffffff; --pane: #f6f6f2;
+  --ink: #1a1f3d; --soft: #545a78; --faint: #6b7190;
+  --line: #d5d8e6; --line-soft: #e8eaf2; --life: #b4b8cc;
+  /* attention: highlighter yellow, red pen, link blue */
+  --field: #ffe14d; --mark: #ffe98a; --pen: #c01030;
+  --blue: #2436a8; --blue-soft: #e9edfc;
+  --solid: #1a1f3d; --onsolid: #ffffff;
+  /* participants: same meaning as v1 */
+  --server: #2f5fd0;  --server-soft: #e9effc;
+  --service: #a86400; --service-soft: #fcf0dc;
+  --queue: #18805a; --queue-soft: #e0f3ea;
+  --gateway: #0b7285;  --gateway-soft: #def2f6;
+  --client: #7646c8; --client-soft: #f0e9fb;
+  --store: #4a5568; --store-soft: #eceff3;
+  /* status */
+  --ok: #1d7f4a;  --ok-soft: #e2f3e8;
+  --warn: #a4640a; --warn-soft: #fbf0db;
+  --bad: #c03a3a; --bad-soft: #fbe7e7;
+  /* code: white panel by the reader's explicit preference */
+  --code-bg: #eef1f5; --code-panel: #ffffff; --code-ink: #000000;
+  /* type */
+  --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "Microsoft YaHei", serif;
+  --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+  /* layout */
+  --gutter: max(20px, 3.2vw); --page: 1280px; --toc-w: 236px; --measure: 46em; --bar-h: 48px;
+  --seq-row: 64px; /* minimum pitch between two messages */
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: calc(var(--bar-h) + 16px); }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15.5px/1.8 var(--sans); overflow-x: clip; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+main { min-width: 0; }
+h1, h2, h3 { font-family: var(--serif); line-height: 1.25; margin: 0; text-wrap: balance; }
+h2 { font-size: clamp(22px, 2.5vw, 29px); font-weight: 900; }
+h3 { font-size: 19px; font-weight: 700; margin: 34px 0 8px; }
+h4 { font-size: 16px; font-weight: 700; margin: 22px 0 6px; }
+h5, h6 { font-size: 14.5px; margin: 18px 0 4px; }
+p { margin: 10px 0 0; max-width: var(--measure); text-wrap: pretty; }
+ul, ol { margin: 10px 0 0; padding-left: 1.4em; }
+li { margin: 4px 0 0; }
+li > ul, li > ol { margin-top: 4px; }
+li.task { list-style: none; margin-left: -1.4em; }
+li.task input { margin: 0 7px 0 0; accent-color: var(--ink); width: 15px; height: 15px; vertical-align: -2px; }
+a { color: var(--blue); text-underline-offset: 3px; text-decoration-color: rgba(36, 54, 168, .35); }
+a:hover { text-decoration-color: currentColor; }
+strong, b { font-weight: 700; }
+mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 2px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 36px 0 0; }
+blockquote { margin: 16px 0 0; padding: 2px 0 2px 16px; border-left: 3px solid var(--line); color: var(--soft); }
+blockquote p { max-width: none; margin-top: 6px; }
+code, pre { font-family: var(--mono); }
+code { font-size: .86em; background: var(--pane); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.skip { position: absolute; left: -999px; top: 8px; z-index: 100; background: var(--solid); color: var(--onsolid); padding: 8px 14px; border-radius: 6px; text-decoration: none; }
+.skip:focus { left: 12px; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.docbar :focus-visible, .hero :focus-visible { outline-color: var(--ink); }
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; border-radius: 8px; }
+.pagebreak { display: none; }
+
+/* ---------- doc-set bar ---------- */
+.docbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 6px 20px; min-height: var(--bar-h); padding: 0 var(--gutter); background: var(--solid); color: var(--onsolid); }
+.docbar .brand { color: inherit; text-decoration: none; font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 38vw; }
+.docbar .tabs { display: flex; gap: 2px; margin-left: auto; overflow-x: auto; scrollbar-width: none; }
+.docbar .tabs::-webkit-scrollbar { display: none; }
+.docbar .tabs a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; font-size: 13.5px; line-height: 1.4; padding: 7px 12px; border-radius: 7px; white-space: nowrap; opacity: .78; }
+.docbar .tabs a:hover { background: rgba(255, 255, 255, .14); opacity: 1; }
+.docbar .tabs a[aria-current="page"] { background: var(--field); color: var(--ink); font-weight: 700; opacity: 1; }
+.docbar .tabs a i { font-style: normal; font: 600 10.5px/1.5 var(--mono); border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; opacity: .75; }
+.docbar .print { font: 600 12.5px/1.4 var(--sans); color: inherit; background: transparent; border: 1px solid rgba(255, 255, 255, .55); border-radius: 7px; padding: 7px 12px; cursor: pointer; white-space: nowrap; }
+.docbar .print:hover { background: rgba(255, 255, 255, .14); }
+
+/* ---------- hero ---------- */
+.hero { background: var(--field); border-bottom: 1px solid #e8d23a; padding: clamp(30px, 5vw, 58px) var(--gutter) clamp(26px, 4vw, 46px); }
+.hero .in { max-width: var(--page); margin: 0 auto; }
+.eyebrow { margin: 0 0 10px; font: 600 12.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); opacity: .74; }
+.hero h1 { font-size: clamp(30px, 4.2vw, 46px); font-weight: 900; line-height: 1.15; letter-spacing: .005em; max-width: 24em; }
+.hero .lead { font-size: clamp(16px, 1.5vw, 18.5px); line-height: 1.7; max-width: 46em; margin: 14px 0 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.5; padding: 3px 11px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--soft); font-variant-numeric: tabular-nums; }
+.chip b { color: var(--ink); font-weight: 600; }
+.chip.ok { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+.chip.warn { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
+.chip.bad { border-color: var(--pen); color: var(--pen); background: var(--bad-soft); }
+.chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+
+/* ---------- shell: contents + reading column ---------- */
+.shell { max-width: var(--page); margin: 0 auto; padding: 0 var(--gutter); display: grid; grid-template-columns: var(--toc-w) minmax(0, 1fr); gap: 56px; align-items: start; }
+.toc { position: sticky; top: calc(var(--bar-h) + 24px); max-height: calc(100vh - var(--bar-h) - 44px); overflow-y: auto; padding: 34px 0 40px; font-size: 13.5px; line-height: 1.5; scrollbar-width: thin; }
+.toc .t { margin: 20px 0 6px; font: 600 11.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.toc .t:first-child { margin-top: 0; }
+.toc a { display: flex; gap: 8px; align-items: baseline; color: var(--soft); text-decoration: none; padding: 6px 10px; margin: 1px 0; border-radius: 6px; border-left: 2px solid transparent; }
+.toc a .n { font: 600 11.5px/1 var(--mono); color: var(--faint); min-width: 1.6em; font-variant-numeric: tabular-nums; }
+.toc a:hover { background: var(--pane); color: var(--ink); }
+.toc a.on { background: var(--mark); color: var(--ink); font-weight: 600; border-left-color: var(--ink); }
+.toc a.on .n { color: var(--ink); }
+main { padding: 36px 0 72px; }
+/* Pages without a table of contents have main as the first grid child. */
+.shell > main:first-child { grid-column: 1 / -1; }
+.sec { margin-top: 44px; padding-top: 30px; border-top: 1px solid var(--line); scroll-margin-top: calc(var(--bar-h) + 16px); }
+main > .sec:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.sechead { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; }
+.sechead .no { flex: none; font: 700 13px/1 var(--mono); color: var(--ink); background: var(--mark); padding: 6px 8px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.sec:target > .sechead h2, h3:target { text-decoration: underline; text-decoration-color: var(--field); text-decoration-thickness: .18em; text-underline-offset: .16em; }
+h3 { scroll-margin-top: calc(var(--bar-h) + 16px); }
+.foot { border-top: 1px solid var(--line); margin-top: 40px; padding: 18px var(--gutter) 44px; display: flex; flex-wrap: wrap; gap: 6px 24px; font-size: 12.5px; line-height: 1.6; color: var(--faint); }
+.foot span:first-child { color: var(--soft); font-weight: 600; }
+
+/* ---------- tables, callouts, pills ---------- */
+.scroll { overflow-x: auto; margin: 14px 0 0; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.65; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); }
+th { font-size: 13px; color: var(--soft); font-weight: 600; white-space: nowrap; border-bottom: 2px solid var(--ink); }
+tbody tr:hover { background: #fffbe0; }
+td:first-child { font-weight: 600; }
+td code, th code { font-size: 12.5px; }
+.callout { margin: 18px 0 0; padding: 13px 18px 6px; border: 1px solid var(--line); border-left: 5px solid var(--blue); border-radius: 0 10px 10px 0; background: var(--pane); }
+.callout p { max-width: none; }
+.callout p:last-child, .callout ul:last-child, .callout ol:last-child { margin-bottom: 8px; }
+.callout .ct { margin: 0 0 4px; font-weight: 700; font-size: 14px; color: var(--blue); }
+.callout.tip { border-left-color: var(--ok); }
+.callout.tip .ct { color: var(--ok); }
+.callout.important { border-left-color: var(--ink); border-color: #ead96a; background: var(--mark); }
+.callout.important .ct { color: var(--ink); }
+.callout.warning { border-left-color: var(--pen); background: #fff6f6; }
+.callout.warning .ct { color: var(--pen); }
+.callout.caution { border: 2px solid var(--pen); border-left-width: 6px; background: #fff1f1; }
+.callout.caution .ct { color: var(--pen); }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; line-height: 1.7; padding: 0 9px; border-radius: 999px; white-space: nowrap; background: var(--pane); color: var(--soft); border: 1px solid var(--line); vertical-align: 1px; font-variant-numeric: tabular-nums; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.pill.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.pill.bad { background: var(--bad-soft); color: var(--pen); border-color: transparent; }
+.pill.mut { background: var(--pane); color: var(--faint); border-color: var(--line-soft); }
+
+/* ---------- cards, key figures, stages ---------- */
+.cols { display: grid; gap: 16px; margin: 18px 0 0; align-items: start; }
+.cols2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cols3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cols .cell { min-width: 0; }
+.cols .cell.card, .card { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 15px 18px 6px; }
+.card { padding-bottom: 14px; margin: 16px 0 0; }
+.cell.card > h4:first-child, .card > h4:first-child { margin-top: 0; font-family: var(--serif); font-size: 17px; font-weight: 700; }
+.cell.card > :last-child { margin-bottom: 8px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 18px 0 0; }
+.kpi { min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 12px; }
+.kpi b { display: block; font: 700 26px/1.2 var(--mono); color: var(--ink); letter-spacing: -.01em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.kpi span { display: block; margin-top: 6px; font-size: 12.5px; line-height: 1.55; color: var(--soft); }
+.track { list-style: none; margin: 18px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.track li { display: grid; grid-template-columns: 3.2em minmax(9em, 1fr) minmax(6em, 2fr) auto; align-items: center; gap: 6px 14px; padding: 10px 16px; margin: 0; border-top: 1px solid var(--line-soft); font-size: 14px; }
+.track li:first-child { border-top: 0; }
+.track .id { font: 700 12.5px/1 var(--mono); color: var(--soft); }
+.track .name { font-weight: 600; }
+.track .bar { display: block; height: 8px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
+.track .bar i { display: block; height: 100%; background: var(--ink); border-radius: inherit; }
+.track .count { font: 500 12.5px/1.4 var(--mono); color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.track .done .bar i { background: var(--ok); }
+.track .current { background: #fffbe0; }
+.track .current .bar i { background: var(--blue); }
+.track .later .name { color: var(--soft); font-weight: 500; }
+
+/* ---------- decisions: the reader picks, then pastes the reply back ---------- */
+.decisions { margin: 18px 0 0; display: grid; gap: 12px; }
+.decision { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--bg); }
+.decision:target { border-color: var(--ink); }
+.d-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.d-head .qno { font: 700 13px/1 var(--mono); background: var(--solid); color: var(--onsolid); padding: 6px 7px; border-radius: 4px; }
+.d-head b { font-size: 15.5px; }
+.d-head .pill { margin-left: auto; }
+.d-why { margin: 8px 0 0; color: var(--soft); font-size: 14px; max-width: none; }
+.d-opts { display: grid; gap: 6px; margin: 10px 0 0; }
+.opt { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; line-height: 1.5; }
+.opt:hover { background: var(--pane); }
+.opt input { margin: 0; flex: none; width: 16px; height: 16px; accent-color: var(--ink); }
+.opt input:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.opt .k { font: 700 12.5px/1 var(--mono); color: var(--soft); min-width: 1.2em; }
+.opt .tx { flex: 1; min-width: 0; }
+.opt.is-rec { border-color: #e2c94a; background: #fffbe0; }
+.opt .rec { font-style: normal; flex: none; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--field); color: var(--ink); }
+.opt.is-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.opt.is-pick { border-color: var(--ok); background: var(--ok-soft); }
+.decision.is-decided { background: var(--pane); }
+.decision.is-decided .opt:not(.is-pick) { opacity: .62; }
+.d-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.d-hint { font-size: 13px; color: var(--soft); }
+.btn { font: 600 13.5px/1.4 var(--sans); padding: 8px 14px; border-radius: 8px; border: 1.5px solid var(--ink); background: var(--ink); color: var(--onsolid); cursor: pointer; }
+.btn:hover { background: var(--blue); border-color: var(--blue); }
+.btn.ghost { background: transparent; color: var(--ink); }
+.btn.ghost:hover { background: var(--pane); color: var(--ink); }
+.btn.is-done { background: var(--ok); border-color: var(--ok); color: var(--onsolid); }
+
+/* ---------- acceptance scenarios ---------- */
+.scns { display: grid; gap: 10px; margin: 18px 0 0; }
+.scn { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.scn:target { border-color: var(--ink); }
+.scn summary, .ev summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; cursor: pointer; font-size: 14.5px; line-height: 1.5; }
+.scn summary::before, .ev summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 2px 0 4px; border: solid var(--ink); border-width: 0 2px 2px 0; padding: 2.5px; transform: rotate(-45deg); transition: transform .15s; }
+.scn[open] summary::before, .ev[open] summary::before { transform: rotate(45deg); }
+.scn summary:hover, .ev summary:hover { background: var(--pane); }
+.scn summary b { flex: none; font: 700 12.5px/1 var(--mono); background: var(--mark); padding: 5px 6px; border-radius: 4px; }
+.scn summary span:nth-child(2) { flex: 1; min-width: 0; font-weight: 600; }
+.scn-body { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 6px 16px; margin: 0; padding: 4px 16px 14px 39px; font-size: 14px; line-height: 1.7; }
+.scn-body dt { color: var(--soft); font-weight: 600; }
+.scn-body dd { margin: 0; }
+.scn-body dd p, .scn-body dd ul, .scn-body dd ol { margin-top: 0; max-width: none; }
+
+/* ---------- numbered steps ---------- */
+.steps { list-style: none; margin: 18px 0 0; padding: 0; }
+.step { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); gap: 14px; padding: 12px 0; margin: 0; border-top: 1px solid var(--line-soft); }
+.step:first-child { border-top: 0; padding-top: 0; }
+.step:last-child { padding-bottom: 0; }
+.step .no { font: 900 30px/1 var(--serif); color: var(--ink); text-align: center; padding-top: 3px; font-variant-numeric: tabular-nums; }
+.step.is-done .no { color: var(--ok); }
+.step.is-plan .no { color: var(--faint); }
+.step.is-blocked .no { color: var(--pen); }
+.step .sb { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.step .sb b { order: 0; font-size: 15.5px; }
+.step .sb .loc, .step .sb .pill { order: 1; }
+.step .sb .loc { font-size: 12px; background: var(--blue-soft); }
+.step .sb p { order: 2; flex-basis: 100%; margin-top: 1px; font-size: 14px; color: var(--soft); max-width: none; }
+
+/* ---------- code: white panel, green fields, values coloured by type ---------- */
+.code { position: relative; margin: 16px 0 0; }
+.code::before { content: attr(data-lang); position: absolute; top: -1px; right: 14px; z-index: 1; font: 600 10.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); background: var(--code-panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 4px 4px 0 0; padding: 5px 6px 4px; }
+.code .copy { position: absolute; top: 8px; right: 8px; z-index: 2; font: 600 12px/1 var(--sans); padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--code-panel); color: var(--soft); cursor: pointer; opacity: 0; transition: opacity .12s, color .12s; }
+.code:hover .copy, .code .copy:focus-visible, .code .copy.is-done { opacity: 1; }
+.code .copy:hover { color: var(--ink); border-color: var(--ink); }
+.code .copy.is-done { color: var(--ok); border-color: var(--ok); }
+pre { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--code-panel); color: var(--code-ink); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.7; tab-size: 2; }
+pre code { display: block; padding: 0; background: none; border-radius: 0; font-size: inherit; line-height: inherit; color: inherit; overflow-wrap: inherit; }
+pre .token.property { color: #008000; font-weight: 600; }
+pre .token.string { color: #a31515; }
+pre .token.number { color: #1750eb; }
+pre .token.keyword { color: #000080; font-weight: 600; }
+pre .token.boolean { color: #7a3e9d; font-weight: 700; }
+pre .token.null { color: #6b7280; font-style: italic; font-weight: 400; }
+pre .token.function, pre .token.builtin, pre .token.class-name { color: #000080; font-weight: 600; }
+pre .token.parameter, pre .token.variable, pre .token.constant { color: #660e7a; }
+pre .token.operator, pre .token.punctuation { color: var(--code-ink); }
+pre .token.comment { color: #808080; font-style: italic; }
+pre .json-indent { background: repeating-linear-gradient(to right, #dfe4ea 0, #dfe4ea 1px, transparent 1px, transparent 2ch); }
+pre .token.punctuation.json-depth-0 { color: #475569; font-weight: 700; }
+pre .token.punctuation.json-depth-1 { color: #2563eb; font-weight: 700; }
+pre .token.punctuation.json-depth-2 { color: #b45309; font-weight: 700; }
+
+/* ---------- evidence: a claim with its verdict and the lines that prove it ---------- */
+.ev { margin: 10px 0 0; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.ev summary { font-size: 14px; }
+.ev .t { flex: 1; min-width: 0; font-weight: 600; }
+.ev .loc { flex: none; font-size: 12px; white-space: nowrap; }
+.ev .v { flex: none; font-size: 12px; font-weight: 700; padding: 1px 9px; border-radius: 999px; white-space: nowrap; background: var(--pane); color: var(--soft); }
+.dot { flex: none; width: 9px; height: 9px; margin-left: 4px; border-radius: 50%; border: 2px solid var(--faint); }
+.dot.holds { background: var(--ok); border-color: var(--ok); }
+.v.holds { background: var(--ok-soft); color: var(--ok); }
+.dot.partly { background: var(--warn-soft); border-color: var(--warn); }
+.v.partly { background: var(--warn-soft); color: var(--warn); }
+.dot.broken { background: var(--pen); border-color: var(--pen); }
+.v.broken { background: var(--bad-soft); color: var(--pen); }
+.dot.unchecked { border-style: dashed; }
+.dot.planned { border: 2px dotted var(--blue); }
+.v.planned { background: var(--blue-soft); color: var(--blue); }
+pre.src { border: 0; border-top: 1px solid var(--line); border-radius: 0 0 9px 9px; padding: 10px 0; background: var(--code-panel); white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+pre.src .ln { display: block; min-height: 1.7em; padding-right: 14px; }
+pre.src .ln > i { font-style: normal; display: inline-block; width: 3.6em; padding-right: 1.2em; margin-right: 1.2em; text-align: right; color: var(--faint); border-right: 1px solid var(--line-soft); user-select: none; }
+pre.src .ln.hit { background: #fff3a8; box-shadow: inset 4px 0 0 var(--field); }
+
+/* ---------- sequence diagrams: drawn by the grid, arrows are pseudo-elements ---------- */
+.figure { margin: 20px 0 0; }
+.figure figcaption { margin: 10px 0 0; text-align: center; font-size: 13px; color: var(--soft); }
+.figure svg { display: block; max-width: 100%; height: auto; font-family: var(--sans); }
+.seq figcaption { margin: 0 0 8px; text-align: left; font-size: 14px; font-weight: 600; color: var(--ink); }
+.seq figcaption b { font: 700 12.5px/1 var(--mono); background: var(--mark); color: var(--ink); padding: 5px 6px; border-radius: 4px; margin-right: 8px; vertical-align: 1px; }
+.seq .scroll { margin-top: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.seq-body { position: relative; min-width: calc(var(--n) * 150px + 40px); padding: 18px 20px 22px; }
+.actors { position: relative; z-index: 2; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+.actor { justify-self: center; max-width: calc(100% - 10px); min-width: 5.5em; text-align: center; font-size: 13px; font-weight: 700; line-height: 1.35; padding: 7px 12px; background: var(--pane); border: 1.5px solid var(--ink); border-radius: 8px; overflow-wrap: anywhere; }
+.actor.client { border-color: var(--client); background: var(--client-soft); }
+.actor.v3s { border-color: var(--server); background: var(--server-soft); }
+.actor.service { border-color: var(--service); background: var(--service-soft); }
+.actor.gateway { border-color: var(--gateway); background: var(--gateway-soft); }
+.actor.db { border-color: var(--store); background: var(--store-soft); }
+.actor.queue { border-color: var(--queue); background: var(--queue-soft); }
+.stage { position: relative; margin-top: 12px; padding-bottom: 14px; }
+.life { position: absolute; z-index: 0; top: 0; bottom: 0; left: calc((var(--i) + .5) / var(--n) * 100%); border-left: 1.5px dashed var(--life); transform: translateX(-.75px); }
+.life::before { content: ""; position: absolute; top: -3px; left: -4.25px; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
+.xrow { position: relative; z-index: 1; min-height: var(--seq-row); }
+.xrow.tall { min-height: 92px; }
+.msg { position: absolute; bottom: 22px; height: 0; left: calc((var(--x0) + .5) / var(--n) * 100%); width: calc(var(--w) / var(--n) * 100%); border-top: 1.6px solid var(--ink); }
+.msg::after { content: ""; position: absolute; top: -5.3px; right: -1px; border: 4.5px solid transparent; border-left: 9px solid var(--ink); border-right: 0; }
+.msg.ret { border-top-style: dashed; }
+.msg.open::after { top: -6.3px; right: -2px; border: 0; width: 10px; height: 10px; border-top: 1.6px solid var(--ink); border-right: 1.6px solid var(--ink); transform: rotate(45deg); background: transparent; }
+.msg.rtl::after { right: auto; left: -1px; border-left: 0; border-right: 9px solid var(--ink); }
+.msg.rtl.open::after { left: -2px; transform: rotate(-135deg); }
+.msg.new { border-top-color: var(--blue); }
+.msg.new::after { border-left-color: var(--blue); }
+.msg.new.rtl::after { border-right-color: var(--blue); }
+.msg.new.open::after { border-color: var(--blue); }
+.lbl { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: max-content; max-width: min(calc(100% + 9em), 24em); padding: 0 7px; border-radius: 4px; background: var(--bg); font-size: 12.5px; line-height: 1.5; text-align: center; }
+.lbl .no { font: 700 11px/1 var(--mono); background: var(--solid); color: var(--onsolid); padding: 3px 5px; border-radius: 3px; margin-right: 5px; vertical-align: 1px; font-variant-numeric: tabular-nums; }
+.msg.new .lbl .no { background: var(--blue); }
+.msg.edge-l .lbl { left: 0; transform: none; text-align: left; }
+.msg.edge-r .lbl { left: auto; right: 0; transform: none; text-align: right; }
+.msg.edge-l.edge-r .lbl { left: 50%; right: auto; transform: translateX(-50%); text-align: center; }
+.msg.self { width: 52px; height: 22px; border: 1.6px solid var(--ink); border-left: 0; border-radius: 0 9px 9px 0; }
+.msg.self::after { top: auto; right: auto; bottom: -5.5px; left: -5.5px; border: 4.5px solid transparent; border-right: 9px solid var(--ink); border-left: 0; }
+.msg.self.ret { border-right-style: dashed; border-bottom-style: dashed; }
+.msg.self.new { border-color: var(--blue); border-left: 0; }
+.msg.self.new::after { border-right-color: var(--blue); }
+.msg.self.open::after { bottom: -7px; left: -5px; border: 0; width: 9px; height: 9px; border-top: 1.6px solid var(--ink); border-left: 1.6px solid var(--ink); transform: rotate(-45deg); }
+.msg.self.new.open::after { border-color: var(--blue); }
+.msg.self .lbl { left: 50%; right: auto; bottom: calc(100% + 3px); transform: translateX(-50%); max-width: 16em; text-align: center; }
+.msg.self.edge-r .lbl { left: auto; right: 0; transform: none; text-align: right; }
+.xnote { position: absolute; bottom: 21px; left: calc((var(--x0) + (var(--w) - 1) / 2 + .5) / var(--n) * 100%); transform: translateX(-50%); width: max-content; max-width: calc((var(--w) - 1) / var(--n) * 100% + 10em); }
+.xnote > span { display: block; font-size: 12.5px; line-height: 1.5; text-align: center; background: var(--mark); border: 1px solid #e6d36a; border-radius: 6px; padding: 4px 10px; }
+.xnote.side.l { transform: translateX(calc(-100% - 1.2em)); max-width: 14em; }
+.xnote.side.r { transform: translateX(1.2em); max-width: 14em; }
+/* Negative side margins cancel the frame border so rows keep the stage's coordinate system at any nesting depth. */
+.xframe { position: relative; z-index: 1; margin: 8px -1.2px 0; border: 1.2px solid var(--ink); border-radius: 8px; padding: 16px 0 2px; }
+.xtab { position: absolute; top: 0; left: -1.2px; transform: translateY(-58%); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.4; padding: 3px 12px 3px 10px; background: var(--ink); color: var(--onsolid); border-radius: 7px 0 7px 0; }
+.xtab b, .xdiv b { font-family: var(--mono); font-weight: 700; margin-right: 6px; opacity: .85; }
+.xdiv { position: relative; margin-top: 2px; padding: 4px 10px 4px 32px; font-size: 12px; font-weight: 600; line-height: 1.5; border-top: 1.2px dashed var(--ink); background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(26, 31, 61, .05) 6px 12px); }
+.xdiv::before { content: ""; position: absolute; left: 10px; top: -4.6px; width: 7px; height: 7px; background: var(--bg); border: 1.2px solid var(--ink); transform: rotate(45deg); }
+.legend { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 16px 0 0; font-size: 13px; color: var(--soft); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.lg { position: relative; display: inline-block; width: 44px; height: 0; border-top: 1.6px solid var(--ink); }
+.lg.dash { border-top-style: dashed; }
+.lg.new { border-top-color: var(--blue); }
+.lg::after { content: ""; position: absolute; top: -5.3px; right: -1px; border: 4.5px solid transparent; border-left: 9px solid var(--ink); border-right: 0; }
+.lg.new::after { border-left-color: var(--blue); }
+.lg.open::after { top: -6.3px; border: 0; width: 10px; height: 10px; border-top: 1.6px solid var(--ink); border-right: 1.6px solid var(--ink); transform: rotate(45deg); }
+.legend .no { font: 700 11px/1 var(--mono); background: var(--solid); color: var(--onsolid); padding: 3px 5px; border-radius: 3px; }
+
+/* ---------- narrow screens ---------- */
+@media (max-width: 1040px) {
+  .shell { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .toc { display: none; }
+  main { padding-top: 28px; }
+}
+@media (max-width: 720px) {
+  body { font-size: 15px; }
+  /* Two rows: brand and print on top, every tab visible below without scrolling. */
+  :root { --bar-h: 85px; }
+  .docbar { flex-wrap: wrap; gap: 4px 12px; padding-top: 7px; padding-bottom: 7px; }
+  .docbar .brand { max-width: none; flex: 1; min-width: 0; }
+  .docbar .tabs { order: 3; flex: 1 0 100%; margin-left: 0; }
+  .cols2, .cols3 { grid-template-columns: minmax(0, 1fr); }
+  .kpis { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+  .track li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .track .name { flex: 1; }
+  .track .count { order: 3; }
+  .track .bar { order: 4; flex-basis: 100%; }
+  .scn-body { grid-template-columns: minmax(0, 1fr); padding-left: 16px; gap: 2px 0; }
+  .scn-body dd { margin-bottom: 6px; }
+  .step { grid-template-columns: 2em minmax(0, 1fr); gap: 10px; }
+  .step .no { font-size: 24px; }
+  .seq-body { padding: 14px 12px 18px; }
+  th, td { padding-right: 12px; }
+  /* Tables with three or more columns scroll sideways instead of squeezing cells to a few characters. */
+  .scroll table:has(th:nth-child(3)) { min-width: 30em; }
+  /* The verdict and location badges drop to a second line instead of squeezing the title. */
+  .ev summary { flex-wrap: wrap; row-gap: 4px; }
+  .ev .t { flex: 1 1 55%; }
+  .ev .v { margin-left: auto; }
+  .ev .loc { white-space: normal; overflow-wrap: anywhere; }
+  /* The always-visible copy button gets its own strip above the code, next to the language tag. */
+  .code .copy { opacity: 1; }
+  .code pre { padding-top: 48px; }
+  .code::before { top: 12px; right: 62px; border-bottom: 1px solid var(--line); border-radius: 4px; }
+}
+
+/* ---------- print: paper output without interactive parts ---------- */
+@page { margin: 14mm; }
+@media print {
+  html { scroll-behavior: auto; }
+  body { font-size: 10.5pt; line-height: 1.55; background: #fff; color: #000; }
+  .no-print, .docbar, .toc, .skip, .copy, .d-foot { display: none !important; }
+  .shell { display: block; padding: 0; max-width: none; }
+  main { padding: 0; }
+  .hero { background: #fff; border-bottom: 2px solid #000; padding: 0 0 10pt; }
+  .hero h1 { font-size: 24pt; }
+  .sec { margin-top: 18pt; padding-top: 12pt; }
+  .kpi, .card, .callout, .scn, .ev, .figure, .track, .step, tr, .decision, .cols { break-inside: avoid; }
+  .scroll, pre { overflow: visible; }
+  .seq-body { min-width: 0; padding: 8pt 0 4pt; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 8.5pt; color: #555; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body class="ds-overview">
+<a class="skip" href="#main">Skip to main content</a>
+<header class="docbar">
+  <a class="brand" href="2026-12-07-hub-event-bus-overview.html">Push live account-scoped events over one WebSocket bus, and turn traffic into a real-time ECG with daily and monthly totals</a>
+  <nav class="tabs" aria-label="Document set">
+    <a href="2026-12-07-hub-event-bus-overview.html" aria-current="page">Overview</a>
+    <a href="2026-12-07-hub-event-bus-sequence.html">Sequence</a>
+    <a href="2026-12-07-hub-event-bus-frontend.md" class="md">Frontend integration<i>md</i></a>
+  </nav>
+  <button class="print no-print" type="button" data-print>Print / PDF</button>
+</header>
+<header class="hero" id="top">
+  <div class="in">
+    <p class="eyebrow">DRC · Requirements Overview</p>
+    <h1>Push live account-scoped events over one WebSocket bus, and turn traffic into a real-time ECG with daily and monthly totals</h1>
+    <p class="lead">Design draft v2 for the Hub web app, revised after a five-agent review - an account-level event bus (presence, own traffic, own activity), a live traffic ECG, hourly buckets for daily/monthly totals, and an admin cross-account monitor that stays REST pull. Pending owner approval; not implemented.</p>
+    <div class="chips">
+      <span class="chip">Design draft v2 · Reviewed, pending approval, not implemented</span>
+      <span class="chip">Rust</span>
+      <span class="chip">TypeScript</span>
+      <span class="chip">WebSocket</span>
+      <span class="chip">account-scoped</span>
+      <span class="chip warn">not implemented</span>
+    </div>
+  </div>
+</header>
+<div class="shell">
+  <aside class="toc">
+    <p class="t">Contents</p>
+    <a href="#summary"><span class="n">1</span>One-page conclusion</a>
+    <a href="#gaps"><span class="n">2</span>Requirements and gaps</a>
+    <a href="#flow"><span class="n">3</span>Main flow</a>
+    <a href="#decisions"><span class="n">4</span>For you to decide</a>
+    <a href="#scenarios"><span class="n">5</span>Degradation and boundaries</a>
+    <a href="#code-examples"><span class="n">6</span>Interface summary and code</a>
+    <a href="#status"><span class="n">7</span>Status and to-dos</a>
+    <p class="t">Document set</p>
+    <a href="2026-12-07-hub-event-bus-sequence.html">Sequence</a>
+    <a href="2026-12-07-hub-event-bus-frontend.md">Frontend integration</a>
+  </aside>
+  <main id="main">
+<div class="intro">
+<p>Document set: <a href="2026-12-07-hub-event-bus-sequence.html#flow">Sequence</a> · <a href="2026-12-07-hub-event-bus-frontend.md#api-scope">Frontend integration</a>. The full source of truth is the design Markdown <code>hub-event-bus-2026-12-07.md</code> under docs/designs/ (section 14 records the review adjudication); this overview is the reading entry and summarizes it rather than copying it. Everything here is planned, not executed.</p>
+</div>
+<section class="sec" id="summary">
+  <div class="sechead"><span class="no">01</span><h2>One-page conclusion</h2></div>
+<p>The Hub web app learns live state by polling today: the admin Traffic page every 10s and the Add-a-machine page every 2s while a join link is shown; the machines list itself refetches only on mount and after actions (no interval). This design adds one account-scoped WebSocket bus, lazily connected, that pushes live events, a real-time traffic ECG of the account's own traffic, and hourly buckets giving daily/monthly totals and a trend. The admin cross-account monitor stays REST pull (owner decision D4); a new member own-traffic pull route feeds the account page's cards.</p>
+<div class="kpis">
+<div class="kpi"><b>1</b><span>WebSocket bus carries every live topic (presence, traffic, activity), scoped to one account, lazily connected</span></div>
+<div class="kpi"><b>26 B</b><span>binary traffic sample (kind + slot + ts + wire in/out + tunnel in/out); ~4x frugaler than minimal JSON</span></div>
+<div class="kpi"><b>0005</b><span>additive hourly-bucket migration; daily/monthly/trend aggregated from hourly within 90 days</span></div>
+<div class="kpi"><b>0</b><span>cross-account bytes pushed over the bus: admin cross-account stays REST pull</span></div>
+</div>
+<div class="cols cols3">
+<div class="cell card">
+<h4>What to do</h4>
+<ul>
+<li>One WS bus <code>/api/v0/bus</code>, account-scoped, subscribe-with-filters, lazy connect on first subscribe.</li>
+<li>Topics: presence (my machines), traffic (my own rates), activity (my own records).</li>
+<li>Live ECG of my own traffic; hourly buckets → daily/monthly + 24h/30d trend.</li>
+<li>Frugal: compact deltas, idle-silent, hidden-pause; retire the Traffic 10s and Add 2s polls.</li>
+</ul>
+</div>
+<div class="cell card">
+<h4>What not to do</h4>
+<ul>
+<li>No cross-account push, even for an admin (D4); admin cross-account is REST pull.</li>
+<li>No change to the relay, the wire identifiers, or migrations 0001–0004.</li>
+<li>No WebRTC/STUN/TURN/MCP, no separate daemon; the bus lives in the Hub.</li>
+<li>No chart dependency; the ECG is hand-drawn canvas under the CSP 'self'; no DOM test harness.</li>
+</ul>
+</div>
+<div class="cell card">
+<h4>Why this trade-off</h4>
+<ul>
+<li>A bus needs a client uplink (subscribe/filter), which is where WebSocket beats SSE.</li>
+<li>Per-account channels make authorization structural, not a filter that could leak.</li>
+<li>Push + lazy connect + idle-silent + hidden-pause beats the Traffic 10s and Add 2s polls (D7).</li>
+<li>The event sources already exist (registry online/offline, audit scoping).</li>
+</ul>
+</div>
+</div>
+</section>
+<section class="sec" id="gaps">
+  <div class="sechead"><span class="no">02</span><h2>Requirements and gaps</h2></div>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Requirement</th>
+<th>Current state</th>
+<th>Conclusion</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Real-time in/out speed ECG</td>
+<td>Traffic page shows lifetime totals only, 10s poll</td>
+<td>Add a 1s sampler + bus traffic topic + canvas ECG</td>
+<td>Account-scoped (own traffic)</td>
+</tr>
+<tr>
+<td>Daily / monthly totals</td>
+<td>Cumulative counters only, no time dimension</td>
+<td>Hourly buckets (0005) + SQL aggregation</td>
+<td>Whole-hour tz offsets exact; 90-day window</td>
+</tr>
+<tr>
+<td>Live machine presence</td>
+<td>Add page polls 2s; machines list refetches on actions</td>
+<td>Bus presence topic from registry online/offline</td>
+<td>Scope = what GET /machines returns</td>
+</tr>
+<tr>
+<td>Member own daily/monthly</td>
+<td>No member traffic route exists</td>
+<td>New GET /api/v0/account/traffic (locked_session)</td>
+<td>account_id from session only</td>
+</tr>
+<tr>
+<td>Admin cross-account monitor</td>
+<td>REST <code>/admin/traffic</code></td>
+<td>Keep REST pull, extend period/trend</td>
+<td>Never pushed (D4)</td>
+</tr>
+<tr>
+<td>Bandwidth</td>
+<td>Traffic 10s + Add 2s polls</td>
+<td>One lazily-connected filtered socket, idle-silent, hidden-pause</td>
+<td>D7 hard priority</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section class="sec" id="flow">
+  <div class="sechead"><span class="no">03</span><h2>Main flow</h2></div>
+<ol class="steps">
+<li class="step is-plan"><span class="no">1</span><div class="sb"><b>Connect and authorize</b>
+<p>on first subscribe the browser opens <code>/api/v0/bus</code>; the Hub runs <code>locked_session</code> (cookie, Origin present-and-equal, second factor), then upgrades. <a href="2026-12-07-hub-event-bus-sequence.html#flow">Sequence</a></p>
+<span class="pill warn">Planned</span></div></li>
+<li class="step is-plan"><span class="no">2</span><div class="sb"><b>Subscribe with filters</b>
+<p>the client subscribes (topic, machine-filter) keys; the Hub authorizes each server-side and sends a snapshot first, then deltas. <a href="2026-12-07-hub-event-bus-sequence.html#flow">Subscribe</a></p>
+<span class="pill warn">Planned</span></div></li>
+<li class="step is-plan"><span class="no">3</span><div class="sb"><b>Push deltas</b>
+<p>the sampler publishes traffic rates each second; the registry publishes presence; audit publishes activity. Per-account channels fan out only the account's own events. <a href="2026-12-07-hub-event-bus-sequence.html#traffic">Traffic</a></p>
+<span class="pill warn">Planned</span></div></li>
+<li class="step is-plan"><span class="no">4</span><div class="sb"><b>Render</b>
+<p>the ECG scrolls the traffic samples; the machines list and Add page flip presence live; RecentActivity prepends activity; the admin monitor pulls its cross-account aggregate separately. <a href="2026-12-07-hub-event-bus-sequence.html#admin-pull">Admin pull</a></p>
+<span class="pill warn">Planned</span></div></li>
+</ol>
+<p>The bus does not change admission, the second factor, the tickets or the access; it reuses <code>locked_session</code> and the same own-account scoping the audit trail already applies (<code>crates/hub/src/audit.rs:345</code>), minus admin-actor/subject-other records and with the same IP masking.</p>
+</section>
+<section class="sec" id="decisions">
+  <div class="sechead"><span class="no">04</span><h2>For you to decide</h2></div>
+<div class="decisions" data-decisions>
+  <div class="decision is-decided" id="q1">
+    <div class="d-head"><span class="qno">Q1</span><b>Bus authorization scope</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">One rule, no cross-account leak</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q1" value="a" disabled checked><span class="k">a</span><span class="tx">Account-level; admin own-account only, cross-account REST pull</span></label>
+      <label class="opt"><input type="radio" name="q1" value="b" disabled><span class="k">b</span><span class="tx">Admin gets cross-account push too</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q2">
+    <div class="d-head"><span class="qno">Q2</span><b>Subscription model</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">Bandwidth + the uplink that justifies WS</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q2" value="a" disabled checked><span class="k">a</span><span class="tx">Client subscribe with topic+filter</span></label>
+      <label class="opt"><input type="radio" name="q2" value="b" disabled><span class="k">b</span><span class="tx">Server pushes all authorized events, client filters</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q3">
+    <div class="d-head"><span class="qno">Q3</span><b>Phasing</b><span class="pill ok">Decided b</span></div>
+    <p class="d-why">Owner asked for the whole design at once</p>
+    <div class="d-opts">
+      <label class="opt"><input type="radio" name="q3" value="a" disabled><span class="k">a</span><span class="tx">Phase traffic first, presence later</span></label>
+      <label class="opt is-pick"><input type="radio" name="q3" value="b" disabled checked><span class="k">b</span><span class="tx">No phasing, design everything now</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q4">
+    <div class="d-head"><span class="qno">Q4</span><b>Live ECG vs admin monitor UX</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">D4 makes the push ECG account-scoped</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q4" value="a" disabled checked><span class="k">a</span><span class="tx">Account live ECG on /usage + admin cross-account pull on /traffic</span></label>
+      <label class="opt"><input type="radio" name="q4" value="b" disabled><span class="k">b</span><span class="tx">Also a pull-derived cross-account ECG on /traffic</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q5">
+    <div class="d-head"><span class="qno">Q5</span><b>Where the account ECG lives</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">New nav surface vs reuse</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q5" value="a" disabled checked><span class="k">a</span><span class="tx">New /usage page + sidebar row</span></label>
+      <label class="opt"><input type="radio" name="q5" value="b" disabled><span class="k">b</span><span class="tx">Fold the ECG into the Machines page</span></label>
+    </div>
+  </div>
+  <div class="decision is-decided" id="q6">
+    <div class="d-head"><span class="qno">Q6</span><b>Activity topic consumer</b><span class="pill ok">Decided a</span></div>
+    <p class="d-why">A member feed already exists (RecentActivity)</p>
+    <div class="d-opts">
+      <label class="opt is-pick"><input type="radio" name="q6" value="a" disabled checked><span class="k">a</span><span class="tx">A member own-activity feed consuming the bus activity topic</span></label>
+      <label class="opt"><input type="radio" name="q6" value="b" disabled><span class="k">b</span><span class="tx">Drop the activity topic for now</span></label>
+    </div>
+  </div>
+</div>
+</section>
+<section class="sec" id="scenarios">
+  <div class="sechead"><span class="no">05</span><h2>Degradation and boundaries</h2></div>
+<div class="scns">
+  <details class="scn" id="case-c1" open>
+    <summary><b>C1</b><span>No PostgreSQL</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>Hub without DRC_PG_URL</dd>
+      <dt>Steps</dt><dd>open the bus</dd>
+      <dt>Expected checks</dt><dd>bus + admin/member traffic refuse 503 (no accounts → no session); counters/sampler in memory; no crash</dd>
+    </dl>
+  </details>
+  <details class="scn" id="case-c2">
+    <summary><b>C2</b><span>Session ends</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>signed-in, bus open</dd>
+      <dt>Steps</dt><dd>TTL passes, logout, disable or factor-off</dd>
+      <dt>Expected checks</dt><dd>bus closes ≤5s (kick_session immediate); reconnect 401/403 terminal → login</dd>
+    </dl>
+  </details>
+  <details class="scn" id="case-c3">
+    <summary><b>C3</b><span>Grant revoked (1 of 2)</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>account holds two grants, bus open</dd>
+      <dt>Steps</dt><dd>admin/command revokes one</dd>
+      <dt>Expected checks</dt><dd>bus stays open; that machine's presence ends + invalidate; other machine's samples continue</dd>
+    </dl>
+  </details>
+  <details class="scn" id="case-c4">
+    <summary><b>C4</b><span>Tab hidden / bfcache</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>bus open, ECG running</dd>
+      <dt>Steps</dt><dd>switch tab away and back</dd>
+      <dt>Expected checks</dt><dd>WS closed while hidden (zero bytes); reopened on visible/pageshow + resync</dd>
+    </dl>
+  </details>
+  <details class="scn" id="case-c5">
+    <summary><b>C5</b><span>Slow consumer</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>a browser stops reading</dd>
+      <dt>Steps</dt><dd>producers keep publishing</dd>
+      <dt>Expected checks</dt><dd>Lagged or outbound-full → resync; producers never block; no permanent stale presence</dd>
+    </dl>
+  </details>
+  <details class="scn" id="case-c6">
+    <summary><b>C6</b><span>Forged account / foreign machine</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>member bus open</dd>
+      <dt>Steps</dt><dd>forged accountId field or a foreign machine id</dd>
+      <dt>Expected checks</dt><dd>refused with a code; no leak; admin bus still own-account only</dd>
+    </dl>
+  </details>
+  <details class="scn" id="case-c7">
+    <summary><b>C7</b><span>CSWSH</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>upgrade from a foreign or missing Origin</dd>
+      <dt>Steps</dt><dd>open the WS</dd>
+      <dt>Expected checks</dt><dd>Origin refused (close/403); no events</dd>
+    </dl>
+  </details>
+  <details class="scn" id="case-c8">
+    <summary><b>C8</b><span>Machine offline</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>machine online, ECG running</dd>
+      <dt>Steps</dt><dd>gate disconnects</dd>
+      <dt>Expected checks</dt><dd>machine.offline pushed; that machine's rate → 0</dd>
+    </dl>
+  </details>
+  <details class="scn" id="case-c9">
+    <summary><b>C9</b><span>Peer vanishes</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>half-open TCP after a phone sleeps</dd>
+      <dt>Steps</dt><dd>no close frame</dd>
+      <dt>Expected checks</dt><dd>pong deadline reclaims the connection ≤~60s</dd>
+    </dl>
+  </details>
+  <details class="scn" id="case-c10">
+    <summary><b>C10</b><span>Reconnect storm</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>K clients reconnect after a restart</dd>
+      <dt>Steps</dt><dd>capped backoff + jitter</dd>
+      <dt>Expected checks</dt><dd>server responsive; bounded accept rate</dd>
+    </dl>
+  </details>
+  <details class="scn" id="case-c11">
+    <summary><b>C11</b><span>Activity push gap</span><span class="pill warn">Not executed</span></summary>
+    <dl class="scn-body">
+      <dt>Preconditions</dt><dd>CLI revoke / expiry sweep / renewal</dd>
+      <dt>Steps</dt><dd>record written off the in-process hook</dd>
+      <dt>Expected checks</dt><dd>not pushed; appears on the next REST resync</dd>
+    </dl>
+  </details>
+</div>
+</section>
+<section class="sec" id="code-examples">
+  <div class="sechead"><span class="no">06</span><h2>Interface summary and code</h2></div>
+<div class="scroll">
+<table>
+<thead>
+<tr>
+<th>Logical interface</th>
+<th>Preconditions</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/v0/bus</code> (WS)</td>
+<td>locked_session + Origin present-and-equal</td>
+<td>an account-scoped event stream</td>
+</tr>
+<tr>
+<td><code>subscribe {topics, machine}</code></td>
+<td>authorized per (topic, machine) key</td>
+<td>snapshot.begin/end, then deltas</td>
+</tr>
+<tr>
+<td><code>GET /api/v0/account/traffic?period&amp;tzOffset</code></td>
+<td>locked_session</td>
+<td>own daily/monthly + trend (pull)</td>
+</tr>
+<tr>
+<td><code>GET /api/v0/admin/traffic?period&amp;tzOffset</code></td>
+<td>admin_session</td>
+<td>rows + rollups + daily/monthly + trend (pull)</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Subscribe uplink and a traffic sample (proposed, not integration-tested):</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ "op": "subscribe", "id": "s1", "topics": ["traffic", "presence"], "machine": "all" }
+</code></pre><button class="copy no-print" type="button" data-copy>Copy</button></div>
+<div class="code" data-lang="json"><pre><code class="language-json">{ "t": "subscribed", "id": "s1", "topics": ["traffic", "presence"], "slots": { "dsh-abc": 1 } }
+</code></pre><button class="copy no-print" type="button" data-copy>Copy</button></div>
+<div class="code" data-lang="text"><pre><code class="language-text">traffic.sample (binary, 26 B, little-endian):
+  [u8 kind][u8 machine-slot][u64 ts_ms][u32 wire_in][u32 wire_out][u32 tunnel_in][u32 tunnel_out]
+presence (text JSON): { "t": "machine.online", "machineId": "dsh-abc", "name": "Office", "at": 1733578902123 }
+</code></pre><button class="copy no-print" type="button" data-copy>Copy</button></div>
+<p>Admin pull query (proposed):</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl -b "&lt;session cookie&gt;" "https://&lt;hub&gt;/api/v0/admin/traffic?period=month&amp;tzOffset=480"
+</code></pre><button class="copy no-print" type="button" data-copy>Copy</button></div>
+<p>No token, cookie or private header appears in an event, a log line or an answer beyond the session cookie the browser already holds; only the token hash is held after upgrade.</p>
+</section>
+<section class="sec" id="status">
+  <div class="sechead"><span class="no">07</span><h2>Status and to-dos</h2></div>
+<ol class="track">
+<li class="later"><b class="id">T1</b><span class="name">Buckets persistence (0005)</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T2</b><span class="name">Traffic sampler</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T3</b><span class="name">Bus core</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T4</b><span class="name">Bus WS handler</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T5</b><span class="name">Presence producer</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T6</b><span class="name">Activity producer</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T7</b><span class="name">Pull routes (admin + member)</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T8</b><span class="name">Web bus client</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T9</b><span class="name">ECG + Usage page</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T10</b><span class="name">Presence live (machines + Add)</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T11</b><span class="name">Admin Traffic pull + RecentActivity live</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+<li class="later"><b class="id">T12</b><span class="name">Gates, review, record, commit</span><span class="bar"><i style="width:0%"></i></span><span class="count">0%</span></li>
+</ol>
+<p>All scenarios are not executed; compiling this set and checking its links prove only the document tooling. Five review agents (security, protocol, frontend, persistence, verification) reviewed v1; every finding was adjudicated against the source and the design revised (section 14 of the design Markdown). Open points Q4–Q6 are decided (a/a/a). The full design is <code>hub-event-bus-2026-12-07.md</code> under docs/designs/.</p>
+</section>
+  </main>
+</div>
+<footer class="foot">
+  <span>Push live account-scoped events over one WebSocket bus, and turn traffic into a real-time ECG with daily and monthly totals</span><span>Last checked 2026-12-07</span><span>Source file 2026-12-07-hub-event-bus-overview.src.md</span>
+</footer>
+<script>
+/* drc-document shared behaviour v2 — build_docs.py inlines this file byte-identical, once per page.
+   Progressive enhancement only: without JS every page stays complete and readable.
+   1. contents: mark the section in view
+   2. print: the toolbar button, and open every <details> while printing
+   3. code: copy buttons
+   4. decisions: remember the reader's picks and build a reply to paste back into the chat
+   Pages are permanently light: nothing here reads or writes a theme preference. */
+(function () {
+  'use strict';
+  var doc = document;
+  function all(selector, root) { return Array.prototype.slice.call((root || doc).querySelectorAll(selector)); }
+  function remember(key, value) {
+    try {
+      if (value === undefined) { return window.localStorage.getItem(key); }
+      if (value === null) { window.localStorage.removeItem(key); } else { window.localStorage.setItem(key, value); }
+    } catch (e) { return null; }
+  }
+
+  /* 1. contents */
+  var links = all('.toc a[href^="#"]');
+  var byId = {};
+  links.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+  var sections = all('main section.sec[id]').filter(function (s) { return byId[s.id]; });
+  var current = null;
+  function mark(link) {
+    if (!link || link === current) { return; }
+    links.forEach(function (a) { a.classList.remove('on'); });
+    link.classList.add('on');
+    current = link;
+  }
+  /* A short last section cannot scroll up into the band, so the end of the page counts as in view. */
+  function atPageEnd() {
+    return window.pageYOffset > 0 && window.innerHeight + window.pageYOffset >= doc.documentElement.scrollHeight - 8;
+  }
+  function markInView(entries) {
+    var last = sections[sections.length - 1];
+    if (atPageEnd() && last) { mark(byId[last.id]); return; }
+    entries.forEach(function (entry) {
+      if (entry.isIntersecting && byId[entry.target.id]) { mark(byId[entry.target.id]); }
+    });
+  }
+  if ('IntersectionObserver' in window && links.length) {
+    var observer = new IntersectionObserver(markInView, { rootMargin: '-10% 0px -70% 0px' });
+    sections.forEach(function (s) { observer.observe(s); });
+    var timer = 0;
+    window.addEventListener('scroll', function () {
+      if (timer) { return; }
+      timer = window.setTimeout(function () { timer = 0; if (atPageEnd()) { markInView([]); } }, 80);
+    }, { passive: true });
+  }
+
+  /* 2. print */
+  var openedForPrint = [];
+  all('[data-print]').forEach(function (button) {
+    button.addEventListener('click', function () { window.print(); });
+  });
+  window.addEventListener('beforeprint', function () {
+    openedForPrint = all('details:not([open])');
+    openedForPrint.forEach(function (d) { d.open = true; });
+  });
+  window.addEventListener('afterprint', function () {
+    openedForPrint.forEach(function (d) { d.open = false; });
+    openedForPrint = [];
+  });
+
+  /* 3. code */
+  function flash(button, text) {
+    var previous = button.textContent;
+    button.textContent = text;
+    button.classList.add('is-done');
+    window.setTimeout(function () { button.textContent = previous; button.classList.remove('is-done'); }, 1400);
+  }
+  function copyText(text, done, fail) {
+    function fallback() {
+      var area = doc.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      doc.body.appendChild(area);
+      area.select();
+      var ok = false;
+      try { ok = doc.execCommand('copy'); } catch (e) { ok = false; }
+      doc.body.removeChild(area);
+      if (ok) { done(); } else { fail(); }
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else { fallback(); }
+  }
+  all('[data-copy]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var box = button.parentNode;
+      var code = box ? box.querySelector('pre > code') : null;
+      copyText(code ? code.textContent : '', function () { flash(button, 'Copied'); }, function () { flash(button, 'Copy failed'); });
+    });
+  });
+
+  /* 4. decisions */
+  all('[data-decisions]').forEach(function (group) {
+    var boxes = all('input[type=radio]', group).filter(function (b) { return !b.disabled; });
+    if (!boxes.length) { return; }
+    var owner = group.closest ? group.closest('[id]') : null;
+    var key = 'drcdoc-decisions:' + location.pathname + '#' + (owner ? owner.id : 'page');
+    var names = [];
+    boxes.forEach(function (b) { if (names.indexOf(b.name) < 0) { names.push(b.name); } });
+    var hint = group.querySelector('.d-hint');
+    function paint() {
+      all('label.opt', group).forEach(function (label) {
+        var input = label.querySelector('input');
+        label.classList.toggle('is-on', !!(input && input.checked));
+      });
+    }
+    function restore() {
+      var saved = {};
+      try { saved = JSON.parse(remember(key) || '{}') || {}; } catch (e) { saved = {}; }
+      boxes.forEach(function (b) { b.checked = String(saved[b.name] || '') === b.value; });
+      paint();
+    }
+    function save() {
+      var data = {};
+      boxes.forEach(function (b) { if (b.checked) { data[b.name] = b.value; } });
+      remember(key, JSON.stringify(data));
+    }
+    function isRecommended(b) {
+      var label = b.parentNode;
+      return !!(label && label.classList && label.classList.contains('is-rec'));
+    }
+    restore();
+    group.addEventListener('change', function () {
+      paint();
+      save();
+      if (hint) { hint.textContent = 'Your picks are saved; copy the reply and paste it back into the chat.'; }
+    });
+    var copy = group.querySelector('[data-copy-decisions]');
+    if (copy) {
+      copy.addEventListener('click', function () {
+        var lines = [];
+        var everyQuestionHasRecommendation = names.every(function (name) {
+          return boxes.some(function (b) { return b.name === name && isRecommended(b); });
+        });
+        names.forEach(function (name) {
+          boxes.forEach(function (b) {
+            if (b.name !== name || !b.checked) { return; }
+            var label = b.parentNode;
+            var text = label ? label.querySelector('.tx') : null;
+            lines.push(name.toUpperCase() + ' (' + b.value + ') ' + (text ? text.textContent : ''));
+          });
+        });
+        var reply = lines.length ? lines.join('; ') : (everyQuestionHasRecommendation ? 'All as recommended.' : '(nothing selected yet)');
+        copyText(reply, function () { flash(copy, 'Reply copied'); }, function () { flash(copy, 'Copy failed'); });
+      });
+    }
+    var reset = group.querySelector('[data-reset-decisions]');
+    if (reset) {
+      reset.addEventListener('click', function () {
+        boxes.forEach(function (b) { b.checked = false; });
+        remember(key, null);
+        paint();
+        if (hint) { hint.textContent = 'Selection cleared; questions without a pick follow the recommendation.'; }
+      });
+    }
+  });
+})();
+</script>
+<script>
+/* drc-document offline code highlighting: Prism 1.30.0, core + JSON + Bash.
+   Upstream: https://github.com/PrismJS/prism/tree/v1.30.0
+   Vendored components below are unmodified; no autoloader or network assets.
+
+MIT LICENSE
+
+Copyright (c) 2012 Lea Verou
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+*/
+var Prism = { manual: true, disableWorkerMessageHandler: true };
+var _self="undefined"!=typeof window?window:"undefined"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope?self:{},Prism=function(e){var n=/(?:^|\s)lang(?:uage)?-([\w-]+)(?=\s|$)/i,t=0,r={},a={manual:e.Prism&&e.Prism.manual,disableWorkerMessageHandler:e.Prism&&e.Prism.disableWorkerMessageHandler,util:{encode:function e(n){return n instanceof i?new i(n.type,e(n.content),n.alias):Array.isArray(n)?n.map(e):n.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\u00a0/g," ")},type:function(e){return Object.prototype.toString.call(e).slice(8,-1)},objId:function(e){return e.__id||Object.defineProperty(e,"__id",{value:++t}),e.__id},clone:function e(n,t){var r,i;switch(t=t||{},a.util.type(n)){case"Object":if(i=a.util.objId(n),t[i])return t[i];for(var l in r={},t[i]=r,n)n.hasOwnProperty(l)&&(r[l]=e(n[l],t));return r;case"Array":return i=a.util.objId(n),t[i]?t[i]:(r=[],t[i]=r,n.forEach((function(n,a){r[a]=e(n,t)})),r);default:return n}},getLanguage:function(e){for(;e;){var t=n.exec(e.className);if(t)return t[1].toLowerCase();e=e.parentElement}return"none"},setLanguage:function(e,t){e.className=e.className.replace(RegExp(n,"gi"),""),e.classList.add("language-"+t)},currentScript:function(){if("undefined"==typeof document)return null;if(document.currentScript&&"SCRIPT"===document.currentScript.tagName)return document.currentScript;try{throw new Error}catch(r){var e=(/at [^(\r\n]*\((.*):[^:]+:[^:]+\)$/i.exec(r.stack)||[])[1];if(e){var n=document.getElementsByTagName("script");for(var t in n)if(n[t].src==e)return n[t]}return null}},isActive:function(e,n,t){for(var r="no-"+n;e;){var a=e.classList;if(a.contains(n))return!0;if(a.contains(r))return!1;e=e.parentElement}return!!t}},languages:{plain:r,plaintext:r,text:r,txt:r,extend:function(e,n){var t=a.util.clone(a.languages[e]);for(var r in n)t[r]=n[r];return t},insertBefore:function(e,n,t,r){var i=(r=r||a.languages)[e],l={};for(var o in i)if(i.hasOwnProperty(o)){if(o==n)for(var s in t)t.hasOwnProperty(s)&&(l[s]=t[s]);t.hasOwnProperty(o)||(l[o]=i[o])}var u=r[e];return r[e]=l,a.languages.DFS(a.languages,(function(n,t){t===u&&n!=e&&(this[n]=l)})),l},DFS:function e(n,t,r,i){i=i||{};var l=a.util.objId;for(var o in n)if(n.hasOwnProperty(o)){t.call(n,o,n[o],r||o);var s=n[o],u=a.util.type(s);"Object"!==u||i[l(s)]?"Array"!==u||i[l(s)]||(i[l(s)]=!0,e(s,t,o,i)):(i[l(s)]=!0,e(s,t,null,i))}}},plugins:{},highlightAll:function(e,n){a.highlightAllUnder(document,e,n)},highlightAllUnder:function(e,n,t){var r={callback:t,container:e,selector:'code[class*="language-"], [class*="language-"] code, code[class*="lang-"], [class*="lang-"] code'};a.hooks.run("before-highlightall",r),r.elements=Array.prototype.slice.apply(r.container.querySelectorAll(r.selector)),a.hooks.run("before-all-elements-highlight",r);for(var i,l=0;i=r.elements[l++];)a.highlightElement(i,!0===n,r.callback)},highlightElement:function(n,t,r){var i=a.util.getLanguage(n),l=a.languages[i];a.util.setLanguage(n,i);var o=n.parentElement;o&&"pre"===o.nodeName.toLowerCase()&&a.util.setLanguage(o,i);var s={element:n,language:i,grammar:l,code:n.textContent};function u(e){s.highlightedCode=e,a.hooks.run("before-insert",s),s.element.innerHTML=s.highlightedCode,a.hooks.run("after-highlight",s),a.hooks.run("complete",s),r&&r.call(s.element)}if(a.hooks.run("before-sanity-check",s),(o=s.element.parentElement)&&"pre"===o.nodeName.toLowerCase()&&!o.hasAttribute("tabindex")&&o.setAttribute("tabindex","0"),!s.code)return a.hooks.run("complete",s),void(r&&r.call(s.element));if(a.hooks.run("before-highlight",s),s.grammar)if(t&&e.Worker){var c=new Worker(a.filename);c.onmessage=function(e){u(e.data)},c.postMessage(JSON.stringify({language:s.language,code:s.code,immediateClose:!0}))}else u(a.highlight(s.code,s.grammar,s.language));else u(a.util.encode(s.code))},highlight:function(e,n,t){var r={code:e,grammar:n,language:t};if(a.hooks.run("before-tokenize",r),!r.grammar)throw new Error('The language "'+r.language+'" has no grammar.');return r.tokens=a.tokenize(r.code,r.grammar),a.hooks.run("after-tokenize",r),i.stringify(a.util.encode(r.tokens),r.language)},tokenize:function(e,n){var t=n.rest;if(t){for(var r in t)n[r]=t[r];delete n.rest}var a=new s;return u(a,a.head,e),o(e,a,n,a.head,0),function(e){for(var n=[],t=e.head.next;t!==e.tail;)n.push(t.value),t=t.next;return n}(a)},hooks:{all:{},add:function(e,n){var t=a.hooks.all;t[e]=t[e]||[],t[e].push(n)},run:function(e,n){var t=a.hooks.all[e];if(t&&t.length)for(var r,i=0;r=t[i++];)r(n)}},Token:i};function i(e,n,t,r){this.type=e,this.content=n,this.alias=t,this.length=0|(r||"").length}function l(e,n,t,r){e.lastIndex=n;var a=e.exec(t);if(a&&r&&a[1]){var i=a[1].length;a.index+=i,a[0]=a[0].slice(i)}return a}function o(e,n,t,r,s,g){for(var f in t)if(t.hasOwnProperty(f)&&t[f]){var h=t[f];h=Array.isArray(h)?h:[h];for(var d=0;d<h.length;++d){if(g&&g.cause==f+","+d)return;var v=h[d],p=v.inside,m=!!v.lookbehind,y=!!v.greedy,k=v.alias;if(y&&!v.pattern.global){var x=v.pattern.toString().match(/[imsuy]*$/)[0];v.pattern=RegExp(v.pattern.source,x+"g")}for(var b=v.pattern||v,w=r.next,A=s;w!==n.tail&&!(g&&A>=g.reach);A+=w.value.length,w=w.next){var P=w.value;if(n.length>e.length)return;if(!(P instanceof i)){var E,S=1;if(y){if(!(E=l(b,A,e,m))||E.index>=e.length)break;var L=E.index,O=E.index+E[0].length,C=A;for(C+=w.value.length;L>=C;)C+=(w=w.next).value.length;if(A=C-=w.value.length,w.value instanceof i)continue;for(var j=w;j!==n.tail&&(C<O||"string"==typeof j.value);j=j.next)S++,C+=j.value.length;S--,P=e.slice(A,C),E.index-=A}else if(!(E=l(b,0,P,m)))continue;L=E.index;var N=E[0],_=P.slice(0,L),M=P.slice(L+N.length),W=A+P.length;g&&W>g.reach&&(g.reach=W);var I=w.prev;if(_&&(I=u(n,I,_),A+=_.length),c(n,I,S),w=u(n,I,new i(f,p?a.tokenize(N,p):N,k,N)),M&&u(n,w,M),S>1){var T={cause:f+","+d,reach:W};o(e,n,t,w.prev,A,T),g&&T.reach>g.reach&&(g.reach=T.reach)}}}}}}function s(){var e={value:null,prev:null,next:null},n={value:null,prev:e,next:null};e.next=n,this.head=e,this.tail=n,this.length=0}function u(e,n,t){var r=n.next,a={value:t,prev:n,next:r};return n.next=a,r.prev=a,e.length++,a}function c(e,n,t){for(var r=n.next,a=0;a<t&&r!==e.tail;a++)r=r.next;n.next=r,r.prev=n,e.length-=a}if(e.Prism=a,i.stringify=function e(n,t){if("string"==typeof n)return n;if(Array.isArray(n)){var r="";return n.forEach((function(n){r+=e(n,t)})),r}var i={type:n.type,content:e(n.content,t),tag:"span",classes:["token",n.type],attributes:{},language:t},l=n.alias;l&&(Array.isArray(l)?Array.prototype.push.apply(i.classes,l):i.classes.push(l)),a.hooks.run("wrap",i);var o="";for(var s in i.attributes)o+=" "+s+'="'+(i.attributes[s]||"").replace(/"/g,"&quot;")+'"';return"<"+i.tag+' class="'+i.classes.join(" ")+'"'+o+">"+i.content+"</"+i.tag+">"},!e.document)return e.addEventListener?(a.disableWorkerMessageHandler||e.addEventListener("message",(function(n){var t=JSON.parse(n.data),r=t.language,i=t.code,l=t.immediateClose;e.postMessage(a.highlight(i,a.languages[r],r)),l&&e.close()}),!1),a):a;var g=a.util.currentScript();function f(){a.manual||a.highlightAll()}if(g&&(a.filename=g.src,g.hasAttribute("data-manual")&&(a.manual=!0)),!a.manual){var h=document.readyState;"loading"===h||"interactive"===h&&g&&g.defer?document.addEventListener("DOMContentLoaded",f):window.requestAnimationFrame?window.requestAnimationFrame(f):window.setTimeout(f,16)}return a}(_self);"undefined"!=typeof module&&module.exports&&(module.exports=Prism),"undefined"!=typeof global&&(global.Prism=Prism);
+Prism.languages.json={property:{pattern:/(^|[^\\])"(?:\\.|[^\\"\r\n])*"(?=\s*:)/,lookbehind:!0,greedy:!0},string:{pattern:/(^|[^\\])"(?:\\.|[^\\"\r\n])*"(?!\s*:)/,lookbehind:!0,greedy:!0},comment:{pattern:/\/\/.*|\/\*[\s\S]*?(?:\*\/|$)/,greedy:!0},number:/-?\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/i,punctuation:/[{}[\],]/,operator:/:/,boolean:/\b(?:false|true)\b/,null:{pattern:/\bnull\b/,alias:"keyword"}},Prism.languages.webmanifest=Prism.languages.json;
+!function(e){var t="\\b(?:BASH|BASHOPTS|BASH_ALIASES|BASH_ARGC|BASH_ARGV|BASH_CMDS|BASH_COMPLETION_COMPAT_DIR|BASH_LINENO|BASH_REMATCH|BASH_SOURCE|BASH_VERSINFO|BASH_VERSION|COLORTERM|COLUMNS|COMP_WORDBREAKS|DBUS_SESSION_BUS_ADDRESS|DEFAULTS_PATH|DESKTOP_SESSION|DIRSTACK|DISPLAY|EUID|GDMSESSION|GDM_LANG|GNOME_KEYRING_CONTROL|GNOME_KEYRING_PID|GPG_AGENT_INFO|GROUPS|HISTCONTROL|HISTFILE|HISTFILESIZE|HISTSIZE|HOME|HOSTNAME|HOSTTYPE|IFS|INSTANCE|JOB|LANG|LANGUAGE|LC_ADDRESS|LC_ALL|LC_IDENTIFICATION|LC_MEASUREMENT|LC_MONETARY|LC_NAME|LC_NUMERIC|LC_PAPER|LC_TELEPHONE|LC_TIME|LESSCLOSE|LESSOPEN|LINES|LOGNAME|LS_COLORS|MACHTYPE|MAILCHECK|MANDATORY_PATH|NO_AT_BRIDGE|OLDPWD|OPTERR|OPTIND|ORBIT_SOCKETDIR|OSTYPE|PAPERSIZE|PATH|PIPESTATUS|PPID|PS1|PS2|PS3|PS4|PWD|RANDOM|REPLY|SECONDS|SELINUX_INIT|SESSION|SESSIONTYPE|SESSION_MANAGER|SHELL|SHELLOPTS|SHLVL|SSH_AUTH_SOCK|TERM|UID|UPSTART_EVENTS|UPSTART_INSTANCE|UPSTART_JOB|UPSTART_SESSION|USER|WINDOWID|XAUTHORITY|XDG_CONFIG_DIRS|XDG_CURRENT_DESKTOP|XDG_DATA_DIRS|XDG_GREETER_DATA_DIR|XDG_MENU_PREFIX|XDG_RUNTIME_DIR|XDG_SEAT|XDG_SEAT_PATH|XDG_SESSION_DESKTOP|XDG_SESSION_ID|XDG_SESSION_PATH|XDG_SESSION_TYPE|XDG_VTNR|XMODIFIERS)\\b",a={pattern:/(^(["']?)\w+\2)[ \t]+\S.*/,lookbehind:!0,alias:"punctuation",inside:null},n={bash:a,environment:{pattern:RegExp("\\$"+t),alias:"constant"},variable:[{pattern:/\$?\(\([\s\S]+?\)\)/,greedy:!0,inside:{variable:[{pattern:/(^\$\(\([\s\S]+)\)\)/,lookbehind:!0},/^\$\(\(/],number:/\b0x[\dA-Fa-f]+\b|(?:\b\d+(?:\.\d*)?|\B\.\d+)(?:[Ee]-?\d+)?/,operator:/--|\+\+|\*\*=?|<<=?|>>=?|&&|\|\||[=!+\-*/%<>^&|]=?|[?~:]/,punctuation:/\(\(?|\)\)?|,|;/}},{pattern:/\$\((?:\([^)]+\)|[^()])+\)|`[^`]+`/,greedy:!0,inside:{variable:/^\$\(|^`|\)$|`$/}},{pattern:/\$\{[^}]+\}/,greedy:!0,inside:{operator:/:[-=?+]?|[!\/]|##?|%%?|\^\^?|,,?/,punctuation:/[\[\]]/,environment:{pattern:RegExp("(\\{)"+t),lookbehind:!0,alias:"constant"}}},/\$(?:\w+|[#?*!@$])/],entity:/\\(?:[abceEfnrtv\\"]|O?[0-7]{1,3}|U[0-9a-fA-F]{8}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{1,2})/};e.languages.bash={shebang:{pattern:/^#!\s*\/.*/,alias:"important"},comment:{pattern:/(^|[^"{\\$])#.*/,lookbehind:!0},"function-name":[{pattern:/(\bfunction\s+)[\w-]+(?=(?:\s*\(?:\s*\))?\s*\{)/,lookbehind:!0,alias:"function"},{pattern:/\b[\w-]+(?=\s*\(\s*\)\s*\{)/,alias:"function"}],"for-or-select":{pattern:/(\b(?:for|select)\s+)\w+(?=\s+in\s)/,alias:"variable",lookbehind:!0},"assign-left":{pattern:/(^|[\s;|&]|[<>]\()\w+(?:\.\w+)*(?=\+?=)/,inside:{environment:{pattern:RegExp("(^|[\\s;|&]|[<>]\\()"+t),lookbehind:!0,alias:"constant"}},alias:"variable",lookbehind:!0},parameter:{pattern:/(^|\s)-{1,2}(?:\w+:[+-]?)?\w+(?:\.\w+)*(?=[=\s]|$)/,alias:"variable",lookbehind:!0},string:[{pattern:/((?:^|[^<])<<-?\s*)(\w+)\s[\s\S]*?(?:\r?\n|\r)\2/,lookbehind:!0,greedy:!0,inside:n},{pattern:/((?:^|[^<])<<-?\s*)(["'])(\w+)\2\s[\s\S]*?(?:\r?\n|\r)\3/,lookbehind:!0,greedy:!0,inside:{bash:a}},{pattern:/(^|[^\\](?:\\\\)*)"(?:\\[\s\S]|\$\([^)]+\)|\$(?!\()|`[^`]+`|[^"\\`$])*"/,lookbehind:!0,greedy:!0,inside:n},{pattern:/(^|[^$\\])'[^']*'/,lookbehind:!0,greedy:!0},{pattern:/\$'(?:[^'\\]|\\[\s\S])*'/,greedy:!0,inside:{entity:n.entity}}],environment:{pattern:RegExp("\\$?"+t),alias:"constant"},variable:n.variable,function:{pattern:/(^|[\s;|&]|[<>]\()(?:add|apropos|apt|apt-cache|apt-get|aptitude|aspell|automysqlbackup|awk|basename|bash|bc|bconsole|bg|bzip2|cal|cargo|cat|cfdisk|chgrp|chkconfig|chmod|chown|chroot|cksum|clear|cmp|column|comm|composer|cp|cron|crontab|csplit|curl|cut|date|dc|dd|ddrescue|debootstrap|df|diff|diff3|dig|dir|dircolors|dirname|dirs|dmesg|docker|docker-compose|du|egrep|eject|env|ethtool|expand|expect|expr|fdformat|fdisk|fg|fgrep|file|find|fmt|fold|format|free|fsck|ftp|fuser|gawk|git|gparted|grep|groupadd|groupdel|groupmod|groups|grub-mkconfig|gzip|halt|head|hg|history|host|hostname|htop|iconv|id|ifconfig|ifdown|ifup|import|install|ip|java|jobs|join|kill|killall|less|link|ln|locate|logname|logrotate|look|lpc|lpr|lprint|lprintd|lprintq|lprm|ls|lsof|lynx|make|man|mc|mdadm|mkconfig|mkdir|mke2fs|mkfifo|mkfs|mkisofs|mknod|mkswap|mmv|more|most|mount|mtools|mtr|mutt|mv|nano|nc|netstat|nice|nl|node|nohup|notify-send|npm|nslookup|op|open|parted|passwd|paste|pathchk|ping|pkill|pnpm|podman|podman-compose|popd|pr|printcap|printenv|ps|pushd|pv|quota|quotacheck|quotactl|ram|rar|rcp|reboot|remsync|rename|renice|rev|rm|rmdir|rpm|rsync|scp|screen|sdiff|sed|sendmail|seq|service|sftp|sh|shellcheck|shuf|shutdown|sleep|slocate|sort|split|ssh|stat|strace|su|sudo|sum|suspend|swapon|sync|sysctl|tac|tail|tar|tee|time|timeout|top|touch|tr|traceroute|tsort|tty|umount|uname|unexpand|uniq|units|unrar|unshar|unzip|update-grub|uptime|useradd|userdel|usermod|users|uudecode|uuencode|v|vcpkg|vdir|vi|vim|virsh|vmstat|wait|watch|wc|wget|whereis|which|who|whoami|write|xargs|xdg-open|yarn|yes|zenity|zip|zsh|zypper)(?=$|[)\s;|&])/,lookbehind:!0},keyword:{pattern:/(^|[\s;|&]|[<>]\()(?:case|do|done|elif|else|esac|fi|for|function|if|in|select|then|until|while)(?=$|[)\s;|&])/,lookbehind:!0},builtin:{pattern:/(^|[\s;|&]|[<>]\()(?:\.|:|alias|bind|break|builtin|caller|cd|command|continue|declare|echo|enable|eval|exec|exit|export|getopts|hash|help|let|local|logout|mapfile|printf|pwd|read|readarray|readonly|return|set|shift|shopt|source|test|times|trap|type|typeset|ulimit|umask|unalias|unset)(?=$|[)\s;|&])/,lookbehind:!0,alias:"class-name"},boolean:{pattern:/(^|[\s;|&]|[<>]\()(?:false|true)(?=$|[)\s;|&])/,lookbehind:!0},"file-descriptor":{pattern:/\B&\d\b/,alias:"important"},operator:{pattern:/\d?<>|>\||\+=|=[=~]?|!=?|<<[<-]?|[&\d]?>>|\d[<>]&?|[<>][&=]?|&[>&]?|\|[&|]?/,inside:{"file-descriptor":{pattern:/^\d/,alias:"important"}}},punctuation:/\$?\(\(?|\)\)?|\.\.|[{}[\];\\]/,number:{pattern:/(^|\s)(?:[1-9]\d*|0)(?:[.,]\d+)?\b/,lookbehind:!0}},a.inside=e.languages.bash;for(var s=["comment","function-name","for-or-select","assign-left","parameter","string","environment","function","keyword","builtin","boolean","file-descriptor","operator","punctuation","number"],o=n.variable[1].inside,i=0;i<s.length;i++)o[s[i]]=e.languages.bash[s[i]];e.languages.sh=e.languages.bash,e.languages.shell=e.languages.bash}(Prism);
+
+(function () {
+  // Run synchronously at the end of the document; only block code is highlighted.
+  Prism.languages.curl = Prism.languages.bash;
+  Prism.hooks.add("before-insert", function (env) {
+    if (env.language !== "json") return;
+    // Decorate leading whitespace without parsing or rewriting JSON values.
+    env.highlightedCode = env.highlightedCode.replace(/(^|\n)([ \t]+)/g, '$1<span class="json-indent">$2</span>');
+  });
+  Prism.hooks.add("after-highlight", function (env) {
+    if (env.language !== "json") return;
+    var depth = 0;
+    env.element.querySelectorAll(".token.punctuation").forEach(function (token) {
+      var text = token.textContent;
+      if (text.length !== 1 || "{}[]".indexOf(text) === -1) return;
+      var closing = text === "}" || text === "]";
+      if (closing) depth = Math.max(0, depth - 1);
+      token.classList.add("json-bracket", "json-depth-" + (depth % 3));
+      if (!closing) depth += 1;
+    });
+  });
+  if (typeof document === "undefined") return;
+  document.querySelectorAll("pre > code").forEach(function (code) {
+    var language = Prism.util.getLanguage(code);
+    if (["json", "bash", "sh", "shell", "curl"].indexOf(language) !== -1) {
+      Prism.highlightElement(code, false);
+    }
+  });
+})();
+</script>
+</body>
+</html>
