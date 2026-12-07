@@ -1,6 +1,6 @@
 # Hub Traffic Accounting (2026-12-07)
 
-Status: implemented and verified locally; the design is [hub-traffic-2026-12-07](../designs/hub-traffic-2026-12-07.md).
+Status: implemented, verified locally, and deployed to the test Hub as v0.1.5; the design is [hub-traffic-2026-12-07](../designs/hub-traffic-2026-12-07.md).
 
 ## What changed
 
