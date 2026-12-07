@@ -289,7 +289,9 @@ export class BusClient {
     key.listeners.delete(listener);
     if (key.listeners.size > 0) return;
     this.keys.delete(id);
-    if (this.state === 'live' && this.socket !== null && key.acked) {
+    // Unsubscribe a key the server may already hold: acked, or still awaiting its ack (a quick
+    // subscribe/unsubscribe, e.g. a dev double-mount, must not orphan the server subscription).
+    if (this.state === 'live' && this.socket !== null && (key.acked || key.pendingId !== null)) {
       this.idCounter += 1;
       this.socket.send(unsubscribeOp('u' + this.idCounter, [key.topic], key.machine));
     }

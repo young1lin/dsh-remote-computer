@@ -392,6 +392,19 @@ test('an error envelope with the subscribe id reaches that subscriber with its c
   r.client.dispose();
 });
 
+test('a quick unsubscribe before the ack still tells the server (no orphan subscription)', () => {
+  const r = rig();
+  const off = r.listen(['presence']);
+  const socket = r.last();
+  socket.open();
+  assert.equal(socket.ops().filter((o) => o.t === 'subscribe').length, 1);
+  off();
+  assert.equal(socket.ops().filter((o) => o.t === 'unsubscribe').length, 1, 'the pending key is unsubscribed');
+  r.clock.advance(5000);
+  assert.equal(socket.closeCount, 1, 'the grace still closes the idle socket');
+  r.client.dispose();
+});
+
 test('unknown or malformed frames are dropped without a throw', () => {
   const r = rig();
   r.listen(['presence']);
