@@ -1112,7 +1112,8 @@ async fn machine_revoke(State(state): State<AppState>, ConnectInfo(peer): Connec
 /// logged and counted by [`audit::record`], and the answer stays the action's.
 pub(crate) async fn record(state: &AppState, event: Event) {
     if let Some(accounts) = state.accounts.as_ref() {
-        audit::record(accounts.pool(), state.hub.now_ms(), audit::named_by(&state.hub, event)).await;
+        let bus = state.hub.tunnels().bus();
+        audit::record(accounts.pool(), state.hub.now_ms(), audit::named_by(&state.hub, event), Some(&bus)).await;
     }
 }
 

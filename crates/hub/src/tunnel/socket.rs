@@ -402,7 +402,8 @@ async fn join_before_admission(hub: &Hub, conn_id: proto::ConnId, frame: &Value,
 /// nothing without the account store.
 async fn record(hub: &Hub, event: Event) {
     if let Some(pool) = hub.store().pool() {
-        audit::record(pool, hub.now_ms(), audit::named_by(hub, event)).await;
+        let bus = hub.tunnels().bus();
+        audit::record(pool, hub.now_ms(), audit::named_by(hub, event), Some(&bus)).await;
     }
 }
 

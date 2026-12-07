@@ -57,6 +57,7 @@ use base64::Engine;
 use bytes::Bytes;
 use dsh_remote_hub::{
     accounts::{Accounts, PasswordPolicy},
+    audit::{self, kind, Actor, Event},
     conn::{ConnConfig, SESSION_HELLO_REFUSED},
     dotenv,
     hub::{Admission, Hub, CLOSE_ADMISSION, CLOSE_REPLACED},
@@ -3698,6 +3699,98 @@ async fn presence_expired_grant_still_listed() {
     let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
     let event = bus_until(&mut stream, |v| v["t"] == json!("machine.online")).await;
     assert_eq!(event["machineId"], json!(rig.machine), "the expired holder still receives presence");
+    rig.cleanup().await;
+}
+
+// ===== The activity producer (T6 of docs/designs/hub-event-bus-2026-12-07.md) =====
+
+/// A subject-self record arrives on the member's bus with the gate's IP masked: the machine
+/// revokes the member's access (actor=machine, subject=member), the member hears of it, and the
+/// gate's address never reaches the member.
+#[tokio::test]
+async fn activity_subject_self_arrives_and_gate_ip_masked() {
+    let Some(rig) = rig("act-subject", TunnelConfig::default()).await else { return };
+    let cookie = rig.cookie().await;
+    rig.grant().await;
+    let member = rig.account_id().await;
+    let ws = bus_connect(&rig, &cookie, Some(ORIGIN)).await.expect("the bus opens");
+    let (mut sink, mut stream) = ws.split();
+    sink.send(WsMessage::text(json!({ "t": "subscribe", "topics": ["activity"] }).to_string())).await.unwrap();
+    bus_until(&mut stream, |v| v["t"] == json!("snapshot.end") && v["topic"] == json!("activity")).await;
+    rig.now.fetch_add(1, Ordering::SeqCst);
+    let mut gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    gate.outbox.send(json!({ "t": "revoke-access", "account": member.to_string() }).to_string()).await.expect("queued");
+    let record = bus_until(&mut stream, |v| v["t"] == json!("activity.record") && v["kind"] == json!(kind::ACCESS_REVOKED)).await;
+    assert_eq!(record["kind"], json!(kind::ACCESS_REVOKED));
+    assert!(record["id"].as_i64().is_some(), "the record id is included");
+    assert!(record.get("ip").is_none(), "the gate's IP never reaches the member: {record}");
+    assert_eq!(record["actorKind"], json!("machine"));
+    // revoke-access ends the account's streams, not the machine's tunnel: the gate stays open.
+    drop(gate);
+    rig.cleanup().await;
+}
+
+/// The push predicate and masking, exercised through the record hook and raw account receivers:
+/// subject-self arrives (IP masked), actor-self/subject-self arrives (own IP shown), a
+/// cross-account record never reaches the member, an admin actor-self/subject-other record stays
+/// pull for the actor but reaches the subject, and a renewal is not pushed.
+#[tokio::test]
+async fn activity_push_predicate_and_masking() {
+    let Some(rig) = rig("act-predicate", TunnelConfig::default()).await else { return };
+    let bus = rig.hub.tunnels().bus();
+    let member = rig.account_id().await;
+    let other = member + 100_000; // a synthetic second account (the push needs no account row)
+    let mut member_rx = bus.receiver(member);
+    let mut other_rx = bus.receiver(other);
+    let pool = rig.accounts.pool();
+    let now = rig.hub.now_ms();
+    let ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7));
+    let text = |rx: &mut tokio::sync::broadcast::Receiver<Arc<dsh_remote_hub::bus::BusEvent>>| -> Value {
+        loop {
+            match rx.try_recv() {
+                Ok(event) => match &*event {
+                    dsh_remote_hub::bus::BusEvent::Text(value) => return value.clone(),
+                    dsh_remote_hub::bus::BusEvent::Sample(_) => continue,
+                },
+                Err(e) => panic!("expected a published record: {e}"),
+            }
+        }
+    };
+    let silent = |rx: &mut tokio::sync::broadcast::Receiver<Arc<dsh_remote_hub::bus::BusEvent>>| {
+        match rx.try_recv() {
+            Ok(event) => panic!("expected silence, got {event:?}"),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+        }
+    };
+    // subject-self, actor-other (a machine): the member hears of it, the gate IP masked.
+    assert!(audit::record(pool, now, Event::new(kind::ACCESS_REVOKED, Actor::Machine(rig.machine.clone())).subject(member).ip(ip), Some(&bus)).await);
+    let ev = text(&mut member_rx);
+    assert_eq!((ev["t"].as_str(), ev["kind"].as_str()), (Some("activity.record"), Some(kind::ACCESS_REVOKED)));
+    assert!(ev.get("ip").is_none(), "actor-other IP masked");
+    silent(&mut other_rx);
+    // actor-self/subject-self: the member's own sign-in, its own IP shown.
+    assert!(audit::record(pool, now, Event::new(kind::SIGN_IN_OK, Actor::Account(member)).subject(member).ip(ip), Some(&bus)).await);
+    let ev = text(&mut member_rx);
+    assert_eq!(ev["kind"], json!(kind::SIGN_IN_OK));
+    assert_eq!(ev["ip"], json!(ip.to_string()), "the own IP is shown");
+    // cross-account: another account's own sign-in never reaches the member.
+    assert!(audit::record(pool, now, Event::new(kind::SIGN_IN_OK, Actor::Account(other)).subject(other).ip(ip), Some(&bus)).await);
+    silent(&mut member_rx);
+    assert_eq!(text(&mut other_rx)["kind"], json!(kind::SIGN_IN_OK));
+    // admin actor-self/subject-other: the actor does not get the push (it stays pull), the subject does.
+    assert!(audit::record(pool, now, Event::new(kind::ACCESS_REVOKED, Actor::Account(member)).subject(other).ip(ip), Some(&bus)).await);
+    silent(&mut member_rx);
+    let ev = text(&mut other_rx);
+    assert_eq!(ev["kind"], json!(kind::ACCESS_REVOKED));
+    assert!(ev.get("ip").is_none(), "the admin actor's IP is masked for the subject");
+    // a renewal is not pushed (best-effort boundary): it appears on the next REST resync.
+    assert!(audit::record(pool, now, Event::new(kind::ACCESS_RENEWED, Actor::Account(member)).subject(member).machine(&rig.machine), Some(&bus)).await);
+    silent(&mut member_rx);
+    // The CLI path (no bus) writes the record but pushes nothing.
+    assert!(audit::record(pool, now, Event::new(kind::SIGN_OUT, Actor::Account(member)).subject(member), None).await);
+    silent(&mut member_rx);
     rig.cleanup().await;
 }
 

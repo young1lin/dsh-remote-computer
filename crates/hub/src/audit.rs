@@ -240,17 +240,18 @@ pub fn named_by(hub: &crate::hub::Hub, event: Event) -> Event {
 
 /// Write one record at `at_ms`. A failure is logged with the kind and counted, never raised:
 /// the action it records already happened.
-pub async fn record(pool: &PgPool, at_ms: u64, event: Event) -> bool {
+pub async fn record(pool: &PgPool, at_ms: u64, event: Event, bus: Option<&crate::bus::Bus>) -> bool {
     let actor_account = match &event.actor {
         Actor::Account(id) => Some(*id),
         _ => None,
     };
-    let written = sqlx::query(
+    let written = sqlx::query_as::<_, (i64, Option<String>, Option<String>)>(
         "INSERT INTO audit_events (at, kind, actor_kind, actor_account_id, actor_name, subject_account_id, subject_name, machine_id, machine_label, ip, detail) \
          VALUES (to_timestamp($1::double precision / 1000.0), $2, $3, $4, (SELECT name FROM accounts WHERE id = $4), \
                  $5, COALESCE($6, (SELECT name FROM accounts WHERE id = $5)), \
                  $7, COALESCE($8, (SELECT NULLIF(label, '') FROM device_allowlist WHERE device_id = $7 AND revoked_at IS NULL ORDER BY id DESC LIMIT 1)), \
-                 $9, $10)",
+                 $9, $10) \
+         RETURNING id, machine_label, ip",
     )
     .bind(at_ms as i64)
     .bind(event.kind)
@@ -262,15 +263,75 @@ pub async fn record(pool: &PgPool, at_ms: u64, event: Event) -> bool {
     .bind(event.machine_label.as_deref())
     .bind(event.ip.map(|ip| ip.to_string()))
     .bind(&event.detail)
-    .execute(pool)
+    .fetch_one(pool)
     .await;
-    match written {
-        Ok(_) => true,
+    let (id, machine_label, ip) = match written {
+        Ok(row) => row,
         Err(e) => {
             FAILED.fetch_add(1, Ordering::Relaxed);
             log_warn!("audit write failed kind={} error=\"{e}\"", event.kind);
-            false
+            return false;
         }
+    };
+    // The best-effort push (docs/designs/hub-event-bus-2026-12-07.md, section 6): the in-process
+    // record hook taps the bus. The command line passes no bus (its records appear on resync).
+    if let Some(bus) = bus {
+        let record = Record {
+            id,
+            at_ms: at_ms as i64,
+            kind: event.kind.to_owned(),
+            actor_kind: event.actor.kind().to_owned(),
+            actor_account_id: actor_account,
+            actor_name: None,
+            subject_account_id: event.subject,
+            subject_name: None,
+            machine_id: event.machine.clone(),
+            machine_label,
+            ip,
+            detail: event.detail.clone(),
+        };
+        push_activity(pool, bus, &record).await;
+    }
+    true
+}
+
+/// Push one record to the accounts whose own-activity feed carries it: the list_own predicate
+/// (actor=self OR subject=self OR an online/offline record of a machine they hold) MINUS the
+/// actor-self/subject-other records (those name another account - every admin action - and stay
+/// pull). The IP is masked per recipient by activity_envelope (the list_own CASE). A renewal is
+/// not pushed (no NOTIFY): it appears on the next REST resync, a disclosed best-effort boundary.
+async fn push_activity(pool: &PgPool, bus: &crate::bus::Bus, record: &Record) {
+    if record.kind == kind::ACCESS_RENEWED {
+        return;
+    }
+    let mut recipients: Vec<i64> = Vec::new();
+    // The actor, unless the record names another account as its subject (an admin action).
+    if let Some(actor) = record.actor_account_id {
+        if record.subject_account_id.map_or(true, |subject| subject == actor) {
+            recipients.push(actor);
+        }
+    }
+    // The subject, when the actor is someone else: subject-self arrives.
+    if let Some(subject) = record.subject_account_id {
+        if record.actor_account_id != Some(subject) {
+            recipients.push(subject);
+        }
+    }
+    // The holders of the machine for an online/offline record (a gate's own IP never reaches them).
+    if record.kind == kind::MACHINE_ONLINE || record.kind == kind::MACHINE_OFFLINE {
+        if let Some(machine) = &record.machine_id {
+            let holders: Vec<i64> = sqlx::query_scalar("SELECT account_id FROM machine_grants WHERE machine_id = $1 AND revoked_at IS NULL")
+                .bind(machine)
+                .fetch_all(pool)
+                .await
+                .unwrap_or_default();
+            recipients.extend(holders);
+        }
+    }
+    recipients.sort_unstable();
+    recipients.dedup();
+    for recipient in recipients {
+        bus.publish_text(recipient, activity_envelope(record, recipient));
     }
 }
 

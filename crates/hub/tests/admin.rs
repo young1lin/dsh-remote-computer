@@ -790,7 +790,7 @@ async fn the_audit_trail_records_and_each_account_reads_its_own() {
     let machine = "dsh-a1a1a1a1a1a1";
     machine_grants::grant(rig.accounts.pool(), machine, member_id, Some("test"), None).await.unwrap();
     rig.now.fetch_add(1000, Ordering::SeqCst);
-    assert!(audit::record(rig.accounts.pool(), rig.now_ms(), Event::new(kind::MACHINE_ONLINE, Actor::Machine(machine.into())).ip(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7)))).await);
+    assert!(audit::record(rig.accounts.pool(), rig.now_ms(), Event::new(kind::MACHINE_ONLINE, Actor::Machine(machine.into())).ip(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7))), None).await);
 
     // A member reads its own records only, with an address where it acted or a visitor tried it.
     let (status, _, page) = rig.call("GET", "/api/v0/account/activity", Some(&member), None).await;
@@ -836,7 +836,7 @@ async fn the_audit_trail_records_and_each_account_reads_its_own() {
 
     // The retention: 0 keeps everything, a year deletes what is older.
     let year_ms = 365 * 24 * 60 * 60 * 1000;
-    assert!(audit::record(pool, rig.now_ms() - year_ms - 1, Event::new(kind::SIGN_OUT, Actor::Account(member_id)).subject(member_id)).await);
+    assert!(audit::record(pool, rig.now_ms() - year_ms - 1, Event::new(kind::SIGN_OUT, Actor::Account(member_id)).subject(member_id), None).await);
     assert_eq!(audit::prune(pool, 0, rig.now_ms()).await.unwrap(), 0);
     assert_eq!(audit::prune(pool, 365, rig.now_ms()).await.unwrap(), 1);
     assert_eq!(audit::prune(pool, 365, rig.now_ms()).await.unwrap(), 0);

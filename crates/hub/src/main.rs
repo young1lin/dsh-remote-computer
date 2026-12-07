@@ -414,7 +414,8 @@ fn now_ms() -> u64 {
 
 /// Write the audit record of a command-line action that succeeded, at `at_ms`.
 async fn cli_record(pool: &sqlx::PgPool, at_ms: u64, event: Event) {
-    audit::record(pool, at_ms, event).await;
+    // The command line runs in its own process with no bus: its records appear on the next resync.
+    audit::record(pool, at_ms, event, None).await;
 }
 
 async fn shutdown_signal() {
