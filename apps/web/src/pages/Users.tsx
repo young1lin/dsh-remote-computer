@@ -1,3 +1,4 @@
+import { HubLink } from '../navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, messageOf, type AccountView, type AdminAccounts, type InvitationMethod } from '../api';
 import { intlTag, useLocale, useT, type Locale, type MessageKey, type Translate } from '../i18n';
@@ -340,13 +341,16 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
               }
               return (
                 <li key={account.id}>
-                  <span className="rowtitle">{account.name}{own ? t('users.you_suffix') : ''}</span>
-                  <span className="rowmeta">{meta.join(' · ')}</span>
-                  <span className="rowactions">
-                    {own ? (
-                      <a className="button secondary small" href="/security">{t('shell.nav_security')}</a>
-                    ) : (
-                      <>
+                  <div className="user-copy">
+                    <span className="rowtitle">{account.name}{own ? t('users.you_suffix') : ''}</span>
+                    <span className="rowmeta">{meta.join(' · ')}</span>
+                  </div>
+                  {own ? (
+                    <HubLink className="button secondary small" href="/security">{t('shell.nav_security')}</HubLink>
+                  ) : (
+                    <details className="user-manage">
+                      <summary aria-label={t('users.manage_account', { name: account.name })}>{t('users.manage')}</summary>
+                      <div className="rowactions">
                         <button type="button" className="small secondary" disabled={busy} onClick={() => edit(account.name, 'password')}>{t('users.set_password')}</button>
                         <button type="button" className="small secondary" disabled={busy || (!account.totpEnabled && account.passkeys === 0)} onClick={() => void run({ kind: 'reset', name: account.name })}>{t('users.reset_second_factor')}</button>
                         {/* A link each way where the Hub has passkeys, a password link alone where it has none; never for a disabled account. */}
@@ -356,9 +360,9 @@ export function UsersPage({ transport, session, onSignedOut, onChanged }: { tran
                         <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'admin', name: account.name, admin: !account.admin })}>{account.admin ? t('users.make_member') : t('users.make_administrator')}</button>
                         <button type="button" className="small secondary" disabled={busy} onClick={() => void run({ kind: 'disabled', name: account.name, disabled: account.disabledAtMs === null })}>{account.disabledAtMs === null ? t('users.disable') : t('users.enable')}</button>
                         <button type="button" className="small secondary quiet" disabled={busy} onClick={() => edit(account.name, 'delete')}>{t('users.delete')}</button>
-                      </>
-                    )}
-                  </span>
+                      </div>
+                    </details>
+                  )}
                 </li>
               );
             })}

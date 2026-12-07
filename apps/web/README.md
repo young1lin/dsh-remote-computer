@@ -6,12 +6,18 @@ the passkeys, each removable by the account after a proof, the account's own pas
 activity) and, for an administrator, Users
 (`/users`: create an account with its invitation link, delete, overwrite a password, reset a second
 factor, issue a link of either kind, make administrator)
-and Activity (`/activity`: the Hub's whole audit trail, by group, account or machine). Every account
-also gets My usage (`/usage`: the live ECG of its own traffic over the Hub event bus, and its
-daily/monthly totals); an administrator's Traffic (`/traffic`) stays the cross-account REST pull.
+and Activity (`/activity`: the Hub's whole audit trail, by group, account or machine). Usage
+(`/usage`) shows the account's live rate over the Hub event bus and its daily and monthly totals.
+Administrators can switch to All accounts (`/usage?scope=all`), which uses the cross-account REST
+endpoint. The legacy `/traffic` URL opens that scope for administrators.
 Vite + React +
-TypeScript; no router, no state library, and no runtime dependency beyond React and the QR code
+TypeScript; a small History API router, no state library, and no runtime dependency beyond React and the QR code
 of the authenticator setup (`qrcode`).
+
+Desktop navigation can collapse to an icon rail or be resized by dragging its divider. On a narrow
+screen a top bar opens the navigation drawer. Hub links support browser back and forward without
+reloading the document. Add a machine is available in the Machines page header. A machine link
+opens the Hub's machine-entry URL.
 
 Passkeys need the Hub on a domain name: on an IP origin `whoami.passkeysAvailable` is false, and
 the pages offer the authenticator app alone and say that a domain name turns passkeys on.
@@ -35,10 +41,9 @@ create form asks for no password: the person sets it at the link (`src/register-
 
 ## Language and theme
 
-The app speaks Simplified Chinese and English and comes in a light and a dark theme. The control
-(`src/Preferences.tsx`: a segmented control for the language, an icon button for the theme) stands on
-the sign-in and registration panels and in the sidebar's foot, so a reader who reads no English can
-switch before signing in. A new browser gets Chinese (the default: Chinese is the project's primary language, the owner's decision
+The app speaks Simplified Chinese and English. Settings are available from the account control in
+navigation and from the language button before sign-in. Appearance offers Light, Dark and Follow system.
+A new browser gets Chinese (the default: Chinese is the project's primary language, the owner's decision
 of 2026-12-06) and the system theme; a choice is kept
 in `localStorage` (`drc.locale`, `drc.theme`) and reaches the Hub's other open tabs at once through
 the `storage` event.
@@ -58,6 +63,12 @@ the `storage` event.
 
 To add a language: copy the `en` folder, translate, add the locale to `LOCALES` in `src/i18n/index.ts`,
 and extend the parity test; nothing else changes.
+
+## Traffic
+
+The period cards select the browser and tunnel breakdown. Today opens 24 hourly buckets, while
+This month and All time show the available 30 daily buckets. The administrator tables show lifetime
+rollups. Hover or tap a plot, or focus it and use the arrow keys, to inspect its samples or buckets.
 
 The Hub sends a CSP of `'self'` only: `index.html` and the pages carry no inline script and no
 inline style attribute (set styles through `styles.css`; SVG drawing attributes are fine). The login page refuses to run over

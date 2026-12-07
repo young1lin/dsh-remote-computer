@@ -7,9 +7,10 @@
 // re-read on a theme change. No inline style: the canvas width/height are drawing attributes.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getBus, type BusDelivery, type BusState } from '../bus';
-import { appendPoint, formatRate, niceMax, seriesMax, traceXY, type EcgPoint } from '../ecg';
-import { useT } from '../i18n';
+import { appendPoint, formatRate, niceMax, seriesMax, traceIndex, traceXY, RING_CAPACITY, type EcgPoint } from '../ecg';
+import { intlTag, useLocale, useT } from '../i18n';
 import { useTheme } from '../theme';
+import { chartKey, pointerFraction } from './TrendChart';
 
 export interface EcgMachine {
   id: string;
@@ -33,6 +34,7 @@ function tokenColor(name: string, fallback: string): string {
 
 export function TrafficEcg({ machines }: { machines: EcgMachine[] }) {
   const t = useT();
+  const locale = useLocale();
   const theme = useTheme();
   const [machine, setMachine] = useState<string>('all');
   const [overlay, setOverlay] = useState(false);
@@ -44,6 +46,8 @@ export function TrafficEcg({ machines }: { machines: EcgMachine[] }) {
   const slotsRef = useRef<Record<string, number>>({});
   const rafRef = useRef<number | null>(null);
   const drawRef = useRef<() => void>(() => {});
+  const selectedRef = useRef<EcgPoint | null>(null);
+  const [selected, setSelected] = useState<EcgPoint | null>(null);
 
   const selectedRing = useCallback((): EcgPoint[] => {
     if (machine === 'all') return ringsRef.current.get('0:0') ?? [];
@@ -108,6 +112,20 @@ export function TrafficEcg({ machines }: { machines: EcgMachine[] }) {
       trace((p) => p.tunnelIn, color.tunnelIn, true);
       trace((p) => p.tunnelOut, color.tunnelOut, true);
     }
+    if (selectedRef.current !== null) {
+      const index = ring.findIndex((point) => point.ts === selectedRef.current?.ts);
+      if (index < 0) {
+        selectedRef.current = null;
+        setSelected(null);
+      } else {
+        const x = cssWidth - ((ring.length - 1 - index) / (RING_CAPACITY - 1)) * cssWidth;
+        ctx.strokeStyle = color.faint;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, cssHeight);
+        ctx.stroke();
+      }
+    }
     // The current values, drawn on the canvas in the trace colours.
     const last = ring.length > 0 ? ring[ring.length - 1] : null;
     ctx.font = '12px ' + (getComputedStyle(document.body).fontFamily || 'sans-serif');
@@ -137,6 +155,13 @@ export function TrafficEcg({ machines }: { machines: EcgMachine[] }) {
       drawRef.current();
     });
   }, []);
+
+  function inspect(point: EcgPoint | null) {
+    if (selectedRef.current === point) return;
+    selectedRef.current = point;
+    setSelected(point);
+    scheduleDraw();
+  }
 
   // One 'all' traffic subscription for the page load of this component; the rings hold every
   // series, the selector and the overlay pick client-side (D2: no re-subscribe per toggle).
@@ -190,6 +215,7 @@ export function TrafficEcg({ machines }: { machines: EcgMachine[] }) {
   }, [scheduleDraw]);
 
   const machineName = machine === 'all' ? t('usage.all_machines') : machines.find((m) => m.id === machine)?.name ?? machine;
+  const sampleTime = new Intl.DateTimeFormat(intlTag(locale), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const badge = busState === 'live'
     ? { className: 'badge ok', text: t('bus.live') }
     : busState === 'connecting' || busState === 'reconnecting'
@@ -202,7 +228,7 @@ export function TrafficEcg({ machines }: { machines: EcgMachine[] }) {
         <div className="ecgbar">
           <label>
             {t('usage.machine')}
-            <select value={machine} onChange={(event) => setMachine(event.target.value)}>
+            <select value={machine} onChange={(event) => { inspect(null); setMachine(event.target.value); }}>
               <option value="all">{t('usage.all_machines')}</option>
               {machines.map((m) => (
                 <option key={m.id} value={m.id}>{m.name}</option>
@@ -216,8 +242,44 @@ export function TrafficEcg({ machines }: { machines: EcgMachine[] }) {
           </label>
           <span className={badge.className}>{badge.text}</span>
         </div>
-        <canvas ref={canvasRef} className="ecgcanvas" role="img" aria-label={t('usage.ecg_aria', { machine: machineName })} />
-        <p className="muted ecghint">{t('usage.ecg_hint')}</p>
+        <div
+          className="chart-plot"
+          tabIndex={0}
+          role="group"
+          aria-label={t('usage.ecg_aria', { machine: machineName })}
+          aria-describedby="ecg-help"
+          onPointerMove={(event) => {
+            if (event.pointerType !== 'mouse') return;
+            const ring = selectedRing();
+            inspect(ring[traceIndex(ring.length, pointerFraction(event.currentTarget, event.clientX))] ?? null);
+          }}
+          onPointerUp={(event) => {
+            const ring = selectedRing();
+            inspect(ring[traceIndex(ring.length, pointerFraction(event.currentTarget, event.clientX))] ?? null);
+          }}
+          onPointerLeave={(event) => { if (event.pointerType === 'mouse') inspect(null); }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') inspect(null);
+            const ring = selectedRing();
+            if (ring.length === 0) return;
+            const active = ring.findIndex((point) => point.ts === selectedRef.current?.ts);
+            const next = chartKey(event, active < 0 ? ring.length - 1 : active, ring.length);
+            if (next !== null) inspect(ring[next]);
+          }}
+        >
+          <canvas ref={canvasRef} className="ecgcanvas" aria-hidden="true" />
+        </div>
+        {selected && <div className="chart-reading">
+            <time dateTime={new Date(selected.ts).toISOString()}>{sampleTime.format(selected.ts)}</time>
+            <span className="chart-in">{t('traffic.browser_in')} <strong>{formatRate(selected.wireIn)}</strong></span>
+            <span className="chart-out">{t('traffic.browser_out')} <strong>{formatRate(selected.wireOut)}</strong></span>
+            {overlay && <>
+              <span className="chart-tunnel-in">{t('traffic.tunnel_in')} <strong>{formatRate(selected.tunnelIn)}</strong></span>
+              <span className="chart-tunnel-out">{t('traffic.tunnel_out')} <strong>{formatRate(selected.tunnelOut)}</strong></span>
+            </>}
+            {selected.estimated && <span className="muted">{t('usage.estimated')}</span>}
+        </div>}
+        <p id="ecg-help" className="muted chart-hint">{t('usage.ecg_hint')} {t('usage.inspect_hint')}</p>
         {refusal !== null && <p className="error" role="alert">{t('bus.error', { code: refusal })}</p>}
       </div>
     </div>

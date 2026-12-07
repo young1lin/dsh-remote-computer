@@ -1,16 +1,8 @@
-// The Traffic page (src/pages/Traffic.tsx): per-account x machine byte totals, both hops.
+// Traffic accounting and the administrator breakdown.
 export const traffic = {
-  title: 'Traffic',
   intro: 'Bytes each account used on each machine, counted on both hops and kept across restarts.',
-  refresh: 'Refresh',
   period_label: 'Period',
-  period_today: 'Today',
-  period_month: 'Month',
-  period_all: 'All time',
-  trend_hourly: 'Last 24 hours (hourly)',
   trend_daily: 'Last 30 days (daily)',
-  auto_hint: 'The totals refresh every 30 seconds while this tab is visible.',
-  empty: 'No traffic recorded yet. Open a machine through the Hub and the counters rise.',
   account: 'Account',
   machine: 'Machine',
   browser_in: 'Browser in',
@@ -24,4 +16,5 @@ export const traffic = {
   by_machine: 'By machine',
   detail: 'Account × machine',
   hint: 'Browser bytes are the compressed wire bytes (the device’s real traffic); original bytes are the message content before compression. Tunnel bytes are the gate hop. Total adds the wire bytes of both hops.',
+  lifetime_breakdown: 'Lifetime breakdown',
 } as const;

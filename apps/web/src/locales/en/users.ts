@@ -93,4 +93,6 @@ export const users = {
   notice_deleted: 'The account {account} is deleted.',
   notice_deleted_machines_one: 'The account {account} is deleted with {count} machine only it reached.',
   notice_deleted_machines_other: 'The account {account} is deleted with {count} machines only it reached.',
+  manage: 'Manage',
+  manage_account: 'Manage {name}',
 } as const;

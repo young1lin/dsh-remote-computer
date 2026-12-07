@@ -1,3 +1,4 @@
+import { HubLink } from '../navigation';
 import type { ReactNode } from 'react';
 import { useT } from '../i18n';
 import { Shell, type Page } from '../Shell';
@@ -20,7 +21,7 @@ export function TwoStepNotice({ page, title, intro, session, transport, onSigned
             <p>{t('signin.notice_text')}</p>
             {session.whoami.passkeysAvailable && <p className="muted">{t('signin.notice_invitation')}</p>}
           </div>
-          <a className="button" href="/security">{t('signin.notice_action')}</a>
+          <HubLink className="button" href="/security">{t('signin.notice_action')}</HubLink>
         </div>
       </section>
     </Shell>

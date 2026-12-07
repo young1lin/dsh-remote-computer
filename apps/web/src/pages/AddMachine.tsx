@@ -1,3 +1,4 @@
+import { HubLink } from '../navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, joinRefusal, messageOf, type JoinTicket, type MachineDays, type MachineSummary } from '../api';
 import { getBus } from '../bus';
@@ -182,7 +183,7 @@ export function AddMachinePage({ transport, session, onSignedOut }: { transport:
   }
 
   return (
-    <Shell page="add" session={session.whoami} transport={transport} onSignedOut={onSignedOut} title={t('add.title')} intro={<>{t('add.intro')} <LoopbackBadge transport={transport} /></>}>
+    <Shell page="machines" session={session.whoami} transport={transport} onSignedOut={onSignedOut} title={t('add.title')} intro={<>{t('add.intro')} <LoopbackBadge transport={transport} /></>}>
       {error && <p className="error tint" role="alert">{error}</p>}
       {ticket && settled === 'confirmed' && (
         <section className="group" aria-labelledby="add-machine-answer">
@@ -191,7 +192,7 @@ export function AddMachinePage({ transport, session, onSignedOut }: { transport:
             <div className="cardbody">
               <p className="notice" role="status">{t('add.confirmed', { machine: joined?.name ?? t('add.the_machine'), lifetime: lifetimeLabel(days, t) })}</p>
               <footer>
-                <a className="button secondary" href="/machines">{t('add.go_to_machines')}</a>
+                <HubLink className="button secondary" href="/machines">{t('add.go_to_machines')}</HubLink>
                 <button type="button" className="secondary" onClick={reset}>{t('add.create_another')}</button>
               </footer>
             </div>

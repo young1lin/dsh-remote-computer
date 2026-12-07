@@ -1,6 +1,8 @@
 // 用量页（src/pages/Usage.tsx）：账号自己的实时流量图与当日/当月卡片。
 export const usage = {
-  title: '我的用量',
+  scope: '用量范围',
+  scope_own: '我的用量',
+  scope_all: '全部账号',
   intro: '你自己通过 Hub 的流量：机器的实时速率，以及当日和当月总量。',
   refresh: '刷新',
   today: '今天',
@@ -17,4 +19,9 @@ export const usage = {
   trend_24h: '最近 24 小时',
   trend_empty: '这个时间段还没有流量。',
   empty: '还没有流量记录。通过 Hub 打开一台机器，计数就会增长。',
+  summary: '流量总览',
+  period_detail: '{period}明细',
+  inspect_hint: '悬停、点按或使用方向键查看数值。',
+  estimated: '沿用上一个采样值',
+  trend_hint: '每个时段的浏览器流量。',
 } as const;

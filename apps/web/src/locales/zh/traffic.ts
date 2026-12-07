@@ -1,16 +1,8 @@
-// The Traffic page (src/pages/Traffic.tsx): per-account x machine byte totals, both hops.
+// Traffic accounting and the administrator breakdown.
 export const traffic = {
-  title: '流量',
   intro: '每个账号在每台机器上使用的字节数，两跳分别统计，重启后仍保留。',
-  refresh: '刷新',
   period_label: '时间段',
-  period_today: '今天',
-  period_month: '本月',
-  period_all: '全部',
-  trend_hourly: '最近 24 小时（按小时）',
   trend_daily: '最近 30 天（按天）',
-  auto_hint: '本标签页可见时，总量每 30 秒刷新一次。',
-  empty: '还没有流量记录。通过 Hub 打开一台机器，计数就会增长。',
   account: '账号',
   machine: '机器',
   browser_in: '浏览器入',
@@ -24,4 +16,5 @@ export const traffic = {
   by_machine: '按机器',
   detail: '账号 × 机器',
   hint: '浏览器字节是压缩后的线路字节（设备的真实流量）；原始字节是压缩前的消息内容。隧道字节是 gate 那一跳。总计为两跳线路字节之和。',
+  lifetime_breakdown: '累计明细',
 } as const;

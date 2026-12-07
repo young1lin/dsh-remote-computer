@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { RING_CAPACITY, appendPoint, formatRate, niceMax, seriesMax, traceXY, type EcgPoint } from './ecg.ts';
+import { RING_CAPACITY, appendPoint, formatRate, niceMax, seriesMax, traceIndex, traceXY, type EcgPoint } from './ecg.ts';
 
 const point = (ts: number, wireIn: number, wireOut = 0, tunnelIn = 0, tunnelOut = 0): EcgPoint => ({ ts, wireIn, wireOut, tunnelIn, tunnelOut });
 
@@ -19,7 +19,7 @@ test('a gap fills flat at the previous rates; the capacity bounds the ring', () 
   let ring = appendPoint([], point(1000, 10, 20, 30, 40));
   ring = appendPoint(ring, point(6000, 50, 60, 70, 80));
   assert.deepEqual(ring.map((p) => p.ts), [1000, 2000, 3000, 4000, 5000, 6000]);
-  assert.deepEqual(ring[3], point(4000, 10, 20, 30, 40), 'the idle seconds stay flat');
+  assert.deepEqual(ring[3], { ...point(4000, 10, 20, 30, 40), estimated: true }, 'an inspected gap stays flat and is marked as held');
   assert.deepEqual(ring[5], point(6000, 50, 60, 70, 80));
   // A huge gap cannot grow the ring past its capacity.
   ring = appendPoint(ring, point(1000000, 1));
@@ -66,6 +66,8 @@ test('the trace scrolls left: newest at the right edge, y flipped and clamped', 
   assert.deepEqual(xy[2], [179, 0], 'the newest, at the max, sits top-right');
   assert.deepEqual(xy[1], [178, 50]);
   assert.deepEqual(xy[0], [177, 100], 'zero sits on the baseline');
+  for (const [index, [x]] of xy.entries()) assert.equal(traceIndex(ring.length, x / 179), index);
+  assert.ok(traceIndex(ring.length, 0.5) < 0, 'the unused part of a short series has no sample');
   const clamped = traceXY([point(1000, 500)], (p) => p.wireIn, 100, 100, 100, 180);
   assert.deepEqual(clamped[0], [100, 0], 'above the axis clamps to the top');
   assert.deepEqual(traceXY([], (p) => p.wireIn, 100, 100, 100), []);

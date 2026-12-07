@@ -130,6 +130,11 @@ Cumulative totals seed from `traffic` (existing); buckets durable; the ring star
 
 ## 7. Frontend integration
 
+The owner subsequently approved a single Usage entry. `/usage` opens the account view, and
+`/usage?scope=all` selects the administrator view. Old `/traffic` links select that scope for
+administrators. The scope switch updates the presentation decisions in Q4 and Q5. D4 governs
+the personal WebSocket and administrator REST paths.
+
 - **Bus client** `apps/web/src/bus.ts`: per-page-load singleton, **lazy connect on first subscribe**, grace-close on last unsubscribe, visibility-pause, bfcache reopen+resync, capped backoff+jitter, 401/403 terminal; parses binary traffic + text events; injectable transport + visibility seams for tests. Pure logic (frame codec, dispatch, reconnect state machine) lives in root modules tested by `src/*.test.ts`.
 - **ECG** `apps/web/src/components/TrafficEcg.tsx`: canvas, two left-scrolling traces (in green / out amber), wire default + tunnel toggle, machine selector, auto-scale Y (B/s→MB/s), current-value labels **drawn on canvas**. **Follows light AND dark themes** — colors read from CSS tokens (`getComputedStyle`), redrawn on `subscribeTheme`/system change, resize and devicePixelRatio (`theme.ts`). **No inline style** (CSP `style-src 'self'`, `web.rs:133`); canvas width/height are drawing attributes, not styles; `connect-src 'self' ws:/wss:` already admits the same-origin bus (`web.rs:134`) — **no CSP change**. Scale/series/ring math is a pure root module (tested); rendering is live-checked.
 - **`/usage` page** `apps/web/src/pages/Usage.tsx` (Q5): the account live ECG + own daily/monthly cards (pull `account/traffic`). Four coordinated edits: `Page` union (`Shell.tsx:17`), a **non-admin NAV row** (`Shell.tsx:107-114`), the route branch **and the second-factor lock list + TwoStepNotice title mapping** (`App.tsx:59-66`). Admins see two distinct rows: "My usage" (`/usage`) vs "Traffic (all accounts)" (`/traffic`).

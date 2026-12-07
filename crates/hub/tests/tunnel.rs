@@ -3813,6 +3813,9 @@ async fn account_traffic_own_only_and_admin_refused() {
     let member = rig.account_id().await;
     let other_name = format!("{}-other", rig.name);
     rig.accounts.add(&other_name).await.unwrap();
+    // The first account in a fresh test database is promoted automatically.
+    rig.accounts.set_admin(&other_name, true).await.unwrap();
+    rig.accounts.set_admin(&rig.name, false).await.unwrap();
     let other: i64 = sqlx::query_scalar("SELECT id FROM accounts WHERE name = $1").bind(&other_name).fetch_one(&rig.admin).await.unwrap();
     let other_machine = format!("{}-other-m", rig.machine);
     seed_traffic(&rig, member, &rig.machine, 100, 40).await; // member total 140

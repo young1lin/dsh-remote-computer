@@ -1,3 +1,4 @@
+import { HubLink } from '../navigation';
 import { useState } from 'react';
 import { api, ApiError, messageOf } from '../api';
 import { credentialJson, passkeySupport, requestOptions, webauthnProblem } from '../webauthn';
@@ -155,7 +156,7 @@ export function LoginPage({ transport, onSignedIn }: { transport: Transport; onS
           </form>
           {passwordError && <p className="error tint" role="alert">{passwordError}</p>}
           {support.ok ? (
-            <p className="panelnote">{t('signin.new_here_passkey')} <a href="/register">{t('signin.register_passkey')}</a>.</p>
+            <p className="panelnote">{t('signin.new_here_passkey')} <HubLink href="/register">{t('signin.register_passkey')}</HubLink>.</p>
           ) : (
             <p className="panelnote">{t('signin.new_here_password')}</p>
           )}

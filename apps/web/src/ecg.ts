@@ -10,6 +10,7 @@ export interface EcgPoint {
   wireOut: number;
   tunnelIn: number;
   tunnelOut: number;
+  estimated?: true;
 }
 
 /** The ring the Hub keeps (~3 min at 1 Hz); the client holds the same window per series. */
@@ -29,7 +30,7 @@ export function appendPoint(ring: readonly EcgPoint[], point: EcgPoint, capacity
     const gap = Math.floor((point.ts - last.ts) / SAMPLE_STEP_MS);
     const fill = Math.min(Math.max(0, gap - 1), capacity);
     for (let i = 1; i <= fill; i += 1) {
-      next.push({ ts: last.ts + i * SAMPLE_STEP_MS, wireIn: last.wireIn, wireOut: last.wireOut, tunnelIn: last.tunnelIn, tunnelOut: last.tunnelOut });
+      next.push({ ...last, ts: last.ts + i * SAMPLE_STEP_MS, estimated: true });
     }
   }
   next.push(point);
@@ -87,4 +88,9 @@ export function traceXY(
     const y = height - (Math.min(pick(point), yMax) / yMax) * height;
     return [x, y];
   });
+}
+
+/** Map a position in the chart back to its nearest drawn sample. */
+export function traceIndex(count: number, fraction: number): number {
+  return count - 1 - Math.round((1 - fraction) * (RING_CAPACITY - 1));
 }

@@ -61,8 +61,9 @@ to the client address. The Hub and every machine page share one origin. Nothing 
   owner's decision of the same day).
   The Hub serves one build. Every text of the app is looked up in an English and a Simplified Chinese dictionary
   (`apps/web/src/locales`), the choice kept in the browser under `drc.locale`; the light or dark palette is DSH's token
-  set, hung on `body[data-ds-dark-theme]` and kept under `drc.theme`. Both change at once on their control (the
-  sign-in and registration panels, the sidebar's foot) and are shared between the Hub's open tabs through the
+  set, hung on `body[data-ds-dark-theme]` and kept under `drc.theme`. Language and appearance settings are available
+  from the account control and before sign-in. Appearance can be set back to Follow system. Changes take effect
+  immediately and are shared between the Hub's open tabs through the
   `storage` event; the Hub reads neither. A classic script,
   `assets/theme-init.js`, applies the stored theme before the first paint, because the CSP admits no inline script.
   The Hub serves it, like the index, `no-cache`; a hashed asset name (Vite's `index-<hash>.js`) alone is a year

@@ -6,7 +6,8 @@
    only). The bare element rules stay global. The content of a page sits in .pagebody (or the .panel of the sign-in
    pages), and every rule for the content is scoped to that column. */
 
-:root { color-scheme: light dark; }
+:root { color-scheme: light; }
+:root:has(body[data-ds-dark-theme]), body[data-ds-dark-theme] { color-scheme: dark; }
 * { box-sizing: border-box; }
 /* The shell sheets define the font and colour tokens on body but apply them in their own roots (the plugin's
    .drc-root does the same); the PWA applies them here, so the text is --dsw-alias-label-primary on the base
@@ -101,12 +102,30 @@ footer { display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 1
 /* ---- The app shell: ui-layout AppFrame.module.css (.frame grid, .sidebarCol with its fill and the l3 divider,
    .centerCol on the base surface) and ui-sidebar SidebarRoot.module.css (.root: 6px 8px, 14px; .logoRow H60;
    .brandName 18/600 0.04em; .panelRow H32 R12 with the hover wash; the expanded column is 240px). ---- */
-.shell.app { display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-height: 100vh; }
-.shell.app.fill { height: 100vh; }
-.shell .sidebar { position: sticky; top: 0; display: flex; flex-direction: column; min-width: 0; height: 100vh; padding: 6px 8px; overflow-y: auto; background: var(--dsw-specific-sidebar-fill); border-right: 0.5px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }
-.shell .brand { display: flex; align-items: center; gap: 8px; flex: none; height: 60px; padding: 8px 0 8px 8px; color: var(--dsw-alias-label-primary); }
+.shell.app { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
+.shell.app.fill { height: 100dvh; }
+.shell.app[data-sidebar-width="192"] { grid-template-columns: 192px minmax(0, 1fr); }
+.shell.app[data-sidebar-width="216"] { grid-template-columns: 216px minmax(0, 1fr); }
+.shell.app[data-sidebar-width="264"] { grid-template-columns: 264px minmax(0, 1fr); }
+.shell.app[data-sidebar-width="288"] { grid-template-columns: 288px minmax(0, 1fr); }
+.shell.app[data-sidebar-width="312"] { grid-template-columns: 312px minmax(0, 1fr); }
+.shell.app[data-sidebar-width="336"] { grid-template-columns: 336px minmax(0, 1fr); }
+.shell.app[data-sidebar-collapsed] { grid-template-columns: 56px minmax(0, 1fr); }
+.shell .desktop-sidebar { position: sticky; top: 0; align-self: start; min-width: 0; }
+.shell .sidebar-resize { position: absolute; inset: 0 -4px 0 auto; width: 9px; z-index: 1; cursor: col-resize; touch-action: none; }
+.shell .sidebar-resize:is(:hover, :focus-visible) { outline: none; background: color-mix(in srgb, var(--dsw-alias-link) 24%, transparent); }
+.shell .sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
+.shell .shell-control { flex: none; padding: 0 8px; background: transparent; color: var(--dsw-alias-label-secondary); }
+.shell .sidebar-toggle { width: 30px; padding: 0; }
+.shell .shell-control:focus-visible, .shell :is(.chart-plot, .user-manage > summary):focus-visible { outline: 2px solid var(--dsw-focus-ring-color); outline-offset: -2px; }
+@media (hover: hover) { .shell .shell-control:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); } }
+.shell.app[data-sidebar-collapsed] .sidebar-head { min-height: 60px; justify-content: center; }
+.shell.app[data-sidebar-collapsed] :is(.sidebar-head .brand, .navlabel, .accountcopy) { display: none; }
+.shell.app[data-sidebar-collapsed] :is(.navitem, .account.shell-control) { justify-content: center; padding-inline: 0; }
+.shell .sidebar { position: sticky; top: 0; display: flex; flex-direction: column; min-width: 0; height: 100dvh; padding: 6px 8px; overflow-y: auto; background: var(--dsw-specific-sidebar-fill); border-right: 0.5px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }
+.shell .brand { min-width: 0; display: flex; align-items: center; gap: 8px; flex: none; height: 60px; padding: 8px 0 8px 8px; color: var(--dsw-alias-label-primary); }
 .shell .brandmark { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); font: 600 9px/1 var(--dsw-font-family-brand); letter-spacing: 0.04em; }
-.shell .brandname { font: 600 18px/24px var(--dsw-font-family-brand); letter-spacing: 0.04em; white-space: nowrap; }
+.shell .brandname { overflow: hidden; text-overflow: ellipsis; font: 600 15px/22px var(--dsw-font-family-brand); white-space: nowrap; }
 .shell .sidenav { display: flex; flex-direction: column; gap: 2px; }
 .shell .navitem { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 9px; border-radius: var(--dsw-radius-md); color: var(--dsw-alias-label-primary); font-weight: 400; white-space: nowrap; text-decoration: none; }
 @media (hover: hover) {
@@ -122,6 +141,7 @@ footer { display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 1
   .shell .navitem[aria-disabled='true'][aria-current='page']:hover { background-color: var(--dsw-specific-sidebar-nav-item-active); }
 }
 .shell .navitem[aria-disabled='true'], .shell .navitem[aria-disabled='true'] .navicon { color: var(--dsw-alias-label-tertiary); }
+.shell .navlabel { overflow: hidden; text-overflow: ellipsis; }
 .shell .navicon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; color: var(--dsw-alias-label-secondary); }
 .shell .navicon svg { display: block; }
 .shell .navitem[aria-current='page'] .navicon { color: var(--dsw-alias-label-primary); }
@@ -135,23 +155,25 @@ footer { display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 1
 .shell .accountrole { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
 .shell .sidefoot .signout { width: 100%; }
 .shell .sidefoot .error { font-size: 12px; line-height: 18px; }
-/* The language and theme controls (src/Preferences.tsx): a segmented control of the app's two languages and the
-   theme's icon button beside it, the height of button.small (H28, R8, 12/18). The pressed segment takes the ghost
-   button's active fill and border (ui-primitives Button.module.css). On the sign-in pages' panel the row ends at
-   the panel's right edge; in the sidebar's foot the language sits at the left and the theme at the right. */
-.shell .prefs { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.shell .sidefoot .prefs { justify-content: space-between; margin-top: 2px; }
-.shell .seg { display: inline-flex; flex: none; padding: 2px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-sm); }
-.shell .segbtn { height: 24px; padding: 0 8px; border-radius: calc(var(--dsw-radius-sm) - 2px); background: transparent; font: 500 12px/18px var(--dsw-font-family); color: var(--dsw-alias-label-secondary); }
-.shell .segbtn.icon { width: 28px; height: 28px; padding: 0; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-secondary); }
-.shell .segbtn[aria-pressed='true'] { background: var(--dsw-alias-button-ghost-active-fill); color: var(--dsw-alias-label-primary); box-shadow: inset 0 0 0 0.5px var(--dsw-alias-button-ghost-active-border); }
-@media (hover: hover) {
-  .shell .segbtn:hover:not([aria-pressed='true']) { background: var(--dsw-alias-interactive-bg-hover); }
-}
-.shell .segbtn:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.shell .prefs { display: flex; justify-content: flex-end; }
+.shell .sidefoot .prefs { display: block; }
+.shell .account.shell-control { width: 100%; justify-content: flex-start; height: auto; color: var(--dsw-alias-label-primary); text-align: left; }
+.shell .prefs-trigger { border: 0.5px solid var(--dsw-alias-border-l3); }
+.shell :is(.preferences-dialog, .mobile-drawer) { padding: 0; color: var(--dsw-alias-label-primary); border: 0.5px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); }
+.shell :is(.preferences-dialog, .mobile-drawer)::backdrop { background: rgb(0 0 0 / 45%); }
+.shell .preferences-dialog { width: min(460px, calc(100% - 32px)); border-radius: var(--dsw-radius-xl); box-shadow: var(--dsw-elevation-prominent); }
+.shell .preferences-content { display: grid; gap: 0; padding: 16px; }
+.shell .preferences-head, .shell .preferences-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.shell .preferences-head h2 { margin: 0; font-size: 18px; font-weight: 500; }
+.shell .preferences-head button, .shell .sidebar-toggle { font-size: 21px; }
+.shell .preferences-row, .shell .preferences-footer { padding: 12px 4px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.shell .preferences-head { padding: 0 4px 12px; }
+.shell .preferences-row select { min-height: 36px; min-width: 112px; max-width: 60%; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-sm); padding-inline: 8px; color: inherit; background: var(--dsw-alias-bg-layer-1); font: inherit; }
+.shell .preferences-footer { padding-bottom: 0; }
 /* The content column and the entry page (ui-plugin-manager PluginManagerPage.module.css: .page aligns a 960px
    column; .pageHead padding-top 28, gap 16; .pageTitle 20/28 500; .pageIntro 4px above, 13/20 secondary;
    .pageBody 32px in and down, 32px between blocks). */
+.shell .main:focus { outline: none; }
 .shell .main { display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
 .shell.app.fill .main { height: 100%; }
 .shell .pagehead { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; width: 100%; max-width: 960px; padding: 28px 24px 0; }
@@ -227,22 +249,22 @@ footer { display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 1
 @media (prefers-reduced-motion: reduce) {
   .shell .modal > .mask, .shell .modal > .panel { animation: none; }
 }
-/* Narrow windows (the shell's settings panel folds below 768px): the sidebar becomes a bar above the content. */
+/* Narrow windows have a top bar and a modal navigation drawer. */
 @media (max-width: 767px) {
-  .shell.app { grid-template-columns: minmax(0, 1fr); }
+  .shell.app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .shell.app.fill { height: auto; }
   .shell.app.fill .main { height: auto; }
-  /* The bar in reading order: the wordmark, the pages on their own line, then the account and the sign-out. */
-  .shell .sidebar { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 8px; height: auto; border-right: none; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }
-  .shell .brand { height: 44px; padding: 0; flex: 1 1 auto; }
-  .shell .sidenav { flex-direction: row; flex-wrap: wrap; flex: 1 0 100%; }
-  .shell .sidefoot { flex-direction: row; align-items: center; margin-top: 0; padding-top: 0; }
-  .shell .account { min-height: 36px; padding: 2px 4px; }
-  .shell .sidefoot .signout { width: auto; height: 32px; margin-left: auto; }
-  .shell .sidefoot .error { flex-basis: 100%; }
-  .shell .pagehead { padding-top: 20px; }
-  .shell .pageactions { padding-top: 0; }
-  .shell .pagebody { padding-top: 24px; gap: 24px; }
+  .shell .mobile-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 12px; background: var(--dsw-specific-sidebar-fill); border-bottom: 0.5px solid var(--dsw-alias-border-l3); font-weight: 600; }
+  .shell .mobile-bar .shell-control { min-width: 44px; min-height: 44px; -webkit-tap-highlight-color: transparent; }
+  .shell .mobile-drawer { inset: 0 auto 0 0; margin: 0; max-width: none; max-height: none; width: min(300px, calc(100% - 44px)); height: 100dvh; border: 0; overflow: visible; }
+  .shell .mobile-drawer .sidebar { position: static; border: 0; height: 100%; padding: 8px 12px max(8px, env(safe-area-inset-bottom)); }
+  .shell .mobile-drawer .navitem { min-height: 44px; }
+  .shell .sidebar-toggle { min-width: 44px; min-height: 44px; }
+  .shell .pagehead { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 20px 16px 0; gap: 6px 12px; }
+  .shell .pageheading { display: contents; }
+  .shell .pageintro { grid-area: 2 / 1 / 3 / -1; }
+  .shell .pageactions { grid-area: 1 / 2; padding-top: 0; }
+  .shell .pagebody { padding: 20px 16px 36px; gap: 24px; }
 }
 
 /* ---- Groups and cards of the page body (ui-settings-general GeneralSection.module.css .group gap 10,
@@ -341,21 +363,72 @@ footer { display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 1
    src/pages/Usage.tsx): the canvas draws its traces and labels from the CSS tokens (light and dark);
    the toolbar holds the machine selector, the tunnel toggle and the live badge. The trend chart is an
    SVG whose fills come from these classes - no inline style anywhere (the Hub's CSP is 'self' only). ---- */
+.shell .usage-scope { display: inline-grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-self: flex-start; gap: 3px; max-width: 100%; padding: 3px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
+.shell .usage-scope a { display: grid; place-items: center; min-height: 32px; padding: 3px 12px; border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-secondary); text-align: center; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.shell .usage-scope a[aria-current='page'] { color: var(--dsw-alias-label-primary); background: var(--dsw-specific-sidebar-nav-item-active); }
+.shell .usage-scope a:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: -2px; text-decoration: none; }
+@media (hover: hover) {
+  .shell .usage-scope a:hover { text-decoration: none; }
+  .shell .usage-scope a:hover:not([aria-current]) { background: var(--dsw-alias-interactive-bg-hover); }
+}
+@media (max-width: 767px) {
+  .shell .usage-scope { align-self: stretch; }
+  .shell .usage-scope a { min-height: 44px; }
+}
 .shell .ecg { display: flex; flex-direction: column; gap: 10px; }
 .shell .ecgbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .shell .ecgbar > label:first-child { flex: 0 1 240px; min-width: 0; }
 .shell .ecgbar .check { flex: none; }
 .shell .ecgbar .badge { margin-left: auto; }
-.shell .ecgcanvas { display: block; width: 100%; height: 240px; }
-.shell .ecghint { margin: 0; font-size: 12px; line-height: 18px; }
-.shell .sumcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-.shell .sumcard .cardbody { display: flex; flex-direction: column; gap: 4px; }
-.shell .sumcard .sumtotal { margin: 0; font-size: 24px; line-height: 32px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.shell .sumcard .sumdetail { margin: 0; font-size: 12px; line-height: 18px; }
-.shell .sumcard.selected { border-color: var(--dsw-alias-state-business-primary); }
-.shell .trend { display: flex; flex-direction: column; gap: 6px; }
-.shell svg.trendchart { display: block; width: 100%; height: 120px; }
+.shell .ecgcanvas { display: block; width: 100%; height: 220px; }
+.shell .chart-plot { cursor: crosshair; touch-action: pan-y; }
+.shell .chart-reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; min-height: 22px; font-variant-numeric: tabular-nums; }
+.shell .chart-reading time { font-weight: 500; }
+.shell .chart-reading strong { font-weight: 600; white-space: nowrap; }
+.shell .chart-reading :is(.chart-in, .chart-out, .chart-tunnel-in, .chart-tunnel-out)::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; background: var(--series-color); }
+.shell .chart-in { --series-color: var(--dsw-alias-state-success-primary); }
+.shell .chart-out { --series-color: var(--dsw-alias-state-warn-primary); }
+.shell .chart-tunnel-in { --series-color: var(--dsw-alias-chart-messages); }
+.shell .chart-tunnel-out { --series-color: var(--dsw-alias-chart-tools); }
+.shell .cardbody .chart-hint { margin: 0; font-size: 12px; line-height: 18px; }
+.shell .sumcards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.shell .pagebody button.sumcard { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; height: auto; min-height: 72px; padding: 10px 12px; border: 1px solid var(--dsw-alias-settings-card-stroke); color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); text-align: start; white-space: normal; }
+.shell .pagebody button.sumcard[aria-pressed="true"] { border-color: var(--dsw-alias-link); background: color-mix(in srgb, var(--dsw-alias-link) 9%, var(--dsw-alias-bg-layer-1)); }
+@media (hover: hover) { .shell .pagebody button.sumcard:hover { border-color: var(--dsw-alias-link); } }
+.shell .sumtotal { font-size: clamp(14px, 2.2vw, 24px); line-height: 1.3; font-weight: 600; font-variant-numeric: tabular-nums; }
+.shell .traffic-detail { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin: 0; }
+.shell .traffic-detail dt { color: var(--dsw-alias-label-secondary); }
+.shell .traffic-detail dd { margin: 2px 0 0; font-weight: 500; font-variant-numeric: tabular-nums; }
+.shell svg.trendchart { display: block; width: 100%; height: 120px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
 .shell .trendbar-in { fill: var(--dsw-alias-state-success-primary); }
 .shell .trendbar-out { fill: var(--dsw-alias-state-warn-primary); }
-.shell .trendaxis { display: flex; justify-content: space-between; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.shell .trend-cursor { fill: var(--dsw-alias-interactive-bg-hover); stroke: var(--dsw-alias-border-l3); stroke-width: 0.8; }
+.shell .trendaxis { display: flex; justify-content: space-between; gap: 8px; margin-top: -6px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.shell .user-copy { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
+.shell .pagebody ul.card.users .user-copy .rowmeta { white-space: normal; overflow-wrap: anywhere; }
+.shell .user-manage { min-width: 0; }
+.shell .user-manage > summary { cursor: pointer; padding: 4px 10px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-sm); font-size: 12px; }
+.shell .user-manage[open] { flex: 1 0 100%; }
+.shell .user-manage[open] > summary { width: max-content; margin: 0 0 8px auto; }
+@media (max-width: 767px) {
+  .shell .sumcards { gap: 6px; }
+  .shell .pagebody button.sumcard { justify-content: space-between; min-height: 65px; padding: 8px; font-size: 12px; }
+  .shell .traffic-detail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shell .ecgcanvas { height: 168px; }
+  .shell .ecgbar > label:first-child { flex: 1 0 100%; }
+  .shell .user-manage > summary { min-height: 36px; padding-block: 7px; }
+  .shell .pagebody ul.card.users .user-manage .rowactions { justify-content: start; }
+  .shell .pagebody ul.card.users .user-manage .rowactions button { min-height: 36px; margin-left: 0; }
+}
 
+.shell .traffic .mobile-counter-label { display: none; }
+@media (max-width: 767px) {
+  .shell .pagebody table.traffic { display: block; }
+  .shell .traffic thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .shell .traffic tbody { display: block; }
+  .shell .traffic tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 12px; }
+  .shell .traffic tbody tr + tr { border-top: 0.5px solid var(--dsw-alias-border-l2); }
+  .shell .pagebody table.traffic tbody td { display: block; padding: 0; border: 0; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+  .shell .traffic tbody :is(.name, .total) { grid-column: 1 / -1; }
+  .shell .traffic .mobile-counter-label { display: block; color: var(--dsw-alias-label-secondary); }
+}

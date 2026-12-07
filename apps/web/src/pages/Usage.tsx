@@ -1,108 +1,120 @@
-// The usage page (design docs/designs/hub-event-bus-2026-12-07.md Q4/Q5, T9): the account's OWN
-// live ECG (the bus traffic topic) and its daily/monthly/lifetime cards, pulled from
-// GET /api/v0/account/traffic (member, locked_session). The pull runs on load, on Refresh and on
-// a slow 30 s auto-refresh that pauses while the tab is hidden; the live rate itself is push.
 import { useEffect, useState } from 'react';
-import { api, messageOf, type AccountTrafficView } from '../api';
-import { SumCard } from '../components/SumCard';
+import { api, messageOf, type TrafficPeriod, type TrafficQueryParams } from '../api';
+import { TrafficBreakdown } from '../components/TrafficBreakdown';
 import { TrafficEcg } from '../components/TrafficEcg';
+import { TrafficSummary } from '../components/TrafficSummary';
 import { TrendChart } from '../components/TrendChart';
 import { useT } from '../i18n';
-import type { Session } from '../session';
+import { HubLink, USAGE_PATH, type UsageScope } from '../navigation';
+import type { SignedIn } from '../session';
+import { LoopbackBadge, Shell } from '../Shell';
 import { tzOffsetEast } from '../traffic';
 import type { Transport } from '../transport';
-import { LoopbackBadge, Shell } from '../Shell';
 
-export function UsagePage({ transport, session, onSignedOut }: { transport: Transport; session: Extract<Session, { state: 'signed-in' }>; onSignedOut: () => void }) {
-  const whoami = session.whoami;
-  const [view, setView] = useState<AccountTrafficView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [reload, setReload] = useState(0);
+const trafficRequests = {
+  own: async (query: TrafficQueryParams) => ({ scope: 'own', view: await api.accountTraffic(query) }) as const,
+  all: async (query: TrafficQueryParams) => ({ scope: 'all', view: await api.adminTraffic(query) }) as const,
+};
+type UsageData = Awaited<ReturnType<typeof trafficRequests[UsageScope]>>;
+
+export function UsagePage({ scope, transport, session, onSignedOut }: {
+  scope: UsageScope;
+  transport: Transport;
+  session: SignedIn;
+  onSignedOut: () => void;
+}) {
   const t = useT();
-
-  useEffect(() => {
-    let live = true;
-    api
-      .accountTraffic({ tzOffset: tzOffsetEast() })
-      .then((answer) => {
-        if (live) {
-          setView(answer);
-          setError(null);
-        }
-      })
-      .catch((caught) => {
-        if (live) setError(messageOf(caught, t));
-      });
-    return () => {
-      live = false;
-    };
-  }, [reload]);
-
-  // The slow auto-refresh of the cards: 30 s while visible, none while hidden (D7).
-  useEffect(() => {
-    let timer: number | null = null;
-    const stop = () => {
-      if (timer !== null) {
-        window.clearInterval(timer);
-        timer = null;
-      }
-    };
-    const start = () => {
-      if (timer === null && !document.hidden) timer = window.setInterval(() => setReload((count) => count + 1), 30000);
-    };
-    const onVisibility = () => {
-      if (document.hidden) stop();
-      else {
-        start();
-        setReload((count) => count + 1);
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    start();
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, []);
-
-  const machines = (view?.rows ?? []).map((row) => ({ id: row.machineId, name: row.machineName }));
+  const [refresh, setRefresh] = useState(0);
+  const [period, setPeriod] = useState<TrafficPeriod>('today');
+  const admin = session.whoami.admin;
   return (
     <Shell
       page="usage"
-      session={whoami}
+      session={session.whoami}
       transport={transport}
       onSignedOut={onSignedOut}
-      title={t('usage.title')}
-      intro={<>{t('usage.intro')} <LoopbackBadge transport={transport} /></>}
+      title={t('shell.nav_usage')}
+      intro={<>{t(scope === 'all' ? 'traffic.intro' : 'usage.intro')} <LoopbackBadge transport={transport} /></>}
       actions={
-        <button type="button" className="secondary" onClick={() => setReload((count) => count + 1)}>
+        <button type="button" className="secondary" onClick={() => setRefresh((count) => count + 1)}>
           {t('usage.refresh')}
         </button>
       }
     >
-      {error !== null && <p className="error tint" role="alert">{error}</p>}
-      {view === null && error === null && <p className="muted">{t('shell.loading')}</p>}
-      {view !== null && view.rows.length === 0 && <p className="muted">{t('usage.empty')}</p>}
-      {view !== null && (
-        <section className="group" aria-labelledby="usage-cards">
-          <h2 id="usage-cards" className="grouptitle">{t('usage.title')}</h2>
-          <div className="sumcards">
-            <SumCard title={t('usage.today')} counters={view.today} />
-            <SumCard title={t('usage.month')} counters={view.month} />
-            <SumCard title={t('usage.all_time')} counters={view.total} />
-          </div>
-        </section>
+      {admin && (
+        <nav className="usage-scope" aria-label={t('usage.scope')}>
+          <HubLink href={USAGE_PATH.own} aria-current={scope === 'own' ? 'page' : undefined}>{t('usage.scope_own')}</HubLink>
+          <HubLink href={USAGE_PATH.all} aria-current={scope === 'all' ? 'page' : undefined}>{t('usage.scope_all')}</HubLink>
+        </nav>
       )}
-      <section className="group" aria-labelledby="usage-live">
-        <h2 id="usage-live" className="grouptitle">{t('usage.live_rate')}</h2>
-        <TrafficEcg machines={machines} />
-      </section>
-      {view !== null && (
-        <section className="group" aria-labelledby="usage-trend">
-          <h2 id="usage-trend" className="grouptitle">{t('usage.trend_24h')}</h2>
-          <TrendChart points={view.trend.hourly} hourly label={t('usage.trend_24h')} />
-        </section>
-      )}
+      <UsageContent key={scope} scope={scope} refresh={refresh} period={period} onPeriodChange={setPeriod} />
     </Shell>
+  );
+}
+
+function UsageContent({ scope, refresh, period, onPeriodChange }: {
+  scope: UsageScope;
+  refresh: number;
+  period: TrafficPeriod;
+  onPeriodChange: (period: TrafficPeriod) => void;
+}) {
+  const t = useT();
+  const [data, setData] = useState<UsageData | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [poll, setPoll] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    trafficRequests[scope]({ tzOffset: tzOffsetEast() })
+      .then((answer) => {
+        if (!live) return;
+        setData(answer);
+        setError(null);
+      })
+      .catch((caught: unknown) => {
+        if (live) setError(caught);
+      });
+    return () => {
+      live = false;
+    };
+  }, [scope, refresh, poll]);
+
+  // The visible scope owns its pull timer. Re-entering a hidden tab refreshes immediately.
+  useEffect(() => {
+    let timer: number | undefined;
+    function schedule() {
+      window.clearInterval(timer);
+      timer = document.hidden ? undefined : window.setInterval(() => setPoll((count) => count + 1), 30_000);
+    }
+    function onVisibility() {
+      schedule();
+      if (!document.hidden) setPoll((count) => count + 1);
+    }
+    schedule();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  const view = data?.view;
+  const machines = data?.scope === 'own' ? data.view.rows.map((row) => ({ id: row.machineId, name: row.machineName })) : [];
+  const hourly = period === 'today';
+  return (
+    <>
+      {error !== null && <p className="error tint" role="alert">{messageOf(error, t)}</p>}
+      {!view && error === null && <p className="muted">{t('shell.loading')}</p>}
+      {view && view.rows.length === 0 && <p className="muted">{t('usage.empty')}</p>}
+      {view && <TrafficSummary data={view} period={period} onPeriodChange={onPeriodChange} />}
+      {scope === 'own' && (
+        <section className="group" aria-labelledby="usage-live">
+          <h2 id="usage-live" className="grouptitle">{t('usage.live_rate')}</h2>
+          <TrafficEcg machines={machines} />
+        </section>
+      )}
+      {view && <TrendChart key={hourly ? 'hourly' : 'daily'} points={hourly ? view.trend.hourly : view.trend.daily} hourly={hourly} tzOffset={view.tzOffset} />}
+      {data?.scope === 'all' && data.view.rows.length > 0 && <TrafficBreakdown data={data.view} />}
+    </>
   );
 }

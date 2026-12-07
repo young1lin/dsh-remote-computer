@@ -77,4 +77,6 @@ export const users: Record<keyof typeof english, string> = {
   notice_deleted: '账号 {account} 已删除。',
   notice_deleted_machines_one: '账号 {account} 已删除，仅它可访问的 {count} 台机器也随之删除。',
   notice_deleted_machines_other: '账号 {account} 已删除，仅它可访问的 {count} 台机器也随之删除。',
+  manage: '管理',
+  manage_account: '管理 {name}',
 };

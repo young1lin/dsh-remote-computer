@@ -1,7 +1,10 @@
-// The language and theme controls (src/Preferences.tsx).
 export const prefs = {
+  settings: 'Settings',
+  account_settings: 'Account and settings',
   language: 'Language',
-  theme: 'Theme',
-  to_light: 'Switch to the light theme',
-  to_dark: 'Switch to the dark theme',
+  theme: 'Appearance',
+  system: 'Follow system',
+  light: 'Light',
+  dark: 'Dark',
+  close: 'Close',
 } as const;

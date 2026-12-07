@@ -1,3 +1,4 @@
+import { HubLink } from '../navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, messageOf, type InvitationMethod } from '../api';
 import { registerLink } from '../register-link';
@@ -177,7 +178,7 @@ export function RegisterPage({ transport }: { transport: Transport }) {
               <h2>{t('signin.password_created')}</h2>
               <p className="muted">{t('signin.password_used_up')}</p>
               <footer>
-                <a className="button" href="/login">{t('signin.sign_in')}</a>
+                <HubLink className="button" href="/login">{t('signin.sign_in')}</HubLink>
               </footer>
             </section>
           ) : done === 'passkey' ? (
@@ -186,7 +187,7 @@ export function RegisterPage({ transport }: { transport: Transport }) {
               <p className="muted">{t('signin.invitation_used_up')}</p>
               <footer>
                 {/* The one action of the done state, as the primary control (a link in the button's geometry). */}
-                <a className="button" href="/login">{t('signin.sign_in')}</a>
+                <HubLink className="button" href="/login">{t('signin.sign_in')}</HubLink>
               </footer>
             </section>
           ) : asking ? (
@@ -266,7 +267,7 @@ export function RegisterPage({ transport }: { transport: Transport }) {
               {error && <p className="error tint" role="alert">{error}</p>}
             </form>
           )}
-          {!done && <p className="panelnote">{t('signin.already_registered')} <a href="/login">{t('signin.sign_in')}</a></p>}
+          {!done && <p className="panelnote">{t('signin.already_registered')} <HubLink href="/login">{t('signin.sign_in')}</HubLink></p>}
         </section>
       </div>
     </main>

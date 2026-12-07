@@ -1,6 +1,8 @@
-// The usage page (src/pages/Usage.tsx): the account's own live ECG and its daily/monthly cards.
+// The usage scopes, live chart and traffic summary (src/pages/Usage.tsx).
 export const usage = {
-  title: 'My usage',
+  scope: 'Usage scope',
+  scope_own: 'My usage',
+  scope_all: 'All accounts',
   intro: 'Your own traffic through the Hub: the live rate of your machines, and your daily and monthly totals.',
   refresh: 'Refresh',
   today: 'Today',
@@ -17,4 +19,9 @@ export const usage = {
   trend_24h: 'Last 24 hours',
   trend_empty: 'No traffic in this window yet.',
   empty: 'No traffic recorded yet. Open a machine through the Hub and the counters rise.',
+  summary: 'Traffic totals',
+  period_detail: '{period} breakdown',
+  inspect_hint: 'Hover, tap or use the arrow keys to inspect.',
+  estimated: 'Held from the previous sample',
+  trend_hint: 'Browser traffic per bucket.',
 } as const;

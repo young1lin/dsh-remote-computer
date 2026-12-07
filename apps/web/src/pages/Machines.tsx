@@ -1,3 +1,4 @@
+import { HubLink } from '../navigation';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, messageOf, type MachineDays, type MachineSummary } from '../api';
 import { useT } from '../i18n';
@@ -132,7 +133,7 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
       onSignedOut={onSignedOut}
       title={t('machines.title')}
       intro={<>{t('machines.intro', { account: whoami.account })} <LoopbackBadge transport={transport} /></>}
-      actions={<a className="button secondary" href="/add">{t('shell.nav_add')}</a>}
+      actions={<HubLink className="button" href="/add"><span aria-hidden="true">+</span> {t('add.title')}</HubLink>}
     >
       {refusal && !error && <p className="error tint" role="alert" data-testid="machine-refusal">{t(refusal.key, refusal.params)}</p>}
       {error && <p className="error tint" role="alert">{error}</p>}

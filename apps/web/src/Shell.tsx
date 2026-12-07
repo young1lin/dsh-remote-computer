@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, messageOf } from './api';
 import { useT, type MessageKey } from './i18n';
 import { Preferences } from './Preferences';
+import { HubLink } from './navigation';
 import type { Transport } from './transport';
 
 // The shell of every signed-in page, on the geometry of the DSH web GUI (DeepSeek Harness 0.2.3-alpha.3 at
@@ -14,7 +15,7 @@ import type { Transport } from './transport';
 // read again). No inline style (the Hub's CSP is 'self' only).
 
 /** The pages of the sidebar, in its order. */
-export type Page = 'machines' | 'add' | 'usage' | 'security' | 'users' | 'activity' | 'traffic';
+export type Page = 'machines' | 'usage' | 'security' | 'users' | 'activity';
 
 export interface ShellProps {
   page: Page;
@@ -48,21 +49,10 @@ function IconMachines() {
   );
 }
 
-function IconAddMachine() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" {...stroke}>
-      <rect x="2" y="3" width="12" height="8" rx="2" />
-      <path d="M8 5.5v3M6.5 7h3" />
-      <path d="M6 13.5h4" />
-    </svg>
-  );
-}
-
 function IconUsage() {
   return (
     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" {...stroke}>
-      <path d="M2 2.5v11h12" />
-      <path d="M4.5 10 7 7l2 2 3.5-4.5" />
+      <path d="M3 13V9M6.3 13V6.5M9.7 13V8M13 13V3" />
     </svg>
   );
 }
@@ -80,15 +70,9 @@ function IconUsers() {
 function IconActivity() {
   return (
     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" {...stroke}>
-      <path d="M1.5 8h3l2-4.5 3 9 2-4.5h3" />
-    </svg>
-  );
-}
-
-function IconTraffic() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" {...stroke}>
-      <path d="M2 13.5V8M6 13.5V4.5M10 13.5V6.5M14 13.5V2.5" />
+      <path d="M2 3h11M2 6h5M2 9h3M2 12h3" />
+      <circle cx="11" cy="10.5" r="3.5" />
+      <path d="M11 8.5v2l1.3.8" />
     </svg>
   );
 }
@@ -113,14 +97,12 @@ function IconSignOut() {
 }
 
 // A row's label is a key of the `shell` texts (src/locales), put into words at render time.
-const NAV: { page: Page; href: string; label: MessageKey; icon: ReactNode; admin?: true }[] = [
+const NAV: { page: Page; href: `/${Page}`; label: MessageKey; icon: ReactNode; admin?: true }[] = [
   { page: 'machines', href: '/machines', label: 'shell.nav_machines', icon: <IconMachines /> },
-  { page: 'add', href: '/add', label: 'shell.nav_add', icon: <IconAddMachine /> },
   { page: 'usage', href: '/usage', label: 'shell.nav_usage', icon: <IconUsage /> },
   { page: 'security', href: '/security', label: 'shell.nav_security', icon: <IconSecurity /> },
   { page: 'users', href: '/users', label: 'shell.nav_users', icon: <IconUsers />, admin: true },
   { page: 'activity', href: '/activity', label: 'shell.nav_activity', icon: <IconActivity />, admin: true },
-  { page: 'traffic', href: '/traffic', label: 'shell.nav_traffic', icon: <IconTraffic />, admin: true },
 ];
 
 /** The wordmark above the panel of the sign-in and registration pages and at the top of the sidebar. */
@@ -147,10 +129,53 @@ export function StatusDot({ state }: { state: 'ok' | 'off' }) {
   return <span className={'sdot' + (state === 'ok' ? ' ok' : '')} aria-hidden="true" />;
 }
 
-export function Shell({ page, session, transport, onSignedOut, title, intro, actions, fill, locked = false, children }: ShellProps) {
+const narrow = window.matchMedia('(max-width: 767px)');
+const sidebarKey = 'drc.sidebar';
+const widthKey = 'drc.sidebar.width';
+const widths = [192, 216, 240, 264, 288, 312, 336] as const;
+function subscribeViewport(listener: () => void) {
+  narrow.addEventListener('change', listener);
+  return () => narrow.removeEventListener('change', listener);
+}
+
+function IconPanel({ mobile }: { mobile: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" {...stroke}>
+      {mobile ? <path d="M2.5 4h11m-11 4h11m-11 4h11" /> : <><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M6.5 3v10" /></>}
+    </svg>
+  );
+}
+
+export function Shell({ page, session, onSignedOut, title, intro, actions, fill, locked = false, children }: ShellProps) {
   const t = useT();
+  const mobile = useSyncExternalStore(subscribeViewport, () => narrow.matches);
+  const drawer = useRef<HTMLDialogElement>(null);
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem(sidebarKey) === 'collapsed'; } catch { return false; }
+  });
+  const [widthIndex, setWidthIndex] = useState(() => {
+    try {
+      const stored = localStorage.getItem(widthKey);
+      const index = widths.findIndex((width) => String(width) === stored);
+      return index < 0 ? 2 : index;
+    } catch { return 2; }
+  });
+  const drag = useRef<{ x: number; widthIndex: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function toggleSidebar() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try { localStorage.setItem(sidebarKey, next ? 'collapsed' : 'expanded'); } catch { /* Storage is optional. */ }
+  }
+
+  function resizeSidebar(index: number) {
+    const next = Math.max(0, Math.min(widths.length - 1, index));
+    if (next === widthIndex) return;
+    setWidthIndex(next);
+    try { localStorage.setItem(widthKey, String(widths[next])); } catch { /* Storage is optional. */ }
+  }
 
   async function signOut() {
     setBusy(true);
@@ -164,48 +189,123 @@ export function Shell({ page, session, transport, onSignedOut, title, intro, act
     }
   }
 
-  return (
-    <div className={'shell app' + (fill ? ' fill' : '')}>
-      <aside className="sidebar">
+  const sidebar = (
+    <>
+      <div className="sidebar-head">
         <Brand />
-        <nav className="sidenav" aria-label={t('shell.product')}>
-          {NAV.filter((item) => !item.admin || session.admin).map((item) => {
-            // A locked row stays a link to its page (that page then explains the lock) but is marked disabled and
-            // leaves the tab order; the row of the open page keeps its active fill, as a disabled selected item does.
-            const disabled = locked && item.page !== 'security';
-            return (
-              <a
-                key={item.page}
-                className="navitem"
-                href={item.href}
-                aria-current={page === item.page ? 'page' : undefined}
-                aria-disabled={disabled || undefined}
-                tabIndex={disabled ? -1 : undefined}
-                title={disabled ? t('shell.locked_hint') : undefined}
-              >
-                <span className="navicon" aria-hidden="true">{item.icon}</span>
-                <span className="navlabel">{t(item.label)}</span>
-              </a>
-            );
-          })}
-        </nav>
-        <div className="sidefoot">
-          <div className="account">
+        <button
+          type="button"
+          className="shell-control sidebar-toggle"
+          aria-label={t(mobile ? 'shell.close_navigation' : collapsed ? 'shell.expand_sidebar' : 'shell.collapse_sidebar')}
+          title={t(mobile ? 'shell.close_navigation' : collapsed ? 'shell.expand_sidebar' : 'shell.collapse_sidebar')}
+          aria-expanded={mobile ? undefined : !collapsed}
+          aria-controls="hub-navigation"
+          onClick={mobile ? () => drawer.current?.close() : toggleSidebar}
+        >
+          {mobile ? <span aria-hidden="true">×</span> : <IconPanel mobile={false} />}
+        </button>
+      </div>
+      <nav id="hub-navigation" className="sidenav" aria-label={t('shell.product')}>
+        {NAV.filter((item) => !item.admin || session.admin).map((item) => {
+          // A locked row stays a link to its page (that page then explains the lock) but is marked disabled and
+          // leaves the tab order; the row of the open page keeps its active fill, as a disabled selected item does.
+          const disabled = locked && item.page !== 'security';
+          return (
+            <HubLink
+              key={item.page}
+              className="navitem"
+              href={item.href}
+              aria-current={page === item.page ? 'page' : undefined}
+              aria-disabled={disabled || undefined}
+              tabIndex={disabled ? -1 : undefined}
+              aria-label={t(item.label)}
+              title={disabled ? t('shell.locked_hint') : t(item.label)}
+              onClick={() => drawer.current?.close()}
+            >
+              <span className="navicon" aria-hidden="true">{item.icon}</span>
+              <span className="navlabel">{t(item.label)}</span>
+            </HubLink>
+          );
+        })}
+      </nav>
+      <div className="sidefoot">
+        <Preferences
+          account={<>
             <span className="avatar" aria-hidden="true">{session.account.slice(0, 1).toUpperCase()}</span>
             <span className="accountcopy">
               <span className="accountname">{session.account}</span>
               <span className="accountrole">{session.admin ? t('shell.role_admin') : t('shell.role_member')}</span>
             </span>
-          </div>
-          <button type="button" className="secondary signout" onClick={signOut} disabled={busy}>
-            <IconSignOut />
-            {t('shell.sign_out')}
-          </button>
-          <Preferences />
-          {error && <p className="error" role="alert">{error}</p>}
+          </>}
+          signOut={<>
+            <button type="button" className="secondary signout" onClick={signOut} disabled={busy}>
+              <IconSignOut />
+              {t('shell.sign_out')}
+            </button>
+            {error && <p className="error" role="alert">{error}</p>}
+          </>}
+        />
+      </div>
+    </>
+  );
+
+  return (
+    <div className={'shell app' + (fill ? ' fill' : '')} data-sidebar-collapsed={!mobile && collapsed || undefined} data-sidebar-width={mobile ? undefined : widths[widthIndex]}>
+      {mobile ? (
+        <>
+          <header className="mobile-bar">
+            <button type="button" className="shell-control" aria-label={t('shell.open_navigation')} aria-haspopup="dialog" onClick={() => drawer.current?.showModal()}>
+              <IconPanel mobile />
+            </button>
+            <span>{t('shell.product')}</span>
+          </header>
+          <dialog
+            ref={drawer}
+            className="mobile-drawer"
+            aria-label={t('shell.open_navigation')}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) event.currentTarget.close();
+            }}
+          >
+            <div className="sidebar">{sidebar}</div>
+          </dialog>
+        </>
+      ) : (
+        <div className="desktop-sidebar">
+          <aside className="sidebar">{sidebar}</aside>
+          {!collapsed && <div
+            className="sidebar-resize"
+            role="separator"
+            tabIndex={0}
+            aria-label={t('shell.resize_sidebar')}
+            aria-orientation="vertical"
+            aria-valuemin={widths[0]}
+            aria-valuemax={widths[widths.length - 1]}
+            aria-valuenow={widths[widthIndex]}
+            aria-controls="hub-navigation"
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              drag.current = { x: event.clientX, widthIndex };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onLostPointerCapture={() => { drag.current = null; }}
+            onPointerMove={(event) => {
+              if (!drag.current) return;
+              resizeSidebar(drag.current.widthIndex + Math.round((event.clientX - drag.current.x) / (widths[1] - widths[0])));
+            }}
+            onKeyDown={(event) => {
+              const targets: Record<string, number | undefined> = {
+                ArrowLeft: widthIndex - 1, ArrowRight: widthIndex + 1, Home: 0, End: widths.length - 1,
+              };
+              const index = targets[event.key];
+              if (index === undefined) return;
+              event.preventDefault();
+              resizeSidebar(index);
+            }}
+          />}
         </div>
-      </aside>
-      <main className="main">
+      )}
+      <main className="main" tabIndex={-1}>
         {title !== undefined && (
           <header className="pagehead">
             <div className="pageheading">

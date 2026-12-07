@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from 'react';
 
 export type Theme = 'light' | 'dark';
+export type ThemeChoice = Theme | 'system';
 
 /** The storage entry of the reader's choice. */
 export const THEME_STORAGE_KEY = 'drc.theme';
@@ -43,6 +44,7 @@ export function applyTheme(theme: Theme, body: Element = document.body): void {
 }
 
 let current: Theme | null = null;
+let choice: ThemeChoice | null = null;
 const listeners = new Set<() => void>();
 
 const systemDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -56,8 +58,13 @@ function storage(): Storage | null {
   }
 }
 
+function getThemeChoice(): ThemeChoice {
+  return choice ??= storedTheme(storage()) ?? 'system';
+}
+
 function readTheme(): Theme {
-  return themeOf(storedTheme(storage()), systemDark());
+  const selected = getThemeChoice();
+  return selected === 'system' ? systemTheme(systemDark()) : selected;
 }
 
 /** The current theme. The same value until it changes. */
@@ -73,13 +80,15 @@ function publish(theme: Theme): void {
 }
 
 /** Chooses the theme: kept in the storage and applied at once. */
-export function setTheme(theme: Theme): void {
+export function setTheme(theme: ThemeChoice): void {
+  choice = theme;
   try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    if (theme === 'system') storage()?.removeItem(THEME_STORAGE_KEY);
+    else storage()?.setItem(THEME_STORAGE_KEY, theme);
   } catch {
     // Storage refused: the choice lasts for this page.
   }
-  publish(theme);
+  publish(readTheme());
 }
 
 export function subscribeTheme(listener: () => void): () => void {
@@ -100,11 +109,18 @@ export function initTheme(): void {
   applyTheme(current);
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', follow);
   window.addEventListener('storage', (event) => {
-    if (event.key === null || event.key === THEME_STORAGE_KEY) follow();
+    if (event.key === null || event.key === THEME_STORAGE_KEY) {
+      choice = null;
+      publish(readTheme());
+    }
   });
 }
 
 /** The current theme, re-rendering the caller when it changes. */
 export function useTheme(): Theme {
   return useSyncExternalStore(subscribeTheme, getTheme, () => 'light');
+}
+
+export function useThemeChoice(): ThemeChoice {
+  return useSyncExternalStore(subscribeTheme, getThemeChoice, () => 'system');
 }
