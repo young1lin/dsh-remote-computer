@@ -3,30 +3,15 @@
 // GET /api/v0/account/traffic (member, locked_session). The pull runs on load, on Refresh and on
 // a slow 30 s auto-refresh that pauses while the tab is hidden; the live rate itself is push.
 import { useEffect, useState } from 'react';
-import { api, messageOf, type AccountTrafficView, type TrafficCounters } from '../api';
+import { api, messageOf, type AccountTrafficView } from '../api';
+import { SumCard } from '../components/SumCard';
 import { TrafficEcg } from '../components/TrafficEcg';
 import { TrendChart } from '../components/TrendChart';
 import { useT } from '../i18n';
 import type { Session } from '../session';
-import { formatBytes, tzOffsetEast } from '../traffic';
+import { tzOffsetEast } from '../traffic';
 import type { Transport } from '../transport';
 import { LoopbackBadge, Shell } from '../Shell';
-
-/** One period's card: the wire total of both hops over its in/out split. */
-function SumCard({ title, counters }: { title: string; counters: TrafficCounters }) {
-  const t = useT();
-  return (
-    <div className="card sumcard">
-      <div className="cardbody">
-        <p className="grouptitle">{title}</p>
-        <p className="sumtotal" title={`${counters.total} B`}>{formatBytes(counters.total)}</p>
-        <p className="muted sumdetail">
-          {t('usage.in')} {formatBytes(counters.browserWireIn + counters.tunnelIn)} · {t('usage.out')} {formatBytes(counters.browserWireOut + counters.tunnelOut)}
-        </p>
-      </div>
-    </div>
-  );
-}
 
 export function UsagePage({ transport, session, onSignedOut }: { transport: Transport; session: Extract<Session, { state: 'signed-in' }>; onSignedOut: () => void }) {
   const whoami = session.whoami;

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, messageOf, type AccountView } from '../api';
 import { ACTIVITY_GROUPS, byDay, describe, isWarning, localDate, localEnd, localTime, type ActivityGroup, type ActivityPage, type ActivityRecord } from '../activity';
+import { mergeLive, recordFromEnvelope } from '../activity-merge';
+import { getBus } from '../bus';
 import { useLocale, useT } from '../i18n';
 import type { Session } from '../session';
 import type { Transport } from '../transport';
@@ -49,7 +51,7 @@ function usePagedActivity(load: (before: number | null) => Promise<ActivityPage>
   const generation = useRef(0);
   const t = useT();
 
-  useEffect(() => {
+  function fetchFirst() {
     const mine = ++generation.current;
     setRecords(null);
     setNext(null);
@@ -63,8 +65,22 @@ function usePagedActivity(load: (before: number | null) => Promise<ActivityPage>
       .catch((caught) => {
         if (mine === generation.current) setError(messageOf(caught, t));
       });
+  }
+
+  useEffect(() => {
+    fetchFirst();
     // `key` names the list; `load` is a new closure on every render, so it is not a dependency.
   }, [key]);
+
+  /** The first page again (a bus resync: the feed lagged, the REST snapshot is authoritative). */
+  function reload() {
+    fetchFirst();
+  }
+
+  /** Live records onto the shown list, deduped by id (the snapshot's richer fields win). */
+  function prepend(fresh: ActivityRecord[]) {
+    setRecords((shown) => (shown === null ? shown : mergeLive(shown, fresh)));
+  }
 
   async function more() {
     if (next === null || busy) return;
@@ -82,7 +98,7 @@ function usePagedActivity(load: (before: number | null) => Promise<ActivityPage>
     setBusy(false);
   }
 
-  return { records, next, busy, error, more };
+  return { records, next, busy, error, more, reload, prepend };
 }
 
 function MoreButton({ paged }: { paged: ReturnType<typeof usePagedActivity> }) {
@@ -199,6 +215,20 @@ export function AdminActivityPage({ transport, session, onSignedOut }: { transpo
 export function RecentActivity() {
   const t = useT();
   const paged = usePagedActivity((before) => api.ownActivity({ before, limit: OWN_PAGE }), 'own');
+  // The live own-activity feed (event-bus T11, owner decision Q6): a record prepends at once,
+  // deduped by id against the paged snapshot; a resync (the feed lagged) re-pulls the REST page.
+  // The paged closures change identity every render, so the subscription reads them through a ref.
+  const pagedRef = useRef(paged);
+  pagedRef.current = paged;
+  useEffect(() => {
+    return getBus().subscribe(['activity'], 'all', (delivery) => {
+      if (delivery.kind === 'event' && delivery.event.t === 'activity.record') {
+        pagedRef.current.prepend([recordFromEnvelope(delivery.event)]);
+      } else if (delivery.kind === 'resync') {
+        pagedRef.current.reload();
+      }
+    });
+  }, []);
   return (
     <section className="group" aria-labelledby="security-activity">
       <h2 id="security-activity" className="grouptitle">{t('activity.recent_title')}</h2>
