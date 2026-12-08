@@ -84,8 +84,23 @@ Working directory at the repository root, on top of `15dc3e0` with these files u
   theme taken for dark); the app was not at fault either time.
 - Screenshots (not committed): `.local/verify/favicon/shell-dark.png`, `shell-light.png`,
   `shell-head-dark.png`, `shell-head-light.png` (2x), `shell-collapsed-light.png`, `login-dark.png`.
-- `node scripts/verify-all.mjs --only docs`: PASS on this record (run once more after this line was
-  written).
+- `node scripts/verify-all.mjs --only docs`: PASS on this record (`.local/verify/20261208-134207/`, after
+  the record was written).
+- Committed as `225863b` with the favicon change (`feat(web): the favicon, the sidebar chord and the
+  wordmark of the Hub web app`; `check-no-private` clean over 424 tracked files before the commit).
+- Deployment, on the owner's word ("commit first, then deploy to the test server"): with the `dist/` the
+  `web` gate had built, the Hub was built in WSL (`cargo build --locked --release -p dsh-remote-hub -j 4`
+  on `225863b`; sha256 `e4d83498...2378`, 14,567,616 bytes) and checked to embed `index.html`,
+  `favicon.svg`, `favicon.ico` and this build's script and stylesheet byte for byte, the chord's strings
+  included, and not the previous script. The install script on the server checked the hashes of the
+  incoming and of the running binary (the favicon build of the same day), kept it as the rollback
+  (`/usr/local/bin/dsh-remote-hub.pre-shell-20261208T054721Z`), swapped it in under a restore trap,
+  restarted the service, and compared the served script, stylesheet and favicons with the built files.
+  After it: the service active, `/healthz` 200 (version 0.1.8, PostgreSQL enabled), both host peers back;
+  on the public TLS origin `/login` names this build's script and its sha256 equals the build's; headless
+  Edge on that public sign-in page, in the light and the dark theme, draws the wordmark at 24 x 24 with
+  the drawing's four paths and the theme's colors. The signed-in shell and the chord were not driven on
+  the deployed Hub: that needs an account, and the owner checks it there.
 
 ## Review
 
@@ -101,5 +116,5 @@ Self-review; no independent review was run.
   stays out of the dictionaries.
 - Not verified: a real Hub with a real session (the mock's machine list answered 404, which the page
   shows as its error; not part of this change), macOS and a real AltGr key (both by the unit test through
-  the platform string and `getModifierState`), Firefox and Safari. Not deployed: the test server runs the
-  Hub built for the favicon alone; these two changes reach it with the next Hub build, on the owner's word.
+  the platform string and `getModifierState`), Firefox and Safari. The deployment is the owner's test
+  server only: nothing was pushed to a git remote, released or published.
