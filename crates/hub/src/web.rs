@@ -2,8 +2,9 @@
 //! `apps/web/dist`, the routing rules over it, caching and the security headers.
 //!
 //! How the app is served:
-//! - `/assets/<name>` (every file of dist) is served byte-exact with its MIME type; hashed
-//!   asset names get a year of `immutable` caching, other files `no-cache`.
+//! - `/assets/<name>` (every file of dist, the favicon at its root among them) is served
+//!   byte-exact with its MIME type; hashed asset names get a year of `immutable` caching, other
+//!   files `no-cache`.
 //! - `/`, `/login`, `/machines` and any other extension-less path outside `/api`, `/assets`
 //!   and `/ws` is the app's `index.html` (the app's own router reads the path).
 //! - No directory listing, nothing outside dist: an unknown path is a plain 404.
@@ -259,6 +260,37 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers().get(header::CACHE_CONTROL).unwrap(), "public, max-age=31536000, immutable");
         assert!(response.headers().get(header::CONTENT_SECURITY_POLICY).is_none());
+    }
+
+    /// The favicon of the web app (record `docs/implement/web-favicon-2026-12-08.md`): `index.html`
+    /// names `apps/web/public/favicon.ico` (the drawing rasterized at 16 to 256 px) and `favicon.svg`
+    /// (the drawing, with the theme of the brandmark), and a browser that asks for the conventional
+    /// `/favicon.ico` without reading the page finds the same file. The drawing is a monitor with a
+    /// bezel whose screen shows an orca: the owner's chosen draft, so the whale's first curve is
+    /// checked by name.
+    #[test]
+    fn the_favicon_is_served_as_a_file_of_the_dist_root() {
+        let ico = resolve("/favicon.ico").zip(resolve("/favicon.svg"));
+        let Some((ico, svg)) = ico else {
+            assert!(!BUILT, "a built app carries apps/web/public/favicon.ico and favicon.svg");
+            return;
+        };
+        assert_eq!(ico.mime(), "image/x-icon");
+        assert_eq!(svg.mime(), "image/svg+xml");
+        // An icon directory of type 1; the SVG drawing on its 32-unit grid.
+        assert!(ico.body.starts_with(&[0, 0, 1, 0]), "favicon.ico opens with an ICONDIR");
+        assert!(ico.body.len() > 6 && ico.body[4..6] != [0, 0], "favicon.ico holds at least one image");
+        let svg = String::from_utf8_lossy(svg.body);
+        assert!(svg.starts_with("<svg") && svg.contains("viewBox=\"0 0 32 32\""), "favicon.svg is the 32-unit drawing");
+        assert!(svg.contains("prefers-color-scheme: dark"), "the SVG follows the theme as the brandmark does");
+        assert!(svg.contains("M13.35 6.65"), "the screen shows the orca of the owner's draft (the first curve of its body)");
+        for path in ["/favicon.ico", "/favicon.svg"] {
+            let response = response(path);
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(response.headers().get(header::CACHE_CONTROL).unwrap(), "no-cache", "{path}: a file under its own name is revalidated");
+            assert!(response.headers().get(header::CONTENT_SECURITY_POLICY).is_none(), "{path}");
+            assert!(has_file(path), "{path} is a file, not an app route");
+        }
     }
 
     #[tokio::test]

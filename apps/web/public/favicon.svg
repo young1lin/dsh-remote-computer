@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>DSH Remote Computer</title>
+  <!-- The favicon of the Hub web app: a monitor with a bezel and a stand, its lit screen showing an
+       orca with the white belly, the eye patch and the raised tail of the whale of DeepSeek Harness, so
+       that the tab of the Hub says a remote computer and DSH in one glance. The drawing is the owner's
+       chosen draft (an orca drawn for this icon, not the path of DSH's own favicon); favicon.ico is the
+       same drawing rasterized at every size. The two colors are DSH's tokens (src/dsh-tokens.css),
+       neutral-bluish-1000 for the frame and the whale and neutral-bluish-00 for the screen and the
+       whale's patches in the light theme, exchanged under a dark theme. -->
+  <style>
+    :root { --tile: #0f1115; --mark: #ffffff; }
+    @media (prefers-color-scheme: dark) { :root { --tile: #f9fafb; --mark: #0f1115; } }
+    .tile { fill: var(--tile); }
+    .mark { fill: var(--mark); }
+  </style>
+  <!-- The frame (a rounded rectangle 28 x 22 with a radius of 4) and the stand: a neck under the middle of the frame and a rounded foot down to y = 30. -->
+  <rect class="tile" x="2" y="2" width="28" height="22" rx="4" />
+  <path class="tile" d="M14 23h4v4h3a1.5 1.5 0 0 1 0 3H11a1.5 1.5 0 0 1 0-3h3z" />
+  <!-- The screen: a bezel of 2.5 around it, a radius of 1.75. -->
+  <rect class="mark" x="4.5" y="4.5" width="23" height="17" rx="1.75" />
+  <g transform="translate(.64 .52) scale(.96)">
+    <!-- The whale: its body, then its white belly and its eye patch. -->
+    <path class="tile" d="M13.35 6.65C9.3 5.75 5.55 8.7 5.55 12.95c0 4.27 3.35 7.55 7.59 7.55 2.14 0 3.86-.56 5.32-1.56 1.48.52 3.87.63 3.76-.25-.05-.35-.9-.73-2.14-1.1 1.87-1.9 3.05-4.13 3.27-6.69 1.98-.35 3.43-1.97 3.31-3.9-.02-.45-.37-.46-.65-.17-.74.83-1.88.49-2.9 1.34-.62-1.26-1.91-1.03-2.4-2.32-.16-.42-.49-.37-.68.1-.6 1.6-.25 2.98 1.16 4.22l-.5 1.21c-2.05-1.23-2.9-2.84-4.18-3.72-.58-.41-.58-.94-.1-1.38.38-.34.24-.62-.27-.62-.98.01-2.02.47-2.79.99z" />
+    <path class="mark" d="M7.1 11.21c3.23-.47 6.76 1.7 8.84 5.06.63.99 1.24 1.77 1.9 2.24-1.77.13-3.62-.85-4.8-1.79-1.15-.92-2.37-1.53-2.35-.79.01.52.62 1.08.66 1.55.08.63-.69.73-1.62.25-1.91-1.06-3.26-3.49-2.86-6.17.03-.17.1-.31.23-.35z" />
+    <path class="mark" d="M16.8 11.67c.5-.72 1.56-.32 2.42.44.88.77 1.64 1.92 1.16 2.44-.55.6-1.63.24-2.2-.43-.57-.66-1.9-1.72-1.38-2.45z" />
+  </g>
+</svg>

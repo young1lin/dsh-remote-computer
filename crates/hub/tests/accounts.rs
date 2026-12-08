@@ -2,8 +2,8 @@
 //! or `../../.env`): the account routes of the router (a wrong password 401 that counts, the
 //! fifth failure 423 for 15 minutes, a correct login setting a cookie whose value is in no table,
 //! whoami without the cookie 401, logout revoking at once, expiry and "Keep me signed in", the
-//! per-IP rate limit, the Origin boundary) and the static routes (index with the CSP, 404
-//! elsewhere). Every account uses a name unique to the run and is deleted at the end. The
+//! per-IP rate limit, the Origin boundary) and the static routes (index with the CSP, the favicon,
+//! 404 elsewhere). Every account uses a name unique to the run and is deleted at the end. The
 //! password cost is the cheap test policy; the production parameters are pinned by the unit
 //! test of `accounts::PasswordPolicy::PAIRING`. The web signs in with the password (200, the
 //! cookie, a body without the token); since 2026-12-05 it is the only password client. TOTP (record `docs/implement/hub-totp-2026-12-03.md`): the setup,
@@ -500,9 +500,23 @@ async fn the_web_app_is_served_with_the_csp_and_nothing_else_is() {
         assert_eq!(headers.get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
         assert_eq!(headers.get("x-frame-options").unwrap(), "DENY");
     }
-    for path in ["/api/", "/assets/", "/assets/nope.js", "/nope.html", "/.env", "/favicon.ico"] {
+    for path in ["/api/", "/assets/", "/assets/nope.js", "/nope.html", "/.env", "/robots.txt"] {
         let (status, headers, _) = rig.call("GET", path, &[], None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(headers.get(header::CONTENT_SECURITY_POLICY).is_none(), "{path}");
+    }
+    // The favicon of the web app (record `docs/implement/web-favicon-2026-12-08.md`): the .ico at the
+    // address every browser asks for, and the SVG the page names beside it; both are files of the
+    // built app, revalidated and without the CSP of an HTML answer.
+    for (path, mime) in [("/favicon.ico", "image/x-icon"), ("/favicon.svg", "image/svg+xml")] {
+        let (status, headers, _) = rig.call("GET", path, &[], None).await;
+        if !dsh_remote_hub::web::BUILT {
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}: no built app, no favicon");
+            continue;
+        }
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), mime, "{path}");
+        assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-cache", "{path}");
         assert!(headers.get(header::CONTENT_SECURITY_POLICY).is_none(), "{path}");
     }
     let (status, _, _) = rig.call("POST", "/login", &[], None).await;

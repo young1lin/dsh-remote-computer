@@ -73,3 +73,17 @@ rollups. Hover or tap a plot, or focus it and use the arrow keys, to inspect its
 The Hub sends a CSP of `'self'` only: `index.html` and the pages carry no inline script and no
 inline style attribute (set styles through `styles.css`; SVG drawing attributes are fine). The login page refuses to run over
 plain http from a non-local address and labels the plain loopback as unencrypted.
+
+The favicon is `public/favicon.svg` (a monitor with a bezel whose screen shows an orca with the white
+belly, eye patch and raised tail of DSH's whale, on a 32-unit grid, its two colors exchanged under a
+dark browser theme) and `public/favicon.ico`, the same drawing rasterized at 16 to 256 px for the
+browsers and tools that read no SVG icon; `index.html` names both, and the Hub serves them at the root
+of the built app ([the record](../../docs/implement/web-favicon-2026-12-08.md)).
+
+The shell's wordmark is that drawing, inline (`src/Brandmark.tsx`: the SVG file's own paths, kept equal
+to it by `src/brandmark.test.ts`), 24 px, colored by the app's theme through `styles.css` rather than by
+the browser's color scheme, so it follows the appearance setting as an `<img>` of the SVG could not. The
+sidebar folds and unfolds with Ctrl+Alt+B (Cmd+Alt+B on macOS): the chord DSH binds its own sidebar to on
+the web, read from `dsh-client-ui-layout`, with the focus in a text field too and passing while another
+modal is open (`src/shortcut.ts`;
+[the record](../../docs/implement/web-shell-chord-mark-2026-12-08.md)).

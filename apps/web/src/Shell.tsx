@@ -1,8 +1,10 @@
-import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, messageOf } from './api';
 import { useT, type MessageKey } from './i18n';
 import { Preferences } from './Preferences';
 import { HubLink } from './navigation';
+import { Brandmark } from './Brandmark';
+import { isSidebarShortcut, shortcutHint, shortcutKeys } from './shortcut';
 import type { Transport } from './transport';
 
 // The shell of every signed-in page, on the geometry of the DSH web GUI (DeepSeek Harness 0.2.3-alpha.3 at
@@ -105,11 +107,12 @@ const NAV: { page: Page; href: `/${Page}`; label: MessageKey; icon: ReactNode; a
   { page: 'activity', href: '/activity', label: 'shell.nav_activity', icon: <IconActivity />, admin: true },
 ];
 
-/** The wordmark above the panel of the sign-in and registration pages and at the top of the sidebar. */
+/** The wordmark above the panel of the sign-in and registration pages and at the top of the sidebar: the
+ *  product's mark (`Brandmark`, the favicon's drawing) and its name. */
 export function Brand() {
   return (
     <span className="brand">
-      <span className="brandmark" aria-hidden="true">DSH</span>
+      <Brandmark />
       <span className="brandname">Remote Computer</span>
     </span>
   );
@@ -130,6 +133,8 @@ export function StatusDot({ state }: { state: 'ok' | 'off' }) {
 }
 
 const narrow = window.matchMedia('(max-width: 767px)');
+/** What `src/shortcut.ts` reads the platform from: the chord's primary modifier depends on it. */
+const platform = navigator.platform || navigator.userAgent;
 const sidebarKey = 'drc.sidebar';
 const widthKey = 'drc.sidebar.width';
 const widths = [192, 216, 240, 264, 288, 312, 336] as const;
@@ -164,11 +169,35 @@ export function Shell({ page, session, onSignedOut, title, intro, actions, fill,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function toggleSidebar() {
-    const next = !collapsed;
+  function setSidebarCollapsed(next: boolean) {
     setCollapsed(next);
     try { localStorage.setItem(sidebarKey, next ? 'collapsed' : 'expanded'); } catch { /* Storage is optional. */ }
   }
+
+  function toggleSidebar() {
+    setSidebarCollapsed(!collapsed);
+  }
+
+  // The sidebar's chord, bound as DSH binds its own on the web (src/shortcut.ts): Ctrl+Alt+B (Cmd+Alt+B on
+  // macOS) on the page and inside editable regions, passing while another modal is open. The drawer of a
+  // narrow window is this sidebar's own modal: the chord opens and closes it.
+  useEffect(() => {
+    function onKeydown(event: KeyboardEvent) {
+      if (!isSidebarShortcut(event, platform)) return;
+      const modal = document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]');
+      if (modal && modal !== drawer.current) return;
+      event.preventDefault();
+      if (!mobile) {
+        setSidebarCollapsed(!collapsed);
+      } else if (drawer.current?.open) {
+        drawer.current.close();
+      } else {
+        drawer.current?.showModal();
+      }
+    }
+    document.addEventListener('keydown', onKeydown);
+    return () => document.removeEventListener('keydown', onKeydown);
+  }, [mobile, collapsed]);
 
   function resizeSidebar(index: number) {
     const next = Math.max(0, Math.min(widths.length - 1, index));
@@ -189,6 +218,7 @@ export function Shell({ page, session, onSignedOut, title, intro, actions, fill,
     }
   }
 
+  const toggleLabel = t(mobile ? 'shell.close_navigation' : collapsed ? 'shell.expand_sidebar' : 'shell.collapse_sidebar');
   const sidebar = (
     <>
       <div className="sidebar-head">
@@ -196,8 +226,9 @@ export function Shell({ page, session, onSignedOut, title, intro, actions, fill,
         <button
           type="button"
           className="shell-control sidebar-toggle"
-          aria-label={t(mobile ? 'shell.close_navigation' : collapsed ? 'shell.expand_sidebar' : 'shell.collapse_sidebar')}
-          title={t(mobile ? 'shell.close_navigation' : collapsed ? 'shell.expand_sidebar' : 'shell.collapse_sidebar')}
+          aria-label={toggleLabel}
+          title={mobile ? toggleLabel : `${toggleLabel} (${shortcutHint(platform)})`}
+          aria-keyshortcuts={mobile ? undefined : shortcutKeys(platform)}
           aria-expanded={mobile ? undefined : !collapsed}
           aria-controls="hub-navigation"
           onClick={mobile ? () => drawer.current?.close() : toggleSidebar}

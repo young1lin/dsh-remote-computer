@@ -124,7 +124,12 @@ footer { display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 1
 .shell.app[data-sidebar-collapsed] :is(.navitem, .account.shell-control) { justify-content: center; padding-inline: 0; }
 .shell .sidebar { position: sticky; top: 0; display: flex; flex-direction: column; min-width: 0; height: 100dvh; padding: 6px 8px; overflow-y: auto; background: var(--dsw-specific-sidebar-fill); border-right: 0.5px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }
 .shell .brand { min-width: 0; display: flex; align-items: center; gap: 8px; flex: none; height: 60px; padding: 8px 0 8px 8px; color: var(--dsw-alias-label-primary); }
-.shell .brandmark { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); font: 600 9px/1 var(--dsw-font-family-brand); letter-spacing: 0.04em; }
+/* The mark is the favicon's drawing (src/Brandmark.tsx), inline: the frame and the whale in `ink` (the current color), the screen and
+   the whale's patches in `paper`; the two are exchanged under the dark theme, as the favicon does under a dark browser theme. */
+.shell .brandmark { flex: none; width: 24px; height: 24px; color: var(--dsw-static-neutral-bluish-1000); --mark-paper: var(--dsw-static-neutral-bluish-00); }
+.shell .brandmark .ink { fill: currentColor; }
+.shell .brandmark .paper { fill: var(--mark-paper); }
+body[data-ds-dark-theme] .shell .brandmark { color: var(--dsw-static-neutral-bluish-00); --mark-paper: var(--dsw-static-neutral-bluish-1000); }
 .shell .brandname { overflow: hidden; text-overflow: ellipsis; font: 600 15px/22px var(--dsw-font-family-brand); white-space: nowrap; }
 .shell .sidenav { display: flex; flex-direction: column; gap: 2px; }
 .shell .navitem { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 9px; border-radius: var(--dsw-radius-md); color: var(--dsw-alias-label-primary); font-weight: 400; white-space: nowrap; text-decoration: none; }
