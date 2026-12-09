@@ -12,7 +12,7 @@ browser -- HTTPS / WSS --> your proxy (TLS) --> Hub (accounts, access, the relay
                                                 |  gate (inside the DSH Host) -- HTTP / WS --> DSH on loopback
 ```
 
-**状态。** 版本 0.1.0。Hub、两个 gate、插件和 Web 应用均已实现并有测试覆盖；Hub 和 Rust gate 通过了一轮 25 项检查的[本地生产模拟](docs/implement/gateway-local-sim-2026-12-03.md)。目前没有部署在任何公网地址上；[功能清单](docs/FEATURES.md) 逐项写明哪些功能经过实测、哪些没有。运行 Hub 之前，请先读下面的安全模型。
+**状态。** Hub 0.1.8，插件 0.1.4（已发布到 npm）。Hub、两个 gate、插件和 Web 应用均已实现并有测试覆盖；Hub 和 Rust gate 通过了一轮 25 项检查的[本地生产模拟](docs/implement/gateway-local-sim-2026-12-03.md)，此后插件在真实 DSH 0.2.2-rc.5 上跑过，当前有一条构建运行在一台自建测试服务器上。还没有生产部署，本文不提供任何部署地址；[功能清单](docs/FEATURES.md) 逐项写明哪些功能经过实测、哪些没有。运行 Hub 之前，请先读下面的安全模型。
 
 ## 安全模型
 
@@ -47,7 +47,7 @@ browser -- HTTPS / WSS --> your proxy (TLS) --> Hub (accounts, access, the relay
 | TypeScript gate | `packages/drc-client-ts`、`packages/drc-gate` | 设备密钥和 hello 凭据，以及作为库、由插件打包的 gate |
 | 插件 | `packages/dsh-plugin` | DSH 插件：运行 gate 的 Host 半边，以及它自己的页面 |
 | Web 应用 | `apps/web` | Hub 的浏览器客户端（Vite、React、TypeScript），内嵌进 Hub 二进制 |
-| 部署 | `deploy/` | Hub 的服务配置示例（systemd、Caddy、PostgreSQL）：只是示例，没有在目标主机上执行过 |
+| 部署 | `deploy/` | Hub 的服务配置示例（systemd、Caddy、PostgreSQL）：只是示例；测试服务器上的安装和回滚脚本不在本仓库里 |
 | 文档 | `docs/`、`protocol/` | 架构、功能、设计文档和带日期的实现记录 |
 
 ## 环境要求
@@ -105,7 +105,7 @@ node scripts/verify-all.mjs            # every gate, one after another, no retry
 node scripts/verify-all.mjs --only docs
 ```
 
-六道门禁：docs、client-ts、gate、web、plugin、rust。Hub 里依赖 PostgreSQL 的测试需要 `DRC_PG_URL`；没有它时会打印 `skipped`，那不算持久化通过。每次运行的日志写在 `.local/verify/<timestamp>/` 下。[CI](.github/workflows/verify.yml) 在 GitHub 上运行同一个脚本，但还没有在 GitHub 的 runner 上跑过。
+六道门禁：docs、client-ts、gate、web、plugin、rust。Hub 里依赖 PostgreSQL 的测试需要 `DRC_PG_URL`；没有它时会打印 `skipped`，那不算持久化通过。每次运行的日志写在 `.local/verify/<timestamp>/` 下。[CI](.github/workflows/verify.yml) 在 GitHub 上运行同一个脚本，并且已经在 GitHub 的 runner 上通过。
 
 ## 文档
 
@@ -116,7 +116,7 @@ node scripts/verify-all.mjs --only docs
 
 ## 许可证
 
-AGPL-3.0-only；见 [LICENSE](LICENSE)。每个 crate 和包的版本都是 0.1.0。DSH 是独立产品，不属于本仓库；插件声明了它运行所需的 DSH 版本。
+AGPL-3.0-only；见 [LICENSE](LICENSE)。Hub 是 0.1.8（独立的发布线，tag 为 `v0.1.8`），插件是 0.1.4（发布在 npm 上，tag 为 `plugin-v0.1.4`），其余 crate 和包是 0.1.0。DSH 是独立产品，不属于本仓库；插件声明了它运行所需的 DSH 版本。
 
 ## 贡献与问题反馈
 

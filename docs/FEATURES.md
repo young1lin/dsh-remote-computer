@@ -2,7 +2,9 @@
 
 The user-facing features of the gateway line, each with its status and where it lives. The rules
 behind them are in [ARCHITECTURE.md](ARCHITECTURE.md); the owner's decisions in
-[the final plan](designs/gateway-final-2026-12-03.md). Every crate and package is version 0.1.0.
+[the final plan](designs/gateway-final-2026-12-03.md). The Hub is version 0.1.8 (its own release line,
+tagged `v0.1.8`) and the plugin 0.1.4 (published on npm, tagged `plugin-v0.1.4`); every other crate and
+package is 0.1.0.
 
 ## Status
 
@@ -12,9 +14,11 @@ behind them are in [ARCHITECTURE.md](ARCHITECTURE.md); the owner's decisions in
 | implemented, covered by tests | Built, with tests, but not exercised by that simulation |
 | designed, not implemented | Settled in the design and absent from the code |
 
-No feature has run against the real DSH or on a public address yet. The simulation drove the Rust
-gate; the plugin and its TypeScript gate library are covered by their own tests against an
-in-process fake Hub and a fake DSH.
+The plugin has run inside the real DSH 0.2.2-rc.5, and a real DSH page has been opened through a Hub on
+loopback (the records of 2026-12-04); builds of this line up to 0.1.8 have run on the owner's own test
+server (2026-12-07 to 2026-12-08). There is no production deployment. The simulation drove the Rust gate;
+the plugin and its TypeScript gate library are covered by their own tests against an in-process fake Hub
+and a fake DSH.
 
 ## Accounts and Sign-in (Hub)
 
@@ -65,8 +69,19 @@ in-process fake Hub and a fake DSH.
 | A machine is its device id (2026-12-05): one live allowlist row, one pinned key and one connection per id, whatever `room` its hello names; an account reaches a machine through its access alone | implemented, covered by `an_allowlisted_key_joins_whatever_room_its_hello_names` and the Hub, gate and plugin suites; not run on the deployed Hub | `crates/hub/src/allowlist.rs`, `hub.rs`, `store.rs`; [the record](implement/hub-rooms-removed-2026-12-05.md) |
 | An account deletion beside a grant of the same machine to another account: the machine stays with that account (one lock per machine, 2026-12-05) | implemented, covered by `a_machine_granted_to_another_account_during_a_deletion_stays` | `crates/hub/src/accounts.rs`, `machine_grants.rs`, `machine_join.rs`; `crates/hub/tests/admin.rs` |
 | Grant an access from the Hub host (`dsh-remote-hub machine grant`) | implemented, covered by tests | `crates/hub/src/main.rs`, `machine_grants.rs` |
-| PostgreSQL persistence, the schema migration and the pruning of session rows | implemented, covered by tests | `crates/hub/src/store.rs`, `sessions.rs`, `crates/hub/migrations/0001_init.sql`; `crates/hub/tests/` (need `DRC_PG_URL`) |
+| PostgreSQL persistence, the schema migrations and the pruning of session rows | implemented, covered by tests | `crates/hub/src/store.rs`, `sessions.rs`, `crates/hub/migrations/0001_init.sql`; `crates/hub/tests/` (need `DRC_PG_URL`) |
 | Permission levels on an access (read, operate, approve, admin) | designed, not implemented | The first release has no levels ([the final plan](designs/gateway-final-2026-12-03.md), section 11) |
+
+## Usage, Traffic and the Event Bus (Hub)
+
+| Feature | Status | Where it lives |
+| --- | --- | --- |
+| Per-account x machine traffic accounting on both hops (2026-12-07): six counters per pair (browser wire and original bytes, tunnel bytes, each direction); a five-second flush adds its deltas to the stored totals in one transaction, and a restart seeds the counters from the table | implemented, covered by the counter, relay and reload tests (PostgreSQL) | `crates/hub/src/traffic.rs`, `traffic_store.rs`, `migrations/0004_traffic.sql`; [the record](implement/hub-traffic-2026-12-07.md) |
+| Daily and monthly totals, the 24-hour and 30-day trends, and the administrator's per-pair rows (2026-12-07): hourly buckets written in the same transaction as the totals, a timezone offset for the local day and month boundaries (approximate for half-hour zones and daylight changes), buckets kept 90 days | implemented, covered by `traffic_buckets` (7 cases, PostgreSQL) | `migrations/0005_traffic_buckets.sql`, `traffic_store.rs`, `traffic_sampler.rs`; [the record](implement/hub-event-bus-2026-12-07.md) |
+| The account event bus (`GET /api/v0/bus`, 2026-12-07): one WebSocket per page load with subscribe and unsubscribe over the presence, activity and traffic topics; topic filters, per-topic sequence numbers, byte budgets, a 10/s subscribe limit and a resync when a subscriber lags; the connection follows the session's factor, access and machine cookie lifetime | implemented, covered by the tunnel rig tests (auth, Origin, filter, expiry, a grant revoke and lag resync) and the web client's tests; live bandwidth was not measured | `crates/hub/src/bus.rs`, `bus_ws.rs`, `router.rs`; `apps/web/src/bus.ts`; [the record](implement/hub-event-bus-2026-12-07.md) |
+| The Usage page and live traffic (2026-12-07): an account's own daily and monthly totals and its traffic ECG; the administrator's period cards and trend (a 30-second refresh, paused while the tab is hidden); Activity rows that arrive live; the Add-machine page no longer polls | implemented, covered by the web gate's tests and a headless Chromium walk at 1440 and 390 CSS pixels ([the record](implement/hub-web-responsive-2026-12-07.md)); the canvas was not measured for bandwidth | `apps/web/src/pages/Usage.tsx`, `Traffic.tsx`, `components/TrafficEcg.tsx`, `components/TrendChart.tsx`; `apps/web/src/bus.ts` |
+| A machine's name persists on the Hub (2026-12-07, Hub 0.1.4 and plugin 0.1.4): the plugin's `machine.json` name is authoritative and is announced again on a rename; the Hub keeps one name row per machine id and shows it while the machine is offline; there is no Hub-side rename | implemented, covered by `a_machine_name_persists_past_the_hubs_memory` and a live binary test | `crates/hub/src/machine_names.rs`, `migrations/0003_machines.sql`; [the record](implement/hub-machine-name-2026-12-07.md) |
+| The web app's shell on a narrow window (2026-12-07): below 768 CSS pixels the navigation opens as a drawer; the desktop sidebar resizes and collapses to an icon rail; tables stack with visible labels; explicit Hub links use browser history without reloading the document | implemented, covered by the web gate's tests and a headless Chromium walk at 1440 and 390 CSS pixels | `apps/web/src/Shell.tsx`, `navigation.tsx`, `styles.css`; [the record](implement/hub-web-responsive-2026-12-07.md) |
 
 ## Audit Trail (Hub)
 
@@ -126,10 +141,11 @@ in-process fake Hub and a fake DSH.
 
 ## Not Built
 
-- Permission levels on an access, quotas and rate limits beyond the login limiter, end-to-end
-  encryption of the relayed page, a signed Hub welcome, passkeys on an IP-literal origin: designed
-  as not built ([the final plan](designs/gateway-final-2026-12-03.md), sections 0 and 11).
-- The public deployment. [deploy/hub-service.md](../deploy/hub-service.md) is a recipe that has not
-  been executed on a target host; the simulation ran nginx on one machine with a self-signed
-  certificate.
-- A check against the real DSH, OpenResty, or a gate's trust of the Hub's certificate: not run.
+- Permission levels on an access, per-account quotas and rate limits beyond the login limiter and the
+  event bus's own budgets, end-to-end encryption of the relayed page, a signed Hub welcome, passkeys on
+  an IP-literal origin: designed as not built ([the final plan](designs/gateway-final-2026-12-03.md),
+  sections 0 and 11).
+- A production deployment. A test deployment runs on the owner's own server (builds up to 0.1.8);
+  [deploy/hub-service.md](../deploy/hub-service.md) is a recipe, and no load test has been run.
+- OpenResty, a private or self-signed Hub certificate that a gate must be told to trust, macOS, and the
+  load, memory and connection budgets: not run.

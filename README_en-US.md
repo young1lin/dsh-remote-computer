@@ -16,10 +16,11 @@ browser -- HTTPS / WSS --> your proxy (TLS) --> Hub (accounts, access, the relay
                                                 |  gate (inside the DSH Host) -- HTTP / WS --> DSH on loopback
 ```
 
-**Status.** Version 0.1.0. The Hub, both gates, the plugin and the web app are implemented and covered by
-tests, and the Hub and the Rust gate passed a [local production simulation](docs/implement/gateway-local-sim-2026-12-03.md)
-of 25 checks. Nothing is deployed on a public address, and [the feature list](docs/FEATURES.md) says per
-feature what was exercised and what was not. Read the security model below before you run a Hub.
+**Status.** Hub 0.1.8; plugin 0.1.4 (published on npm). The Hub, both gates, the plugin and the web app are
+implemented and covered by tests, and the Hub and the Rust gate passed a [local production simulation](docs/implement/gateway-local-sim-2026-12-03.md)
+of 25 checks. The plugin has since run against the real DSH 0.2.2-rc.5, and a build of the line runs on the owner's
+own test server. There is no production deployment, and this README names no deployment address. [The feature list](docs/FEATURES.md)
+says per feature what was exercised and what was not. Read the security model below before you run a Hub.
 
 ## Security model
 
@@ -76,7 +77,7 @@ The Rust gate `dsh-gate`, the reference and the test harness, is a separate proc
 | TypeScript gate | `packages/drc-client-ts`, `packages/drc-gate` | The device key and the hello credential, then the gate as a library that the plugin bundles |
 | Plugin | `packages/dsh-plugin` | The DSH plugin: the Host half that runs the gate, and its page |
 | Web app | `apps/web` | The Hub's browser client (Vite, React, TypeScript), embedded into the Hub binary |
-| Deployment | `deploy/` | The Hub service recipe (systemd, Caddy, PostgreSQL): a recipe, not executed on a target host |
+| Deployment | `deploy/` | The Hub service recipe (systemd, Caddy, PostgreSQL): a recipe; the test server's install and rollback scripts are not in this repository |
 | Documents | `docs/`, `protocol/` | The architecture, the features, the designs and the dated implementation records |
 
 ## Requirements
@@ -152,8 +153,7 @@ node scripts/verify-all.mjs --only docs
 
 Six gates: docs, client-ts, gate, web, plugin, rust. The Hub's PostgreSQL-backed tests need `DRC_PG_URL`;
 without it they print `skipped`, which is not a pass of persistence. Each run writes its logs under
-`.local/verify/<timestamp>/`. [CI](.github/workflows/verify.yml) runs the same script on GitHub; it has not
-run on a GitHub runner yet.
+`.local/verify/<timestamp>/`. [CI](.github/workflows/verify.yml) runs the same script on GitHub, and it has passed on a GitHub runner.
 
 ## Documentation
 
@@ -166,7 +166,7 @@ run on a GitHub runner yet.
 
 ## License
 
-AGPL-3.0-only; see [LICENSE](LICENSE). Every crate and package is version 0.1.0. DSH is a separate product and
+AGPL-3.0-only; see [LICENSE](LICENSE). The Hub is 0.1.8 (its own release line, tagged `v0.1.8`), the plugin 0.1.4 (published on npm, tagged `plugin-v0.1.4`); every other crate and package is 0.1.0. DSH is a separate product and
 not part of this repository; the plugin declares the DSH it runs in.
 
 ## Contributing and reporting a problem

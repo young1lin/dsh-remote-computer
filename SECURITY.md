@@ -2,8 +2,8 @@
 
 ## Supported version
 
-Version 0.1.0, the `main` branch. This project deploys nothing on a public address; a Hub is run by its
-operator.
+The Hub 0.1.8 and the plugin 0.1.4 (npm), the `main` branch. There is no production deployment; a test
+deployment runs on the owner's own server, and this repository names no address. A Hub is run by its operator.
 
 ## Report a vulnerability
 

@@ -3,7 +3,7 @@
 The gateway line: what the repository builds, how its parts trust each other, and what is verified. The owner's
 decisions are in [the final plan](designs/gateway-final-2026-12-03.md), the wire rules in
 [page-tunnel-v0.md](../protocol/page-tunnel-v0.md), the features and their status in [FEATURES.md](FEATURES.md).
-Every crate and package is version 0.1.0.
+The Hub is version 0.1.8 (its own release line) and the plugin 0.1.4 (npm); every other crate and package is 0.1.0.
 
 ## 1. Goal and Deployment
 
@@ -20,7 +20,8 @@ Hub routes: `/api/v0/*` (accounts), `/tunnel` (gates) and `/m/<machine-id>/...` 
 public IP, no domain name, the Hub on a port of its own, 8443, since the IP's 443 may serve another site whose `/drc`
 redirects to the Hub (owner decision of 2026-12-06, in [the Hub service recipe](../deploy/hub-service.md)): nginx only terminates TLS and forwards to the Hub on loopback, overwriting
 `X-Real-IP` and `X-Forwarded-For` with the address it saw, so the Hub can bind tickets, proofs and machine cookies
-to the client address. The Hub and every machine page share one origin. Nothing is deployed on a public address (section 13).
+to the client address. The Hub and every machine page share one origin. A build of this line runs on the owner's own
+test server; there is no production deployment, and this document names no address (section 13).
 
 ## 2. Components and Trust Boundaries
 
@@ -343,13 +344,14 @@ Two gates implement the machine side: the Rust binary `dsh-gate` (`crates/gate`)
 
 ## 10. Storage
 
-With `DRC_PG_URL` the Hub applies its migrations under `crates/hub/migrations/` (one baseline, `0001_init.sql`, then `0002`, which
-gives an invitation its method; a database remembers their checksums, so a binary older than an applied migration does not start
-against it), and uses:
+With `DRC_PG_URL` the Hub applies its migrations under `crates/hub/migrations/` (one baseline, `0001_init.sql`; `0002` gives
+an invitation its method, `0003` the persisted machine names, `0004` the traffic totals and `0005` the hourly buckets; a
+database remembers their checksums, so a binary older than an applied migration does not start against it), and uses:
 `accounts` (the Argon2id hash, the lockout state, the authenticator secret, sealed, the administrator flag, the credential epoch);
 `account_sessions` (web cookie sessions); `passkeys` and `account_invitations` (with each invitation's method); `device_allowlist`;
-`machine_grants` (an access with its expiry) and `machine_join_tickets`; `devices`
-and `device_keys`, written through one bounded queue (1024 entries; a full queue drops the write and counts it on
+`machine_grants` (an access with its expiry) and `machine_join_tickets`; `machines` (the announced name of a machine,
+synced from the plugin); `traffic` and `traffic_buckets` (the per-account x machine totals and the hourly buckets, which
+are kept 90 days); `devices` and `device_keys`, written through one bounded queue (1024 entries; a full queue drops the write and counts it on
 `/healthz`); `audit_events`, the audit trail (2026-12-06, [the record](implement/hub-audit-2026-12-06.md)): appended
 by the action that caused each event, never updated, its names copied in so a record outlives its account and
 machine, a failed write counted on `/healthz` as `auditWritesFailed`, read in full by an administrator and in part by
@@ -367,8 +369,9 @@ the rows an earlier Hub left in clear are sealed once at start, each by a compar
 dump of it therefore holds nothing that computes a code; who holds both the key file and a dump does, as who
 holds the password hashes can guess a password.
 
-The schema holds those tables and nothing else: the first version starts from one baseline (2026-12-06,
-[the record](implement/schema-baseline-2026-12-06.md)). From 0.1.0 on a change to the schema is a new migration
+The schema holds those tables and nothing else: the first version started from one baseline (2026-12-06,
+[the record](implement/schema-baseline-2026-12-06.md)); migrations `0002` to `0005` add the columns and tables
+above. From 0.1.0 on a change to the schema is a new migration
 and no applied file is edited or removed: a live database holds the checksums of the migration files, so a table
 the Hub stops using stays in place.
 
@@ -400,6 +403,7 @@ allow the body size DSH's `/api` transport accepts, turn buffering off and allow
 | Hello | `ts` within 5 minutes; replay cache of 4096 nonces |
 | Tunnel | 256 concurrent streams per tunnel; header JSON 64 KiB; one `data` frame 1 MiB; 1 MiB of initial credit per stream direction; machine announcement at most 16 KiB |
 | Hub queues | 256 messages and 16 MiB queued per peer before it is disconnected; 128 queued items per stream and 1024 per gate |
+| Event bus | 8 connections per account and 64 globally, 3 topics per connection, 10 subscribe requests a second, a 64 KiB send queue per subscriber and a 4 KiB uplink frame per message |
 | Memory tables | 4096 enter tickets, 4096 proofs, 65 536 machine sessions, 1024 pending WebAuthn challenges, 4096 entries in the address table |
 | A relayed body | Not under the Hub's body limit: it flows under the tunnel's credit, so the proxy's limit is the effective one |
 | Sessions | 12 hours, or 30 days with "Keep me signed in"; the machine cookie at most 12 hours and never past its session |
@@ -434,12 +438,19 @@ English, light and dark, on a temporary Hub built from the tree (a scratch datab
 authenticator code); and the Remote Computer page, the Hub confirmation dialog and the row's Configure page on a DSH
 0.2.2-rc.5 test instance in both languages and both themes, the language changed while the page was open.
 
+**Run on the owner's test server (2026-12-07 to 2026-12-08):** builds up to 0.1.8 were installed behind TLS; the
+last one started, `/healthz` answered 200 with PostgreSQL enabled, both host peers reconnected, the served app files
+matched the built ones, and the sign-in page drew the build's wordmark in a headless browser. The records name what
+was and was not driven there; the signed-in shell and the sidebar chord were not. It is a test deployment, not a
+production one, and no address is published.
+
 **Not exercised or not built:**
 
-- OpenResty (nginx stood in), and a gate's trust of the Hub's certificate (the gates dialled `ws://` on loopback).
-  Passkeys on either origin. The real DSH ran through a Hub on 2026-12-04 on loopback only, without TLS: a Hub in
-  WSL and real Hosts of the installed runtime on Windows ([the plugin record](implement/plugin-real-dsh-2026-12-04.md),
-  [the proof record](implement/hub-enter-proof-2026-12-04.md)); the simulation itself used a fake.
+- OpenResty (nginx stood in), a private or self-signed Hub certificate that a gate must be told to trust (the gates
+  of the 2026-12-04 real-DSH run dialled `ws://` on loopback). Passkeys on either origin. The real DSH ran through a
+  Hub on 2026-12-04 on loopback only, without TLS: a Hub in WSL and real Hosts of the installed runtime on Windows
+  ([the plugin record](implement/plugin-real-dsh-2026-12-04.md), [the proof record](implement/hub-enter-proof-2026-12-04.md));
+  the simulation itself used a fake.
 - The TypeScript gate library and the plugin against `access-revoked`, `revoke-access` and the terminal
   `machine_revoked` (section 9): not implemented there, not run. Load, memory and connection budgets.
 - The 2026-12-05 changes on a running Hub: the Users and Sign-in security pages in a browser, and the tunnels a
@@ -449,5 +460,6 @@ authenticator code); and the Remote Computer page, the Hub confirmation dialog a
   row's Configure page; the same was not done through the Hub, and macOS was not run.
 - The language and theme walk in another browser than Chromium, the passkey pages in their on state (the Hub of the
   walk was on an IP origin), and a machine list with a machine in it.
-- A signed Hub welcome (the pin is by URL), permission levels, quotas and rate limits, end-to-end encryption of the
-  relayed page: designed as not built. Any public deployment.
+- A signed Hub welcome (the pin is by URL), permission levels, per-account quotas and rate limits beyond the login
+  limiter and the event bus's budgets, end-to-end encryption of the relayed page: designed as not built. A production
+  deployment: the test server is not one.
