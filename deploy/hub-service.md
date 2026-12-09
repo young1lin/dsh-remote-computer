@@ -1,7 +1,9 @@
 # Hub service recipe (systemd + Caddy + PostgreSQL)
 
 Status: **recipe only**. Nothing on this page has been installed, executed or measured on a target host.
-Every command below is written to be copied by an operator; none was run as part of writing this page.
+Every command below is written to be copied by an operator; none was run as part of writing this page. The
+owner's test server runs a build of this line (up to 0.1.8), installed and rolled back by scripts kept outside
+this repository; this page is the design example, not that procedure.
 Files of this recipe: [hub.service](hub.service) (systemd unit), [Caddyfile](Caddyfile) (TLS termination for
 `https://` and `wss://` on a LAN name). The Hub code itself was not changed for this page; the limits quoted
 are the ones in the code today, with their location.
