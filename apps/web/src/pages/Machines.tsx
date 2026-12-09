@@ -7,6 +7,8 @@ import type { Transport } from '../transport';
 import { LoopbackBadge, Shell } from '../Shell';
 import { refusalNotice } from '../refusal';
 import { ProveDialog } from './ProveDialog';
+import { OpenModeDialog } from './OpenModeDialog';
+import { getOpenModeChoice, setOpenMode, type OpenMode } from '../open-mode';
 import { TunnelMachines } from './TunnelMachines';
 
 /** What the prove dialog is open for on this page: an Open, a renewal (with its lifetime), or a grant's revocation. */
@@ -24,6 +26,10 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
   const whoami = session.whoami;
   const [asking, setAsking] = useState<Asking | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
+  // The first Open asks where the machine page lands (owner decision of 2026-12-09); a remembered choice
+  // becomes the stored preference, and the proof that may follow carries the chosen mode through.
+  const [modeAsk, setModeAsk] = useState<MachineSummary | null>(null);
+  const pendingMode = useRef<OpenMode | null>(null);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   // A machine's page the Hub refused to load lands here with the reason (Q8 of the 2026-12-04 flow review); the
@@ -46,6 +52,8 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
       if (!event.persisted) return;
       setOpening(null);
       setAsking(null);
+      setModeAsk(null);
+      pendingMode.current = null;
       setVersion((count) => count + 1);
       changed.current();
     }
@@ -54,14 +62,29 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
   }, []);
 
   // The enter, asked of the Hub first so its refusal lands on this page and not as a JSON answer in the browser:
-  // when the ask passes (204), the browser navigates to the enter link, which hands the page over (303).
-  async function enter(machine: MachineSummary) {
+  // when the ask passes (204), the browser navigates to the enter link, which hands the page over (303). In
+  // new-tab mode the tab is born inside the click's gesture (a blank page, so no popup refusal), its opener is
+  // severed (the relayed page is untrusted content), and the ask then writes the enter link into it; a refused
+  // ask closes the blank tab and the refusal stays on this page. A browser that refuses the tab falls back to
+  // this tab, the status quo.
+  async function enter(machine: MachineSummary, mode: OpenMode) {
     if (!machine.enter) return;
     setOpening(machine.id);
+    let tab: Window | null = null;
+    if (mode === 'new-tab') {
+      tab = window.open('', '_blank');
+      if (tab) tab.opener = null;
+    }
     try {
       await api.enter(machine.enter);
-      window.location.assign(machine.enter);
+      if (tab) {
+        tab.location.assign(machine.enter);
+        setOpening(null);
+      } else {
+        window.location.assign(machine.enter);
+      }
     } catch (caught) {
+      tab?.close();
       if (caught instanceof ApiError && caught.code === 'proof_required') setAsking({ kind: 'open', machine });
       else setError(messageOf(caught, t));
       setOpening(null);
@@ -70,11 +93,22 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
 
   function open(machine: MachineSummary) {
     setError(null);
+    const saved = getOpenModeChoice();
+    if (saved === null) {
+      setModeAsk(machine);
+      return;
+    }
+    proceed(machine, saved);
+  }
+
+  // The proof, unless a remembered one is live; the chosen mode waits for it.
+  function proceed(machine: MachineSummary, mode: OpenMode) {
     if (!rememberedProofLive(whoami)) {
+      pendingMode.current = mode;
       setAsking({ kind: 'open', machine });
       return;
     }
-    void enter(machine);
+    void enter(machine, mode);
   }
 
   // Revoking a grant follows the Open's rule: asked for through the dialog unless a remembered proof is live,
@@ -108,7 +142,9 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
     onChanged();
     if (!ask) return;
     if (ask.kind === 'open') {
-      await enter(ask.machine);
+      const mode = pendingMode.current ?? getOpenModeChoice() ?? 'same-tab';
+      pendingMode.current = null;
+      await enter(ask.machine, mode);
       return;
     }
     if (ask.kind === 'renew') {
@@ -138,6 +174,18 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
       {refusal && !error && <p className="error tint" role="alert" data-testid="machine-refusal">{t(refusal.key, refusal.params)}</p>}
       {error && <p className="error tint" role="alert">{error}</p>}
       <TunnelMachines remembered={rememberedProofLive(whoami)} opening={opening} version={version} onOpen={open} onRenew={(machine) => setAsking({ kind: 'renew', machine, days: 90 })} onRevoke={revokeAsk} />
+      {modeAsk && (
+        <OpenModeDialog
+          machine={modeAsk}
+          onChoose={(mode, remember) => {
+            if (remember) setOpenMode(mode);
+            const machine = modeAsk;
+            setModeAsk(null);
+            proceed(machine, mode);
+          }}
+          onClose={() => setModeAsk(null)}
+        />
+      )}
       {asking?.kind === 'open' && <ProveDialog subject={t('machines.subject_open', { name: asking.machine.name })} whoami={whoami} onProved={() => void proved()} onClose={() => setAsking(null)} />}
       {asking?.kind === 'revoke' && <ProveDialog subject={t('machines.subject_revoke', { name: asking.machine.name })} whoami={whoami} onProved={() => void proved()} onClose={() => setAsking(null)} />}
       {asking?.kind === 'renew' && (

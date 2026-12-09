@@ -79,7 +79,8 @@ evidence and adjust the adaptation design.
    [per-account x machine traffic accounting, both hops, durable](docs/implement/hub-traffic-2026-12-07.md),
    [the Hub WebSocket fixes and the small history first open](docs/implement/hub-ws-fixes-small-history-2026-12-07.md),
    [the favicon of the Hub web app: a monitor showing an orca](docs/implement/web-favicon-2026-12-08.md),
-   [the shell's chord and its wordmark](docs/implement/web-shell-chord-mark-2026-12-08.md).
+   [the shell's chord and its wordmark](docs/implement/web-shell-chord-mark-2026-12-08.md),
+   [where an Open lands: the reader's tab preference](docs/implement/web-open-mode-2026-12-09.md).
 
 ## Project Skills
 

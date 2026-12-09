@@ -8,5 +8,8 @@ export const prefs: Record<keyof typeof english, string> = {
   system: '跟随系统',
   light: '浅色',
   dark: '深色',
+  open_mode: '机器打开方式',
+  open_mode_same: '当前页继续',
+  open_mode_new: '新开标签页',
   close: '关闭',
 };

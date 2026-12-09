@@ -1,6 +1,7 @@
 import { useId, useRef, type ReactNode } from 'react';
 import { LOCALES, intlTag, setLocale, useLocale, useT, type Locale } from './i18n';
 import { setTheme, useThemeChoice, type ThemeChoice } from './theme';
+import { setOpenMode, useOpenModeChoice, type OpenMode } from './open-mode';
 
 function nativeName(locale: Locale): string {
   return new Intl.DisplayNames([locale], { type: 'language' }).of(locale) ?? locale;
@@ -11,6 +12,7 @@ export function Preferences({ account, signOut }: { account?: ReactNode; signOut
   const t = useT();
   const locale = useLocale();
   const theme = useThemeChoice();
+  const openMode = useOpenModeChoice();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   return (
@@ -52,6 +54,13 @@ export function Preferences({ account, signOut }: { account?: ReactNode; signOut
               <option value="system">{t('prefs.system')}</option>
               <option value="light">{t('prefs.light')}</option>
               <option value="dark">{t('prefs.dark')}</option>
+            </select>
+          </label>
+          <label className="preferences-row">
+            <span>{t('prefs.open_mode')}</span>
+            <select value={openMode ?? 'same-tab'} onChange={(event) => setOpenMode(event.target.value as OpenMode)}>
+              <option value="same-tab">{t('prefs.open_mode_same')}</option>
+              <option value="new-tab">{t('prefs.open_mode_new')}</option>
             </select>
           </label>
           {signOut && <footer className="preferences-footer">{signOut}</footer>}

@@ -24,6 +24,12 @@ export const machines = {
   /** The answer to a machine that just joined; the Add page's buttons say the same. */
   confirm: 'Confirm',
   reject: 'Reject',
+  /** The first Open's choice of where the machine page lands (owner decision of 2026-12-09). */
+  open_mode_title: 'Opening {name}',
+  open_mode_intro: 'Where should the machine page open? Remembered, your choice becomes the default (Settings can change it); otherwise it serves this open only.',
+  open_mode_same: 'Continue in this tab',
+  open_mode_new: 'Open a new tab',
+  open_mode_remember: 'Remember my choice',
   opening: 'Opening…',
   open: 'Open',
   renew: 'Renew',
