@@ -118,3 +118,28 @@ Self-review; no independent review was run.
   shows as its error; not part of this change), macOS and a real AltGr key (both by the unit test through
   the platform string and `getModifierState`), Firefox and Safari. The deployment is the owner's test
   server only: nothing was pushed to a git remote, released or published.
+
+## Fix: a modal nested in the drawer (2026-12-09)
+
+An independent review of `d58983d..58fff81` found one reproducible defect in the chord above: on a narrow
+window, with the drawer open and the settings dialog open inside it, Ctrl+Alt+B closed the drawer but left
+the settings dialog `open`. The closed drawer is `display:none`, so the nested dialog was no longer painted,
+yet as an open modal dialog it kept the whole document inert: the top-bar menu button and the chord both
+stopped responding and the invisible settings dialog could not be reached. Escape closed it and recovered;
+a touch-only narrow window has no Escape and stayed locked until a reload.
+
+Cause: the handler took the first `dialog[open]` in document order, which is the drawer itself, so the
+"another modal is open" pass never saw the settings dialog nested inside it.
+
+- `apps/web/src/shortcut.ts`: `chordAction({mobile, collapsed, drawerOpen, otherModalOpen})` returns
+  `pass | collapse | expand | open-drawer | close-drawer`; any open modal besides the drawer passes.
+- `apps/web/src/Shell.tsx`: the handler computes `otherModalOpen` over all open modals excluding the drawer
+  and dispatches on `chordAction`, so with the settings dialog open in the drawer the chord passes (as it
+  already did on the desktop) instead of closing the drawer around it. Closing the drawer therefore can no
+  longer orphan a nested modal.
+- `apps/web/src/shortcut.test.ts`: the nested-modal pass (the regression) and the desktop/drawer toggles.
+
+Verification: `node scripts/verify-all.mjs --only docs,web` PASS (web gate now 88 tests); the built app in
+headless Edge against a stub API at 390 px: drawer + settings open, the chord passes and both stay open;
+Escape closes the settings, the chord then closes the drawer, and the menu button opens it again (no inert
+lock). Desktop pass-with-settings and the drawer-only toggle re-checked. Not deployed; the owner deploys.

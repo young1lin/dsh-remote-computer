@@ -4,7 +4,7 @@ import { useT, type MessageKey } from './i18n';
 import { Preferences } from './Preferences';
 import { HubLink } from './navigation';
 import { Brandmark } from './Brandmark';
-import { isSidebarShortcut, shortcutHint, shortcutKeys } from './shortcut';
+import { chordAction, isSidebarShortcut, shortcutHint, shortcutKeys } from './shortcut';
 import type { Transport } from './transport';
 
 // The shell of every signed-in page, on the geometry of the DSH web GUI (DeepSeek Harness 0.2.3-alpha.3 at
@@ -180,17 +180,20 @@ export function Shell({ page, session, onSignedOut, title, intro, actions, fill,
 
   // The sidebar's chord, bound as DSH binds its own on the web (src/shortcut.ts): Ctrl+Alt+B (Cmd+Alt+B on
   // macOS) on the page and inside editable regions, passing while another modal is open. The drawer of a
-  // narrow window is this sidebar's own modal: the chord opens and closes it.
+  // narrow window is this sidebar's own modal: the chord opens and closes it. A modal nested in the
+  // drawer (the settings dialog) counts as another modal, so the chord passes rather than closing the
+  // drawer around it and leaving that modal open but unpainted.
   useEffect(() => {
     function onKeydown(event: KeyboardEvent) {
       if (!isSidebarShortcut(event, platform)) return;
-      const modal = document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]');
-      if (modal && modal !== drawer.current) return;
+      const otherModalOpen = Array.from(document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]')).some((modal) => modal !== drawer.current);
+      const action = chordAction({ mobile, collapsed, drawerOpen: drawer.current?.open ?? false, otherModalOpen });
+      if (action === 'pass') return;
       event.preventDefault();
-      if (!mobile) {
+      if (action === 'collapse' || action === 'expand') {
         setSidebarCollapsed(!collapsed);
-      } else if (drawer.current?.open) {
-        drawer.current.close();
+      } else if (action === 'close-drawer') {
+        drawer.current?.close();
       } else {
         drawer.current?.showModal();
       }

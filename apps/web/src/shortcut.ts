@@ -35,3 +35,16 @@ export function shortcutKeys(platform: string): string {
 export function shortcutHint(platform: string): string {
   return mac(platform) ? 'Cmd+Alt+B' : 'Ctrl+Alt+B';
 }
+
+/** What the recognized chord does. `otherModalOpen` is any open modal besides the narrow window's own
+ *  drawer: the settings dialog nested in the drawer, the proof dialog, and so on. While one is open the
+ *  chord passes, so closing the drawer can never orphan a modal nested inside it: such a modal would stay
+ *  open but unpainted (its ancestor drawer is `display:none`) yet keep the whole document inert, locking
+ *  the narrow-screen navigation until Escape or a reload. */
+export type ChordAction = 'pass' | 'collapse' | 'expand' | 'open-drawer' | 'close-drawer';
+
+export function chordAction(state: { mobile: boolean; collapsed: boolean; drawerOpen: boolean; otherModalOpen: boolean }): ChordAction {
+  if (state.otherModalOpen) return 'pass';
+  if (!state.mobile) return state.collapsed ? 'expand' : 'collapse';
+  return state.drawerOpen ? 'close-drawer' : 'open-drawer';
+}
