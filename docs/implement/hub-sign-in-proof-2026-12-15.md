@@ -96,6 +96,31 @@ Not run: a browser through a running Hub and gate (the page's skip of the dialog
 the build only), the other Rust crates (unchanged, and none depends on the Hub), the TypeScript gate and plugin
 gates (unchanged), and any deployment. The test server still runs the build before this change.
 
+## Release and deployment (2026-12-15, after the merge)
+
+- Merged into `main` as `f8e2103` (a fast-forward of the owner's bundle) and released as Hub 0.1.9: `ca27cb9`
+  (`feat(hub): release the sign-in proof as 0.1.9`: `crates/hub/Cargo.toml`, `Cargo.lock` and the statements of the
+  current line), tagged `v0.1.9` (annotated, on `ca27cb9`) and pushed with `main`, atomically. The plugin is
+  unchanged at 0.1.4; a plain `v*` tag is a Hub release and publishes nothing to npm.
+- Re-verified on the machine that merged it, on `f8e2103` and again on `ca27cb9`: `node scripts/verify-all.mjs`
+  with the `docs`, `web` and `rust` gates (the last through WSL against a disposable PostgreSQL; no suite skipped;
+  the Hub 255 passed, 1 ignored), the two new tests included. `cargo fmt --check` did not reproduce there: that
+  WSL toolchain has no rustfmt, and the Windows rustfmt 1.11.0 disagrees with the whole crate (import ordering, in
+  files this change never touched), a toolchain difference and not this change.
+- Deployment, on the owner's word ("push, publish the new Hub tag, then deploy to the test server"): the Hub built
+  in WSL (`cargo build --locked --release -p dsh-remote-hub -j 4` on `ca27cb9`; sha256 `9ed3659b...77f0`,
+  14,568,240 bytes) with the `dist/` the `web` gate had built, and checked to embed `index.html`, `favicon.svg`,
+  `favicon.ico` and this build's script and stylesheet byte for byte, `signInProofUntil` in the script and in the
+  binary (the `whoami` key and the log line of the recorded proof), and not the previous script. The install script
+  on the server checked the hashes of the incoming and of the running binary (the chord-fix build of 2026-12-09),
+  kept it as the rollback (`/usr/local/bin/dsh-remote-hub.pre-signinproof-20261215T034136Z`), swapped it in
+  under a restore trap, restarted the service, and compared the served script, stylesheet and favicons with the
+  built files. After it: the service active, `/healthz` 200 (version 0.1.9, PostgreSQL enabled), both host peers
+  back; on the public TLS origin `/login` names this build's script and `/healthz` reports 0.1.9. The scripts and
+  outputs are owner-local, not in the repository.
+- Not exercised on the deployed Hub: a sign-in with a code and the Open that follows (that needs an account, and
+  the owner checks it there).
+
 ## Limitations
 
 - The machine row's "Ready" / "Needs a code" badge still follows the remembered proof only, so within the sixty
