@@ -51,7 +51,8 @@ test server; there is no production deployment, and this document names no addre
   fetches another machine's page under `/m/<id>/` with that machine's cookie while the cookie lives. A cookie's
   `Path` is no boundary between machines. What bounds it: changing a factor or issuing an invitation needs a fresh
   single-use proof, which only the person can give (section 3); an Open needs a proof, and within a remembered
-  proof's ten minutes a script can use it to open another machine; the machine cookie lasts at most 12 hours
+  proof's ten minutes a script can use it to open another machine, as it can take a single-use proof, the one a
+  sign-in gives included, by navigating first (the person's own Open then asks again); the machine cookie lasts at most 12 hours
   (section 7); the relay refuses a foreign `Origin` on a state-changing request (also section 7); the matching code
   binds the joining device's key (section 5). What does not: within those 12 hours a script in one machine's page
   can drive every other machine the same browser opened. Whether DSH pages of two machines collide in the shared
@@ -133,7 +134,11 @@ SameSite = Strict, Secure on https; 256 bits, of which only the SHA-256 is store
   and lapses after 60 seconds; with `remember` true it lasts ten minutes for the session and its address. The
   invitation, the two factor changes, the password and the administrator changes take a single-use proof only (the
   owner's Q1, extended on 2026-12-05): a remembered window does not cover handing out a factor or a credential, and
-  the web asks for each one with no "remember" box. Proofs live in memory, so a Hub
+  the web asks for each one with no "remember" box. A sign-in that verified a second factor (the code of a
+  password sign-in, or a passkey) is the new session's proof for one Open within 60 seconds, from the sign-in's
+  address, and for nothing else; `whoami.signInProofUntil` reports it until an Open spends it, and the web then opens
+  without the dialog (2026-12-15, [the record](implement/hub-sign-in-proof-2026-12-15.md): the code the sign-in took
+  cannot be entered again, so the first Open used to wait for the next one). Proofs live in memory, so a Hub
   restart asks again. Without one: 403 `proof_required`.
 
 A change of an account's credentials (a new password, set by the account or an administrator; a second factor reset;
@@ -248,7 +253,9 @@ Routing on the Hub's own origin:
 
 1. `GET /api/v0/machines/<id>/enter` checks the Hub session, the second factor, a live proof, the access and its
    expiry, and that the machine is online; it answers a navigation 303 to `<public origin>/m/<id>/?ticket=<t>` and
-   takes the proof. Any other request is the web client's ask before it navigates (a `fetch` that keeps the JSON of
+   takes the proof (a remembered one stays; otherwise a single-use one is spent, and only without one the
+   sign-in's, so what may be left behind opens one machine at most).
+   Any other request is the web client's ask before it navigates (a `fetch` that keeps the JSON of
    a refusal): 204, with no ticket and no proof taken, so a single-use proof yields one ticket (2026-12-04,
    [the record](implement/hub-enter-proof-2026-12-04.md)).
 2. The ticket lasts 60 seconds, is single-use, and is bound to the machine, the Hub session and the client address.

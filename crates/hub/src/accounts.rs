@@ -246,6 +246,11 @@ pub struct Login {
     pub account: String,
     pub account_id: i64,
     pub session: NewSession,
+    /// The second factor this sign-in verified: `"totp"` for the code of a password sign-in,
+    /// `"passkey"` for a passkey sign-in, `None` for a password alone (an account whose factor is
+    /// a passkey, or that has none yet). The router records it as the new session's proof for one
+    /// Open ([`crate::proofs::Proofs::record_sign_in`]).
+    pub factor: Option<&'static str>,
 }
 
 /// The summary of an account with the invitation its creation issued (the token once).
@@ -633,7 +638,12 @@ impl Accounts {
             .await
             .map_err(|e| AccountError::Database(e.to_string()))?;
         log_info!("login ok account_id={} keep={} expires_in_ms={}", row.id, keep, Lifetime::from_keep(keep).max_age_secs() * 1000);
-        Ok(self.mint_session(&row, keep, client).await?)
+        let mut login = self.mint_session(&row, keep, client).await?;
+        // Reached with TOTP on only past an accepted code (a missing or refused one returned).
+        if totp_on {
+            login.factor = Some("totp");
+        }
+        Ok(login)
     }
 
     /// Count a failure (a wrong password, a wrong or replayed code) and answer as the login
@@ -832,7 +842,7 @@ impl Accounts {
         }
         sessions::insert(&mut tx, &session, client).await?;
         tx.commit().await.map_err(db)?;
-        Ok(Login { cookie, account: row.name.clone(), account_id: row.id, session })
+        Ok(Login { cookie, account: row.name.clone(), account_id: row.id, session, factor: None })
     }
 
     async fn by_name(&self, name: &str) -> Result<Option<AccountRow>, AccountError> {
@@ -1333,7 +1343,9 @@ impl Accounts {
         })?;
         self.record_assertion(row.id, &stored, result, "sign-in").await?;
         log_info!("passkey sign-in ok account_id={} passkey_id={} keep={}", row.id, stored.id, keep);
-        Ok(self.mint_session(&row, keep, client).await?)
+        let mut login = self.mint_session(&row, keep, client).await?;
+        login.factor = Some("passkey");
+        Ok(login)
     }
 
     /// The counter rule of a verified assertion and what it records (the sign-in's and the

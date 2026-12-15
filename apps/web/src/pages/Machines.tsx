@@ -2,7 +2,7 @@ import { HubLink } from '../navigation';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, messageOf, type MachineDays, type MachineSummary } from '../api';
 import { useT } from '../i18n';
-import { rememberedProofLive, type Session } from '../session';
+import { rememberedProofLive, signInProofLive, type Session } from '../session';
 import type { Transport } from '../transport';
 import { LoopbackBadge, Shell } from '../Shell';
 import { refusalNotice } from '../refusal';
@@ -19,8 +19,9 @@ type Asking = { kind: 'open' | 'revoke'; machine: MachineSummary } | { kind: 're
 // section of the page, and the way to add one in the head. Opening a machine, renewing its grant and revoking it
 // need a fresh proof of the second factor (owner rules of 20:05, 20:45 and 21:10): each asks through ProveDialog
 // unless a remembered proof is live, and the Hub's 403 proof_required (a proof that ran out since whoami was read)
-// asks the same way; the enter is then followed. While no second factor is set up the app shows the notice
-// instead of this page (App.tsx).
+// asks the same way; the enter is then followed. The first Open after a sign-in with a second factor asks nothing:
+// the sign-in is its proof (owner decision of 2026-12-15). While no second factor is set up the app shows the
+// notice instead of this page (App.tsx).
 export function MachinesPage({ transport, session, onSignedOut, onChanged }: { transport: Transport; session: Extract<Session, { state: 'signed-in' }>; onSignedOut: () => void; onChanged: () => void }) {
   const t = useT();
   const whoami = session.whoami;
@@ -30,6 +31,8 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
   // becomes the stored preference, and the proof that may follow carries the chosen mode through.
   const [modeAsk, setModeAsk] = useState<MachineSummary | null>(null);
   const pendingMode = useRef<OpenMode | null>(null);
+  // An Open this page handed over spent the sign-in's proof, though whoami, read before, still reports it.
+  const signInSpent = useRef(false);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   // A machine's page the Hub refused to load lands here with the reason (Q8 of the 2026-12-04 flow review); the
@@ -77,6 +80,7 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
     }
     try {
       await api.enter(machine.enter);
+      signInSpent.current = true;
       if (tab) {
         tab.location.assign(machine.enter);
         setOpening(null);
@@ -85,8 +89,10 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
       }
     } catch (caught) {
       tab?.close();
-      if (caught instanceof ApiError && caught.code === 'proof_required') setAsking({ kind: 'open', machine });
-      else setError(messageOf(caught, t));
+      if (caught instanceof ApiError && caught.code === 'proof_required') {
+        pendingMode.current = mode;
+        setAsking({ kind: 'open', machine });
+      } else setError(messageOf(caught, t));
       setOpening(null);
     }
   }
@@ -101,9 +107,9 @@ export function MachinesPage({ transport, session, onSignedOut, onChanged }: { t
     proceed(machine, saved);
   }
 
-  // The proof, unless a remembered one is live; the chosen mode waits for it.
+  // The proof, unless a remembered one is live or the sign-in's own is still unspent; the chosen mode waits for it.
   function proceed(machine: MachineSummary, mode: OpenMode) {
-    if (!rememberedProofLive(whoami)) {
+    if (!rememberedProofLive(whoami) && (signInSpent.current || !signInProofLive(whoami))) {
       pendingMode.current = mode;
       setAsking({ kind: 'open', machine });
       return;

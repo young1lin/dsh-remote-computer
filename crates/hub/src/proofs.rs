@@ -11,11 +11,17 @@
 //! - a single-use proof (the default): sixty seconds, and the next gated action spends it -
 //!   whether that action then succeeds or is refused. Fail closed: two requests racing on one
 //!   proof must not both pass, and a refused action is not a reason to hand the proof back.
+//! - the proof a sign-in gave (owner decision of 2026-12-15): a sign-in that verified a second
+//!   factor - the authenticator code of a password sign-in, or a passkey - proves it for the new
+//!   session from the sign-in's IP. It opens one machine within sixty seconds and covers nothing
+//!   else: the code the sign-in took cannot be entered again (the step is spent), so without it
+//!   the first Open after a sign-in waited for the authenticator's next code.
 //!
-//! A gated action takes whichever kind is live, except the actions that change the account's
-//! factors or invite one (Q1 of the 2026-12-04 flow review): they take a single-use proof only
-//! ([`Proofs::spend_single_use`]), so a remembered window never covers handing out a factor. A
-//! session's record carries the IP of its latest proof. The table is bounded ([`MAX_PROOFS`]
+//! A gated action takes a remembered or a single-use proof, except the actions that change the
+//! account's factors or invite one (Q1 of the 2026-12-04 flow review): they take a single-use proof
+//! only ([`Proofs::spend_single_use`]), so a remembered window never covers handing out a factor.
+//! Opening a machine takes the sign-in's proof as well ([`Proofs::accepts_opening`]); no other
+//! action does. A session's record carries the IP of its latest proof. The table is bounded ([`MAX_PROOFS`]
 //! sessions; expired entries go first).
 
 use std::collections::HashMap;
@@ -26,6 +32,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub const REMEMBERED_WINDOW_MS: u64 = 10 * 60_000;
 /// How long a single-use proof waits for the action that spends it.
 pub const SINGLE_USE_WINDOW_MS: u64 = 60_000;
+/// How long the proof a sign-in gave waits for the Open that spends it: the single-use window.
+pub const SIGN_IN_WINDOW_MS: u64 = SINGLE_USE_WINDOW_MS;
 /// Sessions with a proof kept at most (expired ones go first, then the earliest to lapse).
 const MAX_PROOFS: usize = 4096;
 
@@ -36,15 +44,33 @@ struct Proof {
     remembered_until: Option<u64>,
     /// When the single-use proof lapses, or `None` once it was spent or none is live.
     single_until: Option<u64>,
+    /// When the proof the sign-in gave lapses, or `None` once an Open spent it or none is live.
+    sign_in_until: Option<u64>,
 }
 
 impl Proof {
-    fn live(&self, now_ms: u64) -> bool {
-        self.remembered_until.is_some_and(|until| until > now_ms) || self.single_until.is_some_and(|until| until > now_ms)
+    fn new(ip: IpAddr) -> Self {
+        Proof { ip, remembered_until: None, single_until: None, sign_in_until: None }
     }
 
+    fn live(&self, now_ms: u64) -> bool {
+        [self.remembered_until, self.single_until, self.sign_in_until].into_iter().flatten().any(|until| until > now_ms)
+    }
+
+    /// The latest end of what the record holds (`None` when it holds nothing).
     fn ends(&self) -> Option<u64> {
-        self.remembered_until.or(self.single_until)
+        [self.remembered_until, self.single_until, self.sign_in_until].into_iter().flatten().max()
+    }
+}
+
+/// Spend the proof `slot` holds when it is live at `now_ms`: `true` once, then `None`.
+fn spend(slot: &mut Option<u64>, now_ms: u64) -> bool {
+    match *slot {
+        Some(until) if until > now_ms => {
+            *slot = None;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -65,7 +91,7 @@ impl Proofs {
         let until = now_ms + if remember { REMEMBERED_WINDOW_MS } else { SINGLE_USE_WINDOW_MS };
         let mut entries = self.lock();
         self.prune(&mut entries, now_ms);
-        let proof = entries.entry(*hash).or_insert(Proof { ip, remembered_until: None, single_until: None });
+        let proof = entries.entry(*hash).or_insert(Proof::new(ip));
         proof.ip = ip;
         if remember {
             proof.remembered_until = Some(until);
@@ -75,49 +101,71 @@ impl Proofs {
         until
     }
 
-    /// Whether a proof of the session `hash` is live from `ip` at `now_ms`, taken by nothing:
-    /// what a request asks that only wants to know whether the gated action would pass (the
-    /// web client's ask before the navigation it follows with).
-    pub fn live(&self, hash: &[u8; 32], ip: IpAddr, now_ms: u64) -> bool {
+    /// The new session `hash` signed in from `ip` at `now_ms` with a second factor (an
+    /// authenticator code or a passkey): that sign-in is its proof for one Open within
+    /// [`SIGN_IN_WINDOW_MS`], and for nothing else. Answers when it lapses.
+    pub fn record_sign_in(&self, hash: &[u8; 32], ip: IpAddr, now_ms: u64) -> u64 {
+        let until = now_ms + SIGN_IN_WINDOW_MS;
+        let mut entries = self.lock();
+        self.prune(&mut entries, now_ms);
+        let proof = entries.entry(*hash).or_insert(Proof::new(ip));
+        proof.ip = ip;
+        proof.sign_in_until = Some(until);
+        until
+    }
+
+    /// Whether opening a machine would pass for the session `hash` from `ip` at `now_ms`, taken
+    /// by nothing: the web client's ask before the navigation it follows with. Any live proof
+    /// answers, the sign-in's included.
+    pub fn live_for_opening(&self, hash: &[u8; 32], ip: IpAddr, now_ms: u64) -> bool {
         self.lock().get(hash).is_some_and(|proof| proof.ip == ip && proof.live(now_ms))
     }
 
-    /// Whether a gated action may proceed for the session `hash` from `ip` at `now_ms`. A
-    /// remembered proof is taken without being spent; a single-use one is spent here.
+    /// Whether the navigation that opens a machine may proceed for the session `hash` from `ip`
+    /// at `now_ms`. A remembered proof is taken without being spent; otherwise a single-use proof
+    /// is spent here, and only without one the sign-in's. With both live, the one the person gave
+    /// for this Open goes, and what is left opens one machine at most: a single-use proof left
+    /// behind would cover a factor change or an invitation instead.
+    pub fn accepts_opening(&self, hash: &[u8; 32], ip: IpAddr, now_ms: u64) -> bool {
+        let mut entries = self.lock();
+        let Some(proof) = entries.get_mut(hash).filter(|proof| proof.ip == ip) else { return false };
+        if proof.remembered_until.is_some_and(|until| until > now_ms) {
+            return true;
+        }
+        spend(&mut proof.single_until, now_ms) || spend(&mut proof.sign_in_until, now_ms)
+    }
+
+    /// Whether a gated action other than opening a machine may proceed for the session `hash`
+    /// from `ip` at `now_ms`. A remembered proof is taken without being spent; a single-use one
+    /// is spent here; the sign-in's proof is neither taken nor touched.
     pub fn accepts(&self, hash: &[u8; 32], ip: IpAddr, now_ms: u64) -> bool {
         let mut entries = self.lock();
         let Some(proof) = entries.get_mut(hash).filter(|proof| proof.ip == ip) else { return false };
         if proof.remembered_until.is_some_and(|until| until > now_ms) {
             return true;
         }
-        match proof.single_until {
-            Some(until) if until > now_ms => {
-                proof.single_until = None;
-                true
-            }
-            _ => false,
-        }
+        spend(&mut proof.single_until, now_ms)
     }
 
     /// Whether an action that takes a single-use proof only may proceed for the session `hash`
-    /// from `ip` at `now_ms`: a live single-use proof is spent here; a remembered one is neither
-    /// taken nor touched.
+    /// from `ip` at `now_ms`: a live single-use proof is spent here; a remembered one and the
+    /// sign-in's are neither taken nor touched.
     pub fn spend_single_use(&self, hash: &[u8; 32], ip: IpAddr, now_ms: u64) -> bool {
         let mut entries = self.lock();
         let Some(proof) = entries.get_mut(hash).filter(|proof| proof.ip == ip) else { return false };
-        match proof.single_until {
-            Some(until) if until > now_ms => {
-                proof.single_until = None;
-                true
-            }
-            _ => false,
-        }
+        spend(&mut proof.single_until, now_ms)
     }
 
     /// When the remembered proof of the session `hash` ends, while one is live from `ip` at
     /// `now_ms`; `None` without one (never, ended, or proved from another IP).
     pub fn remembered_until(&self, hash: &[u8; 32], ip: IpAddr, now_ms: u64) -> Option<u64> {
         self.lock().get(hash).filter(|proof| proof.ip == ip).and_then(|proof| proof.remembered_until).filter(|until| *until > now_ms)
+    }
+
+    /// When the proof the sign-in of the session `hash` gave lapses, while it is live and unspent
+    /// from `ip` at `now_ms`; `None` otherwise (none given, spent by an Open, lapsed, or another IP).
+    pub fn sign_in_until(&self, hash: &[u8; 32], ip: IpAddr, now_ms: u64) -> Option<u64> {
+        self.lock().get(hash).filter(|proof| proof.ip == ip).and_then(|proof| proof.sign_in_until).filter(|until| *until > now_ms)
     }
 
     /// Drop what ended, then the earliest to end beyond the cap.
@@ -207,5 +255,45 @@ mod tests {
         assert!(proofs.accepts(&A, HOME, t), "the remembered one still covers the other gated actions");
         proofs.record(&A, HOME, t, false);
         assert!(!proofs.spend_single_use(&A, HOME, t + SINGLE_USE_WINDOW_MS), "lapsed after sixty seconds");
+    }
+
+    /// The proof a sign-in gave opens one machine from its IP within sixty seconds and covers no
+    /// other gated action; a remembered proof answers before it, and a single-use one is spent
+    /// before it, so no proof broader than one Open is left behind.
+    #[test]
+    fn the_sign_in_s_proof_opens_one_machine_and_covers_nothing_else() {
+        let proofs = Proofs::default();
+        let t = 1_700_000_000_000;
+        assert_eq!(proofs.record_sign_in(&A, HOME, t), t + SIGN_IN_WINDOW_MS);
+        assert_eq!(proofs.sign_in_until(&A, HOME, t), Some(t + SIGN_IN_WINDOW_MS));
+        assert_eq!(proofs.remembered_until(&A, HOME, t), None, "it is no remembered proof");
+        assert!(!proofs.accepts(&A, HOME, t), "a revoke or a renewal is not covered");
+        assert!(!proofs.spend_single_use(&A, HOME, t), "nor a factor change");
+        assert!(!proofs.live_for_opening(&A, ELSEWHERE, t) && !proofs.accepts_opening(&A, ELSEWHERE, t), "another IP has no proof");
+        assert_eq!(proofs.sign_in_until(&A, ELSEWHERE, t), None);
+        assert!(proofs.live_for_opening(&A, HOME, t), "the ask sees it");
+        assert!(proofs.live_for_opening(&A, HOME, t), "and takes nothing");
+        assert!(proofs.accepts_opening(&A, HOME, t), "the Open takes it");
+        assert_eq!(proofs.sign_in_until(&A, HOME, t), None, "spent");
+        assert!(!proofs.live_for_opening(&A, HOME, t) && !proofs.accepts_opening(&A, HOME, t), "one Open only");
+        proofs.record_sign_in(&A, HOME, t);
+        assert!(proofs.accepts_opening(&A, HOME, t + SIGN_IN_WINDOW_MS - 1), "live to the last millisecond");
+        proofs.record_sign_in(&A, HOME, t);
+        assert!(!proofs.live_for_opening(&A, HOME, t + SIGN_IN_WINDOW_MS), "lapsed after sixty seconds");
+        assert!(!proofs.accepts_opening(&A, HOME, t + SIGN_IN_WINDOW_MS));
+        assert_eq!(proofs.sign_in_until(&A, HOME, t + SIGN_IN_WINDOW_MS), None);
+        // Beside a single-use proof that one goes first and the sign-in's is left, which opens one
+        // machine and covers no factor change; beside a remembered one neither is spent.
+        proofs.record_sign_in(&A, HOME, t);
+        proofs.record(&A, HOME, t, false);
+        assert!(proofs.accepts_opening(&A, HOME, t));
+        assert!(!proofs.spend_single_use(&A, HOME, t), "the single-use proof went first: no factor change is left covered");
+        assert_eq!(proofs.sign_in_until(&A, HOME, t), Some(t + SIGN_IN_WINDOW_MS), "the sign-in's is left");
+        assert!(proofs.accepts_opening(&A, HOME, t), "for one more Open");
+        assert!(!proofs.accepts_opening(&A, HOME, t), "and no further");
+        proofs.record_sign_in(&A, HOME, t);
+        proofs.record(&A, HOME, t, true);
+        assert!(proofs.accepts_opening(&A, HOME, t));
+        assert!(proofs.sign_in_until(&A, HOME, t).is_some(), "a remembered proof answers first and spends nothing");
     }
 }

@@ -321,7 +321,7 @@ async fn a_login_sets_a_cookie_whose_value_is_in_no_table() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "another random value resolves to nothing");
     let (status, headers, body) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&value), None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({ "account": rig.name, "sessionExpiresAt": rig.now.load(Ordering::SeqCst) + 12 * 3600_000, "admin": rig.is_admin().await, "totpEnabled": false, "passkeys": 0, "secondFactorOn": false, "passkeysAvailable": false, "rememberedProofUntil": null }), "whoami: {body}");
+    assert_eq!(body, json!({ "account": rig.name, "sessionExpiresAt": rig.now.load(Ordering::SeqCst) + 12 * 3600_000, "admin": rig.is_admin().await, "totpEnabled": false, "passkeys": 0, "secondFactorOn": false, "passkeysAvailable": false, "rememberedProofUntil": null, "signInProofUntil": null }), "whoami: {body}");
     assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
     rig.cleanup().await;
 }

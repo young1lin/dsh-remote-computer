@@ -587,6 +587,10 @@ async fn a_passkey_proves_the_signed_in_session_once_per_challenge() {
     let (status, headers, body) = rig.verify(&rig.assert_credential(&sign_in, ORIGIN), false).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     let cookie = cookie_value(&headers);
+    // The passkey sign-in is the session's proof of one Open (owner decision of 2026-12-15),
+    // from its address only; it is no remembered proof.
+    let (_, _, whoami) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&cookie), None).await;
+    assert_eq!((whoami["signInProofUntil"].as_u64(), whoami["rememberedProofUntil"].clone()), (Some(rig.now.load(Ordering::SeqCst) + 60_000), Value::Null), "{whoami}");
     let signed = |cookie: &str| -> Vec<(&'static str, String)> {
         let mut headers = rig.csrf();
         headers.extend(rig.cookie_header(cookie));
@@ -641,6 +645,8 @@ async fn a_passkey_proves_the_signed_in_session_once_per_challenge() {
     let (status, headers, body) = rig.call("POST", "/api/v0/login", &rig.csrf(), Some(json!({ "account": other, "password": PASSWORD }))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let other_cookie = cookie_value(&headers);
+    let (_, _, whoami) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&other_cookie), None).await;
+    assert_eq!(whoami["signInProofUntil"], Value::Null, "a password alone proves nothing: {whoami}");
     let (status, _, body) = rig.call("GET", "/api/v0/prove/options", &rig.cookie_header(&other_cookie), None).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("second_factor_required")), "{body}");
     let (status, _, body) = rig.call("POST", "/api/v0/prove", &signed(&other_cookie), Some(json!({ "code": "000000" }))).await;

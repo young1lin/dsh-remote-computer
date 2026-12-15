@@ -36,7 +36,8 @@ says per feature what was exercised and what was not. Read the security model be
   with neither can do nothing but turn one on. An invitation link registers a passkey or, as the issuer
   chooses, lets the person set a password at the link (the way in where the Hub has an IP address for
   its origin, since browsers make no passkey there). Opening a machine, changing a factor and every
-  administrator action ask for a fresh proof. An access is per account and per machine, with no permission levels.
+  administrator action ask for a fresh proof; a sign-in with the second factor is itself the proof of the first
+  Open within a minute. An access is per account and per machine, with no permission levels.
 - **An authenticator secret is its owner's alone.** The secret of an authenticator app (TOTP) is shown once, to
   its owner, at the set-up, and is sealed with AES-256-GCM before it is stored, under a key in a file outside
   the database (`DRC_SECRETS_KEY_FILE`): neither the database nor a dump or a backup of it holds anything that

@@ -27,6 +27,11 @@ export interface Whoami {
    *  unless one is live (owner rule of 2026-12-03 20:45: the ten-minute window is opt-in, off by default, so every
    *  Open and every revoke asks for a fresh proof otherwise). */
   rememberedProofUntil: number | null;
+  /** Until when the sign-in's own proof opens one machine on this device, epoch ms; null once an Open spent it, after
+   *  its sixty seconds, from another address, or when the sign-in was a password alone (owner decision of
+   *  2026-12-15: the code the sign-in took cannot be entered again, so the first Open waited for the next one). It
+   *  covers no revoke and no renewal. */
+  signInProofUntil: number | null;
   /** The account's registered passkeys. */
   passkeys: number;
   /** A second factor is set up: an authenticator app or a passkey (owner rule of 2026-12-03 20:35). Until then the

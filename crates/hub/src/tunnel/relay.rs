@@ -278,6 +278,8 @@ async fn admit(state: &AppState, machine_id: &str, headers: &HeaderMap, ip: IpAd
 /// The owner's design review of 2026-12-03 20:05 (refined at 20:45): opening a machine needs a
 /// fresh proof of a second factor of this session - an authenticator code or a passkey - from
 /// this same IP (so the same device): remembered for ten minutes, or single-use for sixty seconds.
+/// A sign-in that verified a second factor is the session's proof for its first Open within
+/// sixty seconds (owner decision of 2026-12-15).
 /// The web client asks first (a request that keeps the JSON) and then follows with the navigation;
 /// the ask only looks at the proof and gets no ticket, the navigation takes the proof (a
 /// single-use one is spent there) and gets the ticket. Spent by the ask (until 2026-12-04), a
@@ -301,9 +303,9 @@ pub(super) async fn admit_session(state: &AppState, machine_id: &str, value: &st
     let owner = StreamOwner { account_id: live.account_id, session_hash: sessions::token_hash(value) };
     second_factor_gate(machine_id, owner.account_id, live.second_factor_on())?;
     let proved = if spend {
-        accounts.proofs().accepts(&owner.session_hash, ip, state.hub.now_ms())
+        accounts.proofs().accepts_opening(&owner.session_hash, ip, state.hub.now_ms())
     } else {
-        accounts.proofs().live(&owner.session_hash, ip, state.hub.now_ms())
+        accounts.proofs().live_for_opening(&owner.session_hash, ip, state.hub.now_ms())
     };
     if !proved {
         log_info!("tunnel enter refused machine={machine_id} account={} reason=proof_required", owner.account_id);

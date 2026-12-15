@@ -74,7 +74,7 @@ use dsh_remote_hub::{
         CLOSE_MESSAGE_OVER_LIMIT, MACHINE_COOKIE_NAME, TunnelConfig, TunnelState,
     },
 };
-use dsh_remote_hub::proofs::{REMEMBERED_WINDOW_MS, SINGLE_USE_WINDOW_MS};
+use dsh_remote_hub::proofs::{REMEMBERED_WINDOW_MS, SIGN_IN_WINDOW_MS, SINGLE_USE_WINDOW_MS};
 use ed25519_dalek::{Signer, SigningKey};
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
 use futures_util::{SinkExt, StreamExt};
@@ -1524,6 +1524,9 @@ async fn no_session_is_401_and_no_grant_is_403_even_with_the_machine_online() {
     let Some(rig) = rig("tunnel-refusals", TunnelConfig::default()).await else { return };
     let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
     let hub_cookie = rig.cookie().await;
+    // The sign-in's own proof of one Open lapses first (its test is
+    // a_sign_in_with_a_code_opens_one_machine_without_a_second_code).
+    rig.now.fetch_add(SIGN_IN_WINDOW_MS, Ordering::SeqCst);
     // The enter route on the Hub's own Host: the relay's refusals, as JSON.
     let (status, _, body) = rig.enter(None).await;
     assert_eq!((status, error_of(&body)), (StatusCode::UNAUTHORIZED, "unauthenticated".to_owned()), "no session");
@@ -2257,6 +2260,8 @@ async fn opening_a_machine_needs_a_fresh_proof_of_a_second_factor_from_the_same_
     let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
     let hub_cookie = rig.cookie().await;
     rig.grant().await;
+    // The sign-in's own proof of one Open lapses first (the next test).
+    rig.now.fetch_add(SIGN_IN_WINDOW_MS, Ordering::SeqCst);
     let proof_message = "Confirm it is you before opening a machine: enter an authenticator code or use a passkey";
     let revoke_unknown = || revoke_unknown(&rig, &hub_cookie);
     // No proof yet: whoami says null, and the enter is refused before the grant (the account
@@ -2357,6 +2362,77 @@ async fn opening_a_machine_needs_a_fresh_proof_of_a_second_factor_from_the_same_
     assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "ip_changed".to_owned()), "{}", String::from_utf8_lossy(&body));
     let (status, _, body) = rig.redeem_from(PEER2, &location, None, None).await;
     assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "bad_ticket".to_owned()), "spent by the other IP's attempt");
+    rig.cleanup().await;
+}
+
+/// The sign-in is the proof of its first Open (owner decision of 2026-12-15). The code a password
+/// sign-in took cannot be entered again - its step is spent - so the first Open after a sign-in
+/// waited for the authenticator's next code. A sign-in that verified the code now proves it for
+/// the new session from its IP: whoami reports `signInProofUntil`; the ask passes and spends
+/// nothing; the navigation is handed the page and spends it; the next Open asks again. It covers
+/// no other gated action, opens nothing from another IP, lapses after sixty seconds, and a
+/// password alone (an account whose factor is a passkey) proves nothing.
+#[tokio::test]
+async fn a_sign_in_with_a_code_opens_one_machine_without_a_second_code() {
+    let Some(rig) = rig("tunnel-sign-in-proof", TunnelConfig::default()).await else { return };
+    let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    rig.grant().await;
+    let hub_cookie = rig.cookie().await;
+    let signed_in_at = rig.hub.now_ms();
+    let (status, whoami) = rig.hub_get("/api/v0/whoami", &hub_cookie).await;
+    assert_eq!((status, whoami["signInProofUntil"].as_u64(), whoami["rememberedProofUntil"].clone()), (StatusCode::OK, Some(signed_in_at + SIGN_IN_WINDOW_MS), Value::Null), "{whoami}");
+    // Nothing but an Open: giving up a machine and turning two-step sign-in off still ask, and
+    // take nothing of it.
+    let (status, body) = revoke_unknown(&rig, &hub_cookie).await;
+    assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "a revoke: {}", String::from_utf8_lossy(&body));
+    let (status, body) = hub_post(&rig, "/api/v0/totp/disable", &hub_cookie, b"{}".to_vec()).await;
+    assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "a factor change: {}", String::from_utf8_lossy(&body));
+    // Another IP has no proof: the ask is refused there, and whoami there says null.
+    let (status, _, body) = rig.enter_from(PEER2, Some(&hub_cookie), false).await;
+    assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "another IP: {}", String::from_utf8_lossy(&body));
+    let (_, whoami) = rig.hub_get_from(PEER2, "/api/v0/whoami", &hub_cookie).await;
+    assert_eq!(whoami["signInProofUntil"], Value::Null, "another IP: {whoami}");
+    // The ask passes and takes nothing, however often; the navigation is handed the page.
+    for n in 0..2 {
+        let (status, headers, body) = rig.enter(Some(&hub_cookie)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "ask {n}: {}", String::from_utf8_lossy(&body));
+        assert!(headers.get(header::LOCATION).is_none(), "ask {n} is handed no ticket");
+    }
+    let (_, whoami) = rig.hub_get("/api/v0/whoami", &hub_cookie).await;
+    assert_eq!(whoami["signInProofUntil"].as_u64(), Some(signed_in_at + SIGN_IN_WINDOW_MS), "the refusals and the asks took nothing: {whoami}");
+    let (status, headers, body) = rig.enter_navigate(Some(&hub_cookie)).await;
+    let location = handed_over(status, &headers, &body);
+    let (status, headers, body) = rig.redeem(&location, None, None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{}", String::from_utf8_lossy(&body));
+    let cookie = set_cookie_value(headers.get(header::SET_COOKIE).expect("the machine cookie").to_str().expect("a cookie"));
+    let (status, _, _) = rig.page("GET", "/", Some(&cookie), &[], Vec::new()).await;
+    assert_eq!(status, StatusCode::OK, "the machine's page");
+    // Spent by that navigation: whoami says null, and the next Open asks for a code.
+    let (_, whoami) = rig.hub_get("/api/v0/whoami", &hub_cookie).await;
+    assert_eq!(whoami["signInProofUntil"], Value::Null, "spent: {whoami}");
+    let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
+    assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "one Open only");
+    let (status, headers, _) = rig.enter_navigate(Some(&hub_cookie)).await;
+    assert_eq!((status, headers.get(header::LOCATION).and_then(|value| value.to_str().ok())), (StatusCode::SEE_OTHER, Some(format!("/machines?machine={}&reason=proof_required", rig.machine).as_str())), "a second navigation lands on the list");
+    // It lapses after sixty seconds, live to the last millisecond.
+    let hub_cookie = rig.cookie().await;
+    rig.now.fetch_add(SIGN_IN_WINDOW_MS - 1, Ordering::SeqCst);
+    let (status, headers, body) = rig.enter_navigate(Some(&hub_cookie)).await;
+    handed_over(status, &headers, &body);
+    let hub_cookie = rig.cookie().await;
+    rig.now.fetch_add(SIGN_IN_WINDOW_MS, Ordering::SeqCst);
+    let (_, whoami) = rig.hub_get("/api/v0/whoami", &hub_cookie).await;
+    assert_eq!(whoami["signInProofUntil"], Value::Null, "lapsed: {whoami}");
+    let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
+    assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "lapsed after sixty seconds");
+    // A password alone proves nothing: two-step sign-in off, a passkey the account's factor.
+    rig.totp_off().await;
+    sqlx::query("INSERT INTO passkeys (account_id, credential_id, credential, public_key, algorithm, name) VALUES ($1, decode(md5($2::text), 'hex'), '{}'::jsonb, '{}'::jsonb, 'Ed25519', 'Test key')").bind(rig.account_id().await).bind(&rig.name).execute(&rig.admin).await.expect("a passkey row");
+    let hub_cookie = rig.cookie().await;
+    let (_, whoami) = rig.hub_get("/api/v0/whoami", &hub_cookie).await;
+    assert_eq!((whoami["secondFactorOn"].as_bool(), whoami["signInProofUntil"].clone()), (Some(true), Value::Null), "{whoami}");
+    let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
+    assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "a password alone: {}", String::from_utf8_lossy(&body));
     rig.cleanup().await;
 }
 

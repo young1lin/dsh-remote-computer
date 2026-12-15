@@ -10,6 +10,12 @@ export function rememberedProofLive(whoami: Whoami): boolean {
   return whoami.rememberedProofUntil !== null && whoami.rememberedProofUntil > Date.now();
 }
 
+/** Whether the sign-in's own proof may still open one machine on this device (owner decision of 2026-12-15): the
+ *  Hub reports it until an Open spends it, and the page checks the time itself, as for a remembered proof. */
+export function signInProofLive(whoami: Whoami): boolean {
+  return whoami.signInProofUntil !== null && whoami.signInProofUntil > Date.now();
+}
+
 // The current session: whoami once on mount, and again whenever the page asks (after login
 // or logout). The cookie is HttpOnly, so the page cannot read it: the Hub is asked. Any
 // refusal (no cookie, expired, disabled, or the Hub without accounts) is "anonymous".

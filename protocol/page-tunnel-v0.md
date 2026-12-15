@@ -277,7 +277,10 @@ Every field of the three JSON payloads (`open`, `head`, `close`) is required; un
   second factor within the session - `POST /api/v0/prove { code }` or `{ assertion }` (the
   challenge of `GET /api/v0/prove/options`), with `remember` false by default: a single-use
   proof spent by the next gated action (lapses after 60 s), or with `remember: true` a 10-minute
-  proof for the session and its IP (`whoami.rememberedProofUntil`). Without one: 403
+  proof for the session and its IP (`whoami.rememberedProofUntil`). A sign-in that verified a
+  second factor (the code of a password sign-in, or a passkey) is the new session's proof for one
+  machine enter within 60 s, from the sign-in's IP, and for nothing else
+  (`whoami.signInProofUntil` until an enter navigation spends it; 2026-12-15). Without one: 403
   `proof_required`. The hand-off ticket and the machine cookie carry the IP of the enter; a
   request from another IP is 403 `ip_changed`. The ticket also carries the Hub session that
   asked for it: redeemed without that session or under another one it answers 403 `bad_ticket`,

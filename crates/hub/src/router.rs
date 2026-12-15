@@ -47,7 +47,11 @@
 //! while a passkey is the only factor. An account with no factor still sets up its first one
 //! without a proof. The same single-use proof guards a password change (`POST
 //! /api/v0/account/password`, the account's own: every other session of it ends) and every
-//! administrator action.
+//! administrator action. A sign-in that verified a second factor (the code of a password
+//! sign-in, or a passkey) is itself the new session's proof for one Open within sixty seconds,
+//! from the sign-in's IP, and for nothing else (owner decision of 2026-12-15: the code the
+//! sign-in took could not be entered again, so the first Open waited for the next one);
+//! `whoami` reports it as `signInProofUntil` until an Open spends it.
 //!
 //! Administrators (2026-12-05, owner decision; `docs/implement/hub-admin-2026-12-05.md`): the
 //! first account is one, and `whoami` says `admin`. `GET /api/v0/admin/accounts` lists every
@@ -623,6 +627,7 @@ async fn login(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<Soc
         // The session cookie, and a body without the token (the cookie is HttpOnly; the token
         // never reaches the page's script); the web client reads the account and the expiry.
         Ok(login) => {
+            record_sign_in_proof(&state, &accounts, &login, ip);
             let mut response = Json(json!({ "account": login.account, "expiresAt": login.session.expires_at_ms })).into_response();
             if let Ok(value) = header::HeaderValue::from_str(&sessions::set_cookie(&login.cookie, login.session.lifetime, state.origin.cookie_secure())) {
                 response.headers_mut().insert(header::SET_COOKIE, value);
@@ -631,6 +636,16 @@ async fn login(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<Soc
             response
         }
         Err(error) => account_error(error, &state.origin),
+    }
+}
+
+/// A sign-in that verified a second factor proves it for the new session from `ip`: one Open
+/// within sixty seconds, nothing else ([`crate::proofs::Proofs::record_sign_in`]). A password
+/// alone proves nothing.
+fn record_sign_in_proof(state: &AppState, accounts: &Accounts, login: &crate::accounts::Login, ip: std::net::IpAddr) {
+    if let Some(factor) = login.factor {
+        accounts.proofs().record_sign_in(&login.session.token_hash, ip, state.hub.now_ms());
+        log_info!("proof recorded account_id={} factor={factor} sign_in=true", login.account_id);
     }
 }
 
@@ -705,6 +720,10 @@ async fn whoami(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<So
                 // or a machine removal. Else null - a single-use proof is reported to no one (the
                 // owner's refinement of 2026-12-03 20:45).
                 "rememberedProofUntil": accounts.proofs().remembered_until(&sessions::token_hash(&value), peer_ip(peer, &headers), state.hub.now_ms()),
+                // When the proof the sign-in gave lapses, while it is live, unspent and asked from
+                // the sign-in's IP: the page may then skip the proof dialog before one machine
+                // enter (it covers nothing else). Else null (owner decision of 2026-12-15).
+                "signInProofUntil": accounts.proofs().sign_in_until(&sessions::token_hash(&value), peer_ip(peer, &headers), state.hub.now_ms()),
             }))
             .into_response();
             response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
@@ -1198,7 +1217,10 @@ async fn webauthn_verify(State(state): State<AppState>, ConnectInfo(peer): Conne
         }
     }
     match result {
-        Ok(login) => no_content(Some(sessions::set_cookie(&login.cookie, login.session.lifetime, state.origin.cookie_secure()))),
+        Ok(login) => {
+            record_sign_in_proof(&state, &accounts, &login, ip);
+            no_content(Some(sessions::set_cookie(&login.cookie, login.session.lifetime, state.origin.cookie_secure())))
+        }
         Err(error) => account_error(error, &state.origin),
     }
 }
