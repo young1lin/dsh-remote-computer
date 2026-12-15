@@ -2,7 +2,7 @@
 
 ## Supported version
 
-The Hub 0.1.8 and the plugin 0.1.4 (npm), the `main` branch. There is no production deployment; a test
+The Hub 0.1.9 and the plugin 0.1.4 (npm), the `main` branch. There is no production deployment; a test
 deployment runs on the owner's own server, and this repository names no address. A Hub is run by its operator.
 
 ## Report a vulnerability

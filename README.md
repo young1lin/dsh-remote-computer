@@ -12,7 +12,7 @@ browser -- HTTPS / WSS --> your proxy (TLS) --> Hub (accounts, access, the relay
                                                 |  gate (inside the DSH Host) -- HTTP / WS --> DSH on loopback
 ```
 
-**状态。** Hub 0.1.8，插件 0.1.4（已发布到 npm）。Hub、两个 gate、插件和 Web 应用均已实现并有测试覆盖；Hub 和 Rust gate 通过了一轮 25 项检查的[本地生产模拟](docs/implement/gateway-local-sim-2026-12-03.md)，此后插件在真实 DSH 0.2.2-rc.5 上跑过，当前有一条构建运行在一台自建测试服务器上。还没有生产部署，本文不提供任何部署地址；[功能清单](docs/FEATURES.md) 逐项写明哪些功能经过实测、哪些没有。运行 Hub 之前，请先读下面的安全模型。
+**状态。** Hub 0.1.9，插件 0.1.4（已发布到 npm）。Hub、两个 gate、插件和 Web 应用均已实现并有测试覆盖；Hub 和 Rust gate 通过了一轮 25 项检查的[本地生产模拟](docs/implement/gateway-local-sim-2026-12-03.md)，此后插件在真实 DSH 0.2.2-rc.5 上跑过，当前有一条构建运行在一台自建测试服务器上。还没有生产部署，本文不提供任何部署地址；[功能清单](docs/FEATURES.md) 逐项写明哪些功能经过实测、哪些没有。运行 Hub 之前，请先读下面的安全模型。
 
 ## 安全模型
 
@@ -116,7 +116,7 @@ node scripts/verify-all.mjs --only docs
 
 ## 许可证
 
-AGPL-3.0-only；见 [LICENSE](LICENSE)。Hub 是 0.1.8（独立的发布线，tag 为 `v0.1.8`），插件是 0.1.4（发布在 npm 上，tag 为 `plugin-v0.1.4`），其余 crate 和包是 0.1.0。DSH 是独立产品，不属于本仓库；插件声明了它运行所需的 DSH 版本。
+AGPL-3.0-only；见 [LICENSE](LICENSE)。Hub 是 0.1.9（独立的发布线，tag 为 `v0.1.9`），插件是 0.1.4（发布在 npm 上，tag 为 `plugin-v0.1.4`），其余 crate 和包是 0.1.0。DSH 是独立产品，不属于本仓库；插件声明了它运行所需的 DSH 版本。
 
 ## 贡献与问题反馈
 
