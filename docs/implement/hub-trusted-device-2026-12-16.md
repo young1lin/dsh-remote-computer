@@ -258,7 +258,29 @@ Verification (2026-12-16, 18:06, on the tree of this commit):
   `.local/verify/sessions-card/`, owner-local): the sign-in through the page with a code, then the card with
   one session (Chinese), with two (English, a second sign-in through the API), and after a click on
   "End all others": one row, the notice, the record in the activity list, the button disabled.
-- Not run on the test server: the release and the deployment wait for the owner's word.
+- Released and installed on the test server the next night, on the owner's word: the section below.
+
+## Release of the card: Hub 0.1.11
+
+- `5eb9957` bumps `crates/hub/Cargo.toml`, `Cargo.lock` and the statements of the current line, after
+  `75966e6` (the card); the annotated tag `v0.1.11` is on it, and `main` and the tag were pushed together. The
+  gates `docs`, `web` and `rust` passed on the release tree (371 Rust tests with PostgreSQL, 0 failed,
+  1 ignored).
+- Built in WSL from `5eb9957`: the binary's sha256 begins `c1dec3fdb2f86123`, 14,689,208 bytes, and it reports
+  version 0.1.11. It embeds this build whole: the script `/assets/index-DnMz6Yyh.js` (sha256 begins
+  `2ebc40686d1809ee`), the stylesheet of 0.1.10 unchanged, both favicons; the scripts of 0.1.9 and 0.1.10 are
+  gone from it.
+- The release binary ran the live check on a disposable database, 32 of 32: the 26 of 0.1.10 and, new, a third
+  sign-in ended by the one button with `{ ended: 1 }`, its cookie refused at once, the asking session and its
+  trust kept, `{ ended: 0 }` when nothing is left, and a second `session.revoked` record.
+- Installed on the owner's test server on 2026-12-17 (01:37 CST), the procedure of the day before: the hash
+  verified there, 0.1.10 kept beside the installed binary as the rollback file, swapped under the deploy lock,
+  the service restarted. After it: healthz reports version 0.1.11 with PostgreSQL enabled; migrations 1 to 6
+  are recorded and none is new; the served script, stylesheet and both favicons equal the built files; both host
+  peers reconnected; the public TLS origin's sign-in page names this build's script. The sessions in PostgreSQL
+  were kept, three live with their trusts: nobody signs in again.
+- Rollback: install the kept 0.1.10 binary back over the installed one and restart the service.
+- Not exercised there in a browser: the card with the owner's own sessions; the owner looks at it.
 
 Still open, for the owner's decision: ending, at each sign-in, the same browser's older sessions from the same
 address (the cost: two profiles of one browser on one network end each other's sessions).

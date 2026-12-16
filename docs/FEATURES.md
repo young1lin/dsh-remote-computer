@@ -15,7 +15,7 @@ package is 0.1.0.
 | designed, not implemented | Settled in the design and absent from the code |
 
 The plugin has run inside the real DSH 0.2.2-rc.5, and a real DSH page has been opened through a Hub on
-loopback (the records of 2026-12-04); builds of this line up to 0.1.10 have run on the owner's own test
+loopback (the records of 2026-12-04); builds of this line up to 0.1.11 have run on the owner's own test
 server (2026-12-07 to 2026-12-16). There is no production deployment. The simulation drove the Rust gate;
 the plugin and its TypeScript gate library are covered by their own tests against an in-process fake Hub
 and a fake DSH.
@@ -149,7 +149,7 @@ and a fake DSH.
   event bus's own budgets, end-to-end encryption of the relayed page, a signed Hub welcome, passkeys on
   an IP-literal origin: designed as not built ([the final plan](designs/gateway-final-2026-12-03.md),
   sections 0 and 11).
-- A production deployment. A test deployment runs on the owner's own server (builds up to 0.1.10);
+- A production deployment. A test deployment runs on the owner's own server (builds up to 0.1.11);
   [deploy/hub-service.md](../deploy/hub-service.md) is a recipe, and no load test has been run.
 - OpenResty, a private or self-signed Hub certificate that a gate must be told to trust, macOS, and the
   load, memory and connection budgets: not run.
