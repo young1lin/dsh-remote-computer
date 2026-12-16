@@ -48,6 +48,12 @@ test('the sessions are listed, and another one is ended by its own id: DELETE /a
   assert.equal(ended.init.method, 'DELETE');
   assert.equal(ended.init.body, undefined);
   assert.equal(header(ended.init, 'x-drc'), '1');
+  // Later the same day: the one button for the rest of them is the same path with no id in it.
+  const others = await sent(() => api.sessionsEndOthers(), 200, JSON.stringify({ ended: 2 }));
+  assert.equal(others.url, '/api/v0/account/sessions');
+  assert.equal(others.init.method, 'DELETE');
+  assert.equal(others.init.body, undefined);
+  assert.equal(header(others.init, 'x-drc'), '1');
 });
 
 test('a GET carries no such header and no body; a POST carries the header, and a JSON body with it', async () => {

@@ -196,6 +196,8 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
   const passwordProblem =
     password.length === 0 ? null : [...password].length < MIN_PASSWORD_CHARS ? t('security.password_min', { count: MIN_PASSWORD_CHARS }) : repeat.length > 0 && repeat !== password ? t('security.passwords_differ') : null;
   const passwordReady = password.length > 0 && passwordProblem === null && repeat === password;
+  // The sessions other than this page's own: what "End all others" is about, and whether there is anything to end.
+  const otherSessions = sessions === null ? 0 : sessions.sessions.filter((row) => row.id !== sessions.current).length;
 
   // Every action but the account's first factor asks for a single-use proof first.
   function ask(action: Asking) {
@@ -227,6 +229,31 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
       setError(messageOf(caught, t));
     }
     setBusy(false);
+  }
+
+  /** The end of every other live session at once (2026-12-16, later the same day): one button for a lost phone; this browser's stays. */
+  async function endOtherSessions() {
+    begin();
+    try {
+      const { ended } = await api.sessionsEndOthers();
+      setNotice(t('security.notice_sessions_ended', { count: String(ended) }));
+      setSessions(await api.sessions());
+    } catch (caught) {
+      setError(messageOf(caught, t));
+    }
+    setBusy(false);
+  }
+
+  /** The current session's own row: ending it is signing out, the shell's way out. */
+  async function signOutThis() {
+    begin();
+    try {
+      await api.logout();
+      onSignedOut();
+    } catch (caught) {
+      setError(messageOf(caught, t));
+      setBusy(false);
+    }
   }
 
   function proved() {
@@ -391,6 +418,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
       {factorOn && (
         <section className="group" aria-labelledby="security-sessions">
           <h2 id="security-sessions" className="grouptitle">{t('security.sessions_title')}</h2>
+          <p className="muted">{t('security.sessions_text')}</p>
           {sessions === null ? (
             <p className="muted">{t('shell.loading')}</p>
           ) : sessions.sessions.length === 0 ? (
@@ -417,8 +445,12 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
                       {t('security.session_meta', { ip: address ?? t('security.sessions_unknown_address'), from, signedIn: when(row.createdAtMs, locale), used: when(row.lastSeenAtMs, locale) })}
                     </span>
                     <span className="rowactions">
-                      {/* The current session is not ended here: signing out (the shell) is its way out. */}
-                      {!current && (
+                      {/* Ending the current session is signing out, the shell's way: its row says so and does it. */}
+                      {current ? (
+                        <button type="button" className="small" disabled={busy} onClick={() => void signOutThis()}>
+                          {t('security.sessions_end_self')}
+                        </button>
+                      ) : (
                         <button type="button" className="small danger" disabled={busy} onClick={() => void endSession(row)}>
                           {t('security.sessions_end')}
                         </button>
@@ -428,6 +460,15 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
                 );
               })}
             </ul>
+          )}
+          {/* The state is said in words, so a page with one session does not read as a page without the card. */}
+          {sessions !== null && (
+            <div className="card rowline">
+              <p className="rowtext">{otherSessions === 0 ? t('security.sessions_only_this') : t('security.sessions_end_all_text', { count: String(otherSessions) })}</p>
+              <button type="button" className="danger" disabled={busy || otherSessions === 0} onClick={() => void endOtherSessions()}>
+                {t('security.sessions_end_all')}
+              </button>
+            </div>
           )}
         </section>
       )}

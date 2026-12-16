@@ -1082,6 +1082,51 @@ async fn an_account_lists_its_sessions_and_ends_another_of_them() {
     rig.cleanup().await;
 }
 
+/**
+ * The one button of the Sessions card for the rest of them (2026-12-16, later the same day):
+ * `DELETE /api/v0/account/sessions` ends every other live session of the account at once, the
+ * asking one staying. `{ ended }` counts them, the audit trail has a record for each, and the
+ * browsers that held them are signed out at once. Without the CSRF header the rule comes first;
+ * with no other session it ends nothing and answers 0.
+ */
+#[tokio::test]
+async fn an_account_ends_its_other_sessions_at_once() {
+    let Some(rig) = rig("own-sessions-others", 1500).await else { return };
+    let (status, headers, body) = rig.web_login(None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cookie = set_cookie_value(&headers);
+    let account_id = rig.account_id().await;
+    let setup = rig.accounts.totp_setup(account_id).await.expect("a pending secret");
+    rig.accounts.totp_verify(account_id, &totp::code(&setup.secret, rig.now_ms()).expect("the secret is base32")).await.expect("two-step sign-in on");
+    // Two more sign-ins, each with the code of its own step and from its own address.
+    let mut others = Vec::new();
+    for peer in [PEER2, PEER] {
+        rig.advance_ms(totp::STEP_MS);
+        let code = totp::code(&setup.secret, rig.now_ms()).expect("the secret is base32");
+        let (status, headers, body) = rig.call_from(peer, "POST", "/api/v0/login", &[rig.csrf(), vec![("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36".to_owned())]].concat(), Some(json!({ "account": rig.name, "password": PASSWORD, "totp": code }))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        others.push(set_cookie_value(&headers));
+    }
+    let (status, _, body) = rig.call("GET", "/api/v0/account/sessions", &rig.cookie_header(&cookie), None).await;
+    assert_eq!((status, body["sessions"].as_array().map(Vec::len)), (StatusCode::OK, Some(3)), "{body}");
+    let (status, _, body) = rig.call("DELETE", "/api/v0/account/sessions", &rig.cookie_header(&cookie), None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("csrf_header_missing")), "{body}");
+    let (status, headers, body) = rig.call("DELETE", "/api/v0/account/sessions", &rig.signed(&cookie), None).await;
+    assert_eq!((status, body["ended"].as_u64(), headers.get(header::CACHE_CONTROL).and_then(|value| value.to_str().ok())), (StatusCode::OK, Some(2), Some("no-store")), "{body}");
+    for other in &others {
+        let (status, _, body) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(other), None).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("bad_credentials")), "signed out at once: {body}");
+    }
+    let (status, _, _) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "the asking session stays");
+    let (_, _, body) = rig.call("GET", "/api/v0/account/sessions", &rig.cookie_header(&cookie), None).await;
+    assert_eq!(body["sessions"].as_array().map(Vec::len), Some(1), "{body}");
+    let (_, _, body) = rig.call("DELETE", "/api/v0/account/sessions", &rig.signed(&cookie), None).await;
+    assert_eq!(body["ended"].as_u64(), Some(0), "nothing is left to end: {body}");
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE kind = 'session.revoked' AND actor_account_id = $1 AND detail->>'allOthers' = 'true'").bind(account_id).fetch_one(&rig.admin).await.unwrap();
+    assert_eq!(recorded, 2, "one record for each ended session");
+    rig.cleanup().await;
+}
 /// The Hub command line's `account totp <name>` over the store: the state of the factor and
 /// nothing of the secret (the owner's decision of 2026-12-06), and `--clear`, the reset. The
 /// column holds the sealed secret only: a database alone has nothing that verifies a code, a

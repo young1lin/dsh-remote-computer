@@ -316,6 +316,18 @@ pub async fn revoke_of(pool: &PgPool, account_id: i64, hash: &[u8; 32]) -> Resul
     Ok(done == 1)
 }
 
+/// End every live session of the account `account_id` but `keep` (2026-12-16, later the same
+/// day): [`revoke_of`] for all of them at once, each of them live as there. The hashes ended.
+pub async fn revoke_others_of(pool: &PgPool, account_id: i64, keep: &[u8; 32]) -> Result<Vec<[u8; 32]>, StoreError> {
+    let ended: Vec<Vec<u8>> = sqlx::query_scalar("UPDATE account_sessions SET revoked_at = now() WHERE account_id = $1 AND token_hash <> $2 AND revoked_at IS NULL AND expires_at > now() RETURNING token_hash")
+        .bind(account_id)
+        .bind(keep.as_slice())
+        .fetch_all(pool)
+        .await
+        .map_err(|e| StoreError::Database(e.to_string()))?;
+    Ok(ended.into_iter().filter_map(|hash| <[u8; 32]>::try_from(hash.as_slice()).ok()).collect())
+}
+
 /// Every session row of an account, newest first: all of them for the administrator's
 /// `account sessions` (the revoked ones too, until pruned), or the live ones only (`live_only`:
 /// neither revoked nor expired at `now_ms`; the account's own list, 2026-12-16).

@@ -1561,6 +1561,19 @@ impl Accounts {
         Ok(revoked)
     }
 
+    /// End every other live session of the account (2026-12-16, later the same day): the one
+    /// button of the Sessions card for a lost phone, the asking session staying. The hashes
+    /// ended, each with its machine streams and cookies closed at once, as after
+    /// [`Self::revoke_own_session`].
+    pub async fn revoke_own_other_sessions(&self, account_id: i64, keep: &[u8; 32]) -> Result<Vec<[u8; 32]>, AccountError> {
+        let ended = sessions::revoke_others_of(&self.pool, account_id, keep).await?;
+        self.kick_sessions(&ended);
+        if !ended.is_empty() {
+            log_info!("sessions ended by their account account_id={account_id} count={}", ended.len());
+        }
+        Ok(ended)
+    }
+
     /// Revoke the session whose token hash (hex) is given; `false` when no live row matched. A
     /// Hub attached to this store also closes the session's streams and machine cookies; the
     /// `account revoke-session` subcommand runs without one and tells a running Hub on commit

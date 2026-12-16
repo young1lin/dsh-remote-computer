@@ -83,6 +83,14 @@ export const security = {
   /** Named before the times when a session's latest address differs from the one it signed in from. */
   session_signed_in_from: ' (signed in from {origin})',
   session_meta: '{ip}{from} · signed in {signedIn} · last active {used}',
-  sessions_end: 'Sign out',
+  /** The end of another session's row (it is not the shell's sign-out, which ends this browser's own). */
+  sessions_end: 'End session',
+  /** The current session's own row: ending it is signing out. */
+  sessions_end_self: 'Sign out',
+  /** The one button for the rest of them, with its sentence and what it says when there is none. */
+  sessions_end_all: 'End all others',
+  sessions_end_all_text: 'End every other signed-in browser at once ({count}); this one stays.',
+  sessions_only_this: 'No other browser is signed in as you.',
   notice_session_ended: 'The session of {device} is ended: that browser is signed out.',
+  notice_sessions_ended: 'Other sessions ended: {count}. Those browsers are signed out.',
 } as const;

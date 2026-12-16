@@ -272,6 +272,9 @@ export const api = {
    *  (it ends access and hands out nothing). 404 not_found for any other id; 409 current_session for this browser's
    *  own session (signing out is its way out). */
   sessionEnd: (id: string) => request<void>('DELETE', `/api/v0/account/sessions/${id}`),
+  /** DELETE /api/v0/account/sessions (2026-12-16, later the same day): end every other live session of the account at
+   *  once, this browser's staying; `{ ended }` counts them. No proof, as the end by its id. */
+  sessionsEndOthers: () => request<{ ended: number }>('DELETE', '/api/v0/account/sessions'),
   invitation: (account: string) => request<Invitation>('POST', '/api/v0/invitations', { account }),
   /** POST /api/v0/invitation (no cookie): what an opened link is for. The Hub is the source of truth: the link's fragment
    *  carries no method, and the token goes in the body, never in a query string (a proxy's access log keeps those). 403

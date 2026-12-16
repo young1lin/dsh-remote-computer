@@ -228,3 +228,37 @@ each crate rebuilt it from this checkout; the gates then passed. Nothing in the 
   the four columns `0006` added, which are nullable.
 - Not exercised there: a sign-in, the checked box and the first Open that follows on that server; the owner
   checks them.
+
+## Later the same day: the card made visible
+
+The owner, signed in on the test server with the one session of that browser, wrote that there was no page,
+no button, nothing to see. The access log of that evening showed the list asked for and answered on the
+Sign-in security page: the card was there, at the bottom of the last page of the navigation, in the state of a
+single session. In that state it had no action: the only row carried the badge "this session", its button was
+withheld by design (signing out is its way out), and nothing said whether another session existed. The
+explanatory text was in both dictionaries and rendered by nothing. A card whose only visible part is a badge
+reads as no card.
+
+The change:
+
+- Every row acts. Another session's row ends it (`End session`; it was called "Sign out", the sidebar's word
+  for leaving this browser); the current row signs out, as the sidebar does.
+- A row under the list states the count of the other sessions and holds one button, `End all others`:
+  `DELETE /api/v0/account/sessions`, 200 `{ ended }`, the asking session staying, a `session.revoked` record
+  for each, no proof, the Origin and the CSRF header checked as for the end by id. With no other session the
+  row says so in words and the button is disabled.
+- The explanatory text is rendered under the title.
+
+Verification (2026-12-16, 18:06, on the tree of this commit):
+
+- The gates `docs`, `web` and `rust` of `node scripts/verify-all.mjs`: PASS (the Rust tests with PostgreSQL:
+  371 passed, 0 failed, 1 ignored). The new `an_account_ends_its_other_sessions_at_once` covers the count, the
+  two cookies refused at once, the asking session staying, the record for each, the CSRF rule and the zero.
+- A headless browser on a local Hub built from the commit (the scripts and screenshots under
+  `.local/verify/sessions-card/`, owner-local): the sign-in through the page with a code, then the card with
+  one session (Chinese), with two (English, a second sign-in through the API), and after a click on
+  "End all others": one row, the notice, the record in the activity list, the button disabled.
+- Not run on the test server: the release and the deployment wait for the owner's word.
+
+Still open, for the owner's decision: ending, at each sign-in, the same browser's older sessions from the same
+address (the cost: two profiles of one browser on one network end each other's sessions).

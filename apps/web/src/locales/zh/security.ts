@@ -72,5 +72,10 @@ export const security: Record<keyof typeof english, string> = {
   session_signed_in_from: '（登录自 {origin}）',
   session_meta: '{ip}{from} · 登录于 {signedIn} · 最近活动 {used}',
   sessions_end: '下线',
+  sessions_end_self: '退出登录',
+  sessions_end_all: '下线其他全部',
+  sessions_end_all_text: '一次下线其他所有登录会话（{count} 个）；当前这一个保留。',
+  sessions_only_this: '没有其他登录会话。',
   notice_session_ended: '已结束 {device} 的会话：那个浏览器已退出登录。',
+  notice_sessions_ended: '已下线 {count} 个其他会话：那些浏览器已退出登录。',
 };

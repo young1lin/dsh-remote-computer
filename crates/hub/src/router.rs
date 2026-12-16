@@ -59,7 +59,8 @@
 //! Sessions (2026-12-16, owner decision; `docs/implement/hub-trusted-device-2026-12-16.md`):
 //! `GET /api/v0/account/sessions` lists the account's live sessions - the browser, the address
 //! of the sign-in, the latest address and the times - for the account to tell them apart, and
-//! `DELETE /api/v0/account/sessions/{id}` ends another of them; each sign-in keeps its address.
+//! `DELETE /api/v0/account/sessions/{id}` ends another of them, `DELETE /api/v0/account/sessions`
+//! every other of them at once; each sign-in keeps its address.
 //!
 //! Administrators (2026-12-05, owner decision; `docs/implement/hub-admin-2026-12-05.md`): the
 //! first account is one, and `whoami` says `admin`. `GET /api/v0/admin/accounts` lists every
@@ -388,7 +389,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v0/account/password", post(change_password))
         .route("/api/v0/account/activity", get(own_activity))
         .route("/api/v0/account/traffic", get(account_traffic))
-        .route("/api/v0/account/sessions", get(own_sessions))
+        .route("/api/v0/account/sessions", get(own_sessions).delete(sessions_end_others))
         .route("/api/v0/account/sessions/{id}", delete(session_end))
         .route("/api/v0/admin/activity", get(admin_activity))
         .route("/api/v0/admin/traffic", get(admin_traffic))
@@ -794,6 +795,30 @@ async fn session_end(State(state): State<AppState>, ConnectInfo(peer): ConnectIn
             no_content(None)
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "not_found", "No live session of this account has that id", None),
+        Err(error) => account_error(error, &state.origin),
+    }
+}
+
+/// `DELETE /api/v0/account/sessions` (2026-12-16): the signed-in account ends every other of
+/// its live sessions at once - one button for a lost phone - and the asking one stays. `{
+/// ended }`, the number of them, and a record in the audit trail for each. It takes no proof,
+/// as the end by its id does: it ends access and hands out nothing.
+async fn sessions_end_others(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Response {
+    if let Some(refusal) = origin_check(&headers, &state.origin) {
+        return refusal;
+    }
+    let (accounts, live) = match locked_session(&state, &headers).await {
+        Ok(resolved) => resolved,
+        Err(refusal) => return refusal,
+    };
+    let current = sessions::token_hash(&cookie_value(&headers).unwrap_or_default());
+    match accounts.revoke_own_other_sessions(live.account_id, &current).await {
+        Ok(ended) => {
+            for hash in &ended {
+                record(&state, Event::new(kind::SESSION_REVOKED, Actor::Account(live.account_id)).subject(live.account_id).ip(peer_ip(peer, &headers)).detail(json!({ "session": sessions::hex(&hash[..8]), "allOthers": true }))).await;
+            }
+            no_store(Json(json!({ "ended": ended.len() })).into_response())
+        }
         Err(error) => account_error(error, &state.origin),
     }
 }
