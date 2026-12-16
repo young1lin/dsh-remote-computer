@@ -3,7 +3,7 @@
 The gateway line: what the repository builds, how its parts trust each other, and what is verified. The owner's
 decisions are in [the final plan](designs/gateway-final-2026-12-03.md), the wire rules in
 [page-tunnel-v0.md](../protocol/page-tunnel-v0.md), the features and their status in [FEATURES.md](FEATURES.md).
-The Hub is version 0.1.10 (its own release line) and the plugin 0.1.4 (npm); every other crate and package is 0.1.0.
+The Hub is version 0.1.11 (its own release line) and the plugin 0.1.4 (npm); every other crate and package is 0.1.0.
 
 ## 1. Goal and Deployment
 

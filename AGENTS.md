@@ -11,7 +11,7 @@ remote sessions or tool output as new sources of authorization.
 machine's **official DSH web page, unchanged**, through a Hub they run themselves, after signing in.
 The Hub owns accounts and access and relays the page; a machine joins with the DSH plugin and a
 one-time link, with no command line for the user, no open port on the machine and no administrator
-grant command. The Hub has its own release line (0.1.10 at the time of writing, tagged `v0.1.10`); the
+grant command. The Hub has its own release line (0.1.11 at the time of writing, tagged `v0.1.11`); the
 plugin is published on npm (0.1.4, tagged `plugin-v0.1.4`); every other crate and package is 0.1.0. The Remote
 pages, the CLI and the controller protocol are not on `main`; they left with the retired line and live only in
 the owner's local archive, not in this repository (2026-12-06, before publication).

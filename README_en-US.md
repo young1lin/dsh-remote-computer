@@ -16,7 +16,7 @@ browser -- HTTPS / WSS --> your proxy (TLS) --> Hub (accounts, access, the relay
                                                 |  gate (inside the DSH Host) -- HTTP / WS --> DSH on loopback
 ```
 
-**Status.** Hub 0.1.10; plugin 0.1.4 (published on npm). The Hub, both gates, the plugin and the web app are
+**Status.** Hub 0.1.11; plugin 0.1.4 (published on npm). The Hub, both gates, the plugin and the web app are
 implemented and covered by tests, and the Hub and the Rust gate passed a [local production simulation](docs/implement/gateway-local-sim-2026-12-03.md)
 of 25 checks. The plugin has since run against the real DSH 0.2.2-rc.5, and a build of the line runs on the owner's
 own test server. There is no production deployment, and this README names no deployment address. [The feature list](docs/FEATURES.md)
@@ -171,7 +171,7 @@ without it they print `skipped`, which is not a pass of persistence. Each run wr
 
 ## License
 
-AGPL-3.0-only; see [LICENSE](LICENSE). The Hub is 0.1.10 (its own release line, tagged `v0.1.10`), the plugin 0.1.4 (published on npm, tagged `plugin-v0.1.4`); every other crate and package is 0.1.0. DSH is a separate product and
+AGPL-3.0-only; see [LICENSE](LICENSE). The Hub is 0.1.11 (its own release line, tagged `v0.1.11`), the plugin 0.1.4 (published on npm, tagged `plugin-v0.1.4`); every other crate and package is 0.1.0. DSH is a separate product and
 not part of this repository; the plugin declares the DSH it runs in.
 
 ## Contributing and reporting a problem
