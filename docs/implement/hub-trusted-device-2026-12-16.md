@@ -122,7 +122,8 @@ No identifier of the tunnel's wire changes; the plugin and the two gates are unt
 
 ## Verification
 
-Run on 2026-12-16 on the owner's development machine, uncommitted on top of `6d97783`:
+Run on 2026-12-16 on the owner's development machine, on the tree of `3bea32a` (the trusted device and the
+sessions), `bce1568` (Q1) and `97cde8d` (the release):
 
 - The Hub crate, `cargo test -p dsh-remote-hub -j 4` through WSL against a disposable database on the
   scratch PostgreSQL container (the scripts and logs under `.local/verify/trusted-device/`, owner-local):
@@ -173,12 +174,19 @@ Run on 2026-12-16 on the owner's development machine, uncommitted on top of `6d9
   (`security-card-zh.png`). The automation browser's own row first read "Safari 537": `HeadlessChrome` names
   no `Chrome` token, and the Safari token of a Chromium string is a build number, not a version. `ua.ts`
   learned the former and takes the name alone for the latter.
+- On the release commit `97cde8d`: `node scripts/verify-all.mjs --only docs,rust,web` once more, PASS (rust
+  370 passed, 0 failed, 1 ignored, none skipped). The release binary (`cargo build --locked --release -p
+  dsh-remote-hub -j 4` in WSL) was checked before it went anywhere: the built `dist/` is in it byte for byte
+  (`index.html`, both favicons, this build's script and stylesheet), the scripts of the two previous builds
+  are gone, and the trust is in the script and in the Hub's own strings
+  (`.local/verify/trusted-device-deploy/check-binary.cjs`, owner-local). The same live check as above ran
+  against that release binary on a fresh database: 26 of 26 passed, migration `0006` applied by it
+  (`live-check.log` beside the check).
 
 Not run: a machine page opened through a running Hub and gate by a trusted device (the gate needs a DSH to
 serve; the tunnel suite covers the admission with its own gate); the proof dialog in a browser (it appears
 before the Open of a machine; its change is the box's default and its text, covered by the typecheck, the
-tests and the build); the `client-ts`, `gate` and `plugin` gates (nothing of theirs changed); any
-deployment. `cargo fmt`: the WSL toolchain has no rustfmt and the Windows one disagrees with the crate, as
+tests and the build); the `client-ts`, `gate` and `plugin` gates (nothing of theirs changed). `cargo fmt`: the WSL toolchain has no rustfmt and the Windows one disagrees with the crate, as
 on 2026-12-15.
 
 One note on the environment: the cargo target directory is shared with a worktree that was removed earlier,
@@ -194,4 +202,29 @@ each crate rebuilt it from this checkout; the gates then passed. Nothing in the 
 - The trust follows the address: a phone that changes networks asks again, with the box checked again.
 - The browser label is what the browser says of itself; two browsers of one version look alike, and the
   times and the end button are what tell them apart.
-- The test server runs the build before this change until the owner deploys.
+- On the test server nothing was driven in a browser: a sign-in, the checked box, the Sessions card and a machine
+  page opened from a trusted device need an account there, and the owner checks them (as on 2026-12-15).
+
+## Release and deployment
+
+- Released as Hub 0.1.10 on the owner's answer of 2026-12-16 that the release and the deployment to the test
+  server were needed (Q2). `97cde8d` bumps `crates/hub/Cargo.toml`, `Cargo.lock` and the statements of the
+  current line (AGENTS.md, both READMEs, SECURITY.md, the architecture, the feature list); the annotated tag
+  `v0.1.10` is on it, and `main` and the tag were pushed together (`3bea32a`, `bce1568`, `97cde8d`). A plain
+  `v*` tag is a Hub release and publishes nothing to npm; the plugin stays 0.1.4.
+- Built in WSL from `97cde8d` (`cargo build --locked --release -p dsh-remote-hub -j 4`): the binary's sha256
+  begins `664e05596b3cea0e`, 14,655,976 bytes, and it reports version 0.1.10.
+- Installed on the owner's test server on 2026-12-16 (16:58 CST), the procedure of 2026-12-15 again: pushed
+  through the owner's deployment path, the hash verified there, 0.1.9 kept beside the installed binary as the
+  rollback file, swapped under the deploy lock, the service restarted. After it: healthz reports version 0.1.10
+  with PostgreSQL enabled; migrations 1 to 6 are recorded, `0006` by this start, with the four columns on
+  `account_sessions`; the served script, stylesheet and both favicons equal the built files; both host peers
+  reconnected within a second; the public TLS origin's sign-in page names this build's script. The script
+  is `/assets/index-8OJInXTQ.js`, the stylesheet of 0.1.9 unchanged.
+- What the restart did: the Hub's in-memory machine cookies were dropped, as on every restart, so a machine
+  page that was open asks to be opened again, with no proof on a trusted device; the sessions in PostgreSQL
+  stayed as they were, without a trust until their next proof with the box checked.
+- Rollback: install the kept 0.1.9 binary back over the installed one and restart the service. It ignores
+  the four columns `0006` added, which are nullable.
+- Not exercised there: a sign-in, the checked box and the first Open that follows on that server; the owner
+  checks them.

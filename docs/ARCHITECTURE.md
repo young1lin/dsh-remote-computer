@@ -459,7 +459,7 @@ English, light and dark, on a temporary Hub built from the tree (a scratch datab
 authenticator code); and the Remote Computer page, the Hub confirmation dialog and the row's Configure page on a DSH
 0.2.2-rc.5 test instance in both languages and both themes, the language changed while the page was open.
 
-**Run on the owner's test server (2026-12-07 to 2026-12-15):** builds up to 0.1.9 were installed behind TLS; each
+**Run on the owner's test server (2026-12-07 to 2026-12-16):** builds up to 0.1.10 were installed behind TLS; each
 one started, `/healthz` answered 200 with PostgreSQL enabled, both host peers reconnected, the served app files
 matched the built ones; the 0.1.8 build's sign-in page also drew the build's wordmark in a headless browser.
 The records name what
