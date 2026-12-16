@@ -638,7 +638,7 @@ impl Accounts {
             .await
             .map_err(|e| AccountError::Database(e.to_string()))?;
         log_info!("login ok account_id={} keep={} expires_in_ms={}", row.id, keep, Lifetime::from_keep(keep).max_age_secs() * 1000);
-        let mut login = self.mint_session(&row, keep, client).await?;
+        let mut login = self.mint_session(&row, keep, client, ip).await?;
         // Reached with TOTP on only past an accepted code (a missing or refused one returned).
         if totp_on {
             login.factor = Some("totp");
@@ -822,7 +822,7 @@ impl Accounts {
     /// change (which updates the row and ends the sessions in one transaction) either waits for
     /// this session and then ends it, or went first and this sign-in is refused like a wrong
     /// password (`bad_credentials`).
-    async fn mint_session(&self, row: &AccountRow, keep: bool, client: Option<&str>) -> Result<Login, AccountError> {
+    async fn mint_session(&self, row: &AccountRow, keep: bool, client: Option<&str>, ip: IpAddr) -> Result<Login, AccountError> {
         let db = |e: sqlx::Error| AccountError::Database(e.to_string());
         let lifetime = Lifetime::from_keep(keep);
         let cookie = sessions::new_cookie_value();
@@ -840,7 +840,7 @@ impl Accounts {
                 return Err(AccountError::BadCredentials);
             }
         }
-        sessions::insert(&mut tx, &session, client).await?;
+        sessions::insert(&mut tx, &session, client, ip).await?;
         tx.commit().await.map_err(db)?;
         Ok(Login { cookie, account: row.name.clone(), account_id: row.id, session, factor: None })
     }
@@ -922,10 +922,24 @@ impl Accounts {
         self.whoami_hash(&sessions::token_hash(cookie)).await
     }
 
+    /// [`Self::whoami`] for a request from `ip`: the row keeps that address as the latest one
+    /// the session was used from (2026-12-16, the account's own list of its sessions).
+    pub async fn whoami_from(&self, cookie: &str, ip: IpAddr) -> Result<sessions::LiveSession, AccountError> {
+        if !sessions::looks_like_cookie_value(cookie) {
+            return Err(AccountError::BadCredentials);
+        }
+        self.whoami_hash_from(&sessions::token_hash(cookie), ip).await
+    }
+
     /// Resolve the hash of a cookie value to its live session (what the Hub keeps for a
     /// machine cookie's session: the Hub never holds the value itself).
     pub async fn whoami_hash(&self, hash: &[u8; 32]) -> Result<sessions::LiveSession, AccountError> {
-        sessions::lookup(&self.pool, hash, self.now_ms()).await?.ok_or(AccountError::BadCredentials)
+        sessions::lookup(&self.pool, hash, self.now_ms(), None).await?.ok_or(AccountError::BadCredentials)
+    }
+
+    /// [`Self::whoami_hash`] for a request from `ip`.
+    pub async fn whoami_hash_from(&self, hash: &[u8; 32], ip: IpAddr) -> Result<sessions::LiveSession, AccountError> {
+        sessions::lookup(&self.pool, hash, self.now_ms(), Some(ip)).await?.ok_or(AccountError::BadCredentials)
     }
 
     /// Revoke the session of a cookie value: the account whose session it ended, `None` when it was
@@ -936,7 +950,7 @@ impl Accounts {
             return Ok(None);
         }
         let hash = sessions::token_hash(cookie);
-        let account_id = sessions::lookup(&self.pool, &hash, self.now_ms()).await?.map(|live| live.account_id);
+        let account_id = sessions::lookup(&self.pool, &hash, self.now_ms(), None).await?.map(|live| live.account_id);
         let revoked = sessions::revoke(&self.pool, &hash).await?;
         self.kick_session(&hash);
         if revoked {
@@ -1317,7 +1331,7 @@ impl Accounts {
     /// Verify an assertion and mint the web session: the credential id names the stored passkey,
     /// the user handle (a discoverable sign-in) names the same account, the crate verifies the
     /// signature, the counter and the user verification; the account must not be disabled.
-    pub async fn sign_in_with_passkey(&self, request: &webauthn_rs::prelude::PublicKeyCredential, keep: bool, client: Option<&str>) -> Result<Login, AccountError> {
+    pub async fn sign_in_with_passkey(&self, ip: IpAddr, request: &webauthn_rs::prelude::PublicKeyCredential, keep: bool, client: Option<&str>) -> Result<Login, AccountError> {
         let rp = self.rp()?;
         let refused = |what: &str| {
             log_info!("passkey sign-in refused reason={what}");
@@ -1343,7 +1357,7 @@ impl Accounts {
         })?;
         self.record_assertion(row.id, &stored, result, "sign-in").await?;
         log_info!("passkey sign-in ok account_id={} passkey_id={} keep={}", row.id, stored.id, keep);
-        let mut login = self.mint_session(&row, keep, client).await?;
+        let mut login = self.mint_session(&row, keep, client, ip).await?;
         login.factor = Some("passkey");
         Ok(login)
     }
@@ -1508,10 +1522,43 @@ impl Accounts {
         self.summary(id).await?.ok_or(AccountError::NotFound)
     }
 
-    /// The session rows of an account.
+    /// The session rows of an account, the revoked ones too until pruned (`account sessions`).
     pub async fn sessions_of(&self, name: &str) -> Result<Vec<SessionRow>, AccountError> {
         let row = self.by_name(name).await?.ok_or(AccountError::NotFound)?;
-        Ok(sessions::list(&self.pool, row.id).await?)
+        Ok(sessions::list(&self.pool, row.id, false, self.now_ms()).await?)
+    }
+
+    /// The live sessions of the signed-in account `account_id`: what the account lists to tell
+    /// them apart and to end one of them (2026-12-16). An administrator lists another account's
+    /// through [`Self::sessions_of`].
+    pub async fn own_sessions(&self, account_id: i64) -> Result<Vec<SessionRow>, AccountError> {
+        Ok(sessions::list(&self.pool, account_id, true, self.now_ms()).await?)
+    }
+
+    /// The signed-in session `hash` proved a second factor from `ip` and asked to trust this
+    /// device (2026-12-16: the remembered proof, seven days, kept with the session's row). The
+    /// trust covers that address until the answer's first element; the session lives at least
+    /// until the second ([`sessions::carried_until`]), so the caller sends the cookie again with
+    /// that life. `BadCredentials` when no live session carried the hash.
+    pub async fn trust_device(&self, hash: &[u8; 32], ip: IpAddr) -> Result<(u64, u64), AccountError> {
+        let now = self.now_ms();
+        let trusted_until = now + proofs::TRUSTED_WINDOW_MS;
+        let session_end = sessions::trust(&self.pool, hash, ip, trusted_until, now).await?.ok_or(AccountError::BadCredentials)?;
+        log_info!("device trusted token_hash_prefix={} until_ms={trusted_until}", sessions::hex(&hash[..8]));
+        Ok((trusted_until, session_end))
+    }
+
+    /// End another live session `hash` of the account `account_id`, from the account's own list
+    /// (2026-12-16); `false` when no live row of that account carried the hash (another
+    /// account's, already ended, or unknown: the route answers them alike). What the session's
+    /// machine streams and cookies had opened closes at once, as after a logout.
+    pub async fn revoke_own_session(&self, account_id: i64, hash: &[u8; 32]) -> Result<bool, AccountError> {
+        let revoked = sessions::revoke_of(&self.pool, account_id, hash).await?;
+        self.kick_session(hash);
+        if revoked {
+            log_info!("session ended by its account account_id={account_id} token_hash_prefix={}", sessions::hex(&hash[..8]));
+        }
+        Ok(revoked)
     }
 
     /// Revoke the session whose token hash (hex) is given; `false` when no live row matched. A
@@ -1610,7 +1657,8 @@ impl AccountSummary {
     }
 }
 
-fn decode_hex32(text: &str) -> Option<[u8; 32]> {
+/// The 64 hex characters of a session's token hash, as the routes name a session (2026-12-16).
+pub(crate) fn decode_hex32(text: &str) -> Option<[u8; 32]> {
     if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }

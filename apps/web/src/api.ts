@@ -23,9 +23,9 @@ export interface Whoami {
   admin: boolean;
   /** Two-step sign-in (TOTP) is on for the account: every password sign-in then asks for its 6-digit code. */
   totpEnabled: boolean;
-  /** Until when a proof the account asked to remember opens machines and revokes on this device, epoch ms; null
-   *  unless one is live (owner rule of 2026-12-03 20:45: the ten-minute window is opt-in, off by default, so every
-   *  Open and every revoke asks for a fresh proof otherwise). */
+  /** Until when the trust of this device opens machines, revokes and renews without a fresh proof, epoch ms: a proof
+   *  the account asked to remember ("Trust this device", seven days; owner decision of 2026-12-16, which replaced the
+   *  ten minutes of 2026-12-03 20:45). Null without a live trust from this request's address. */
   rememberedProofUntil: number | null;
   /** Until when the sign-in's own proof opens one machine on this device, epoch ms; null once an Open spent it, after
    *  its sixty seconds, from another address, or when the sign-in was a password alone (owner decision of
@@ -82,15 +82,37 @@ export interface JoinTicket {
   joinId: string;
 }
 
-/** POST /api/v0/prove (Hub commit f0a5163): the time of the proof, how long it opens (a minute for one use, ten
- *  minutes when the account asked to remember it on this device, which whoami.rememberedProofUntil then reports),
- *  whether it was remembered, and which factor answered. Refusals: 401 totp_wrong, 400 totp_off (the authenticator
- *  app is off: the passkey is then the only way), 409 no_passkey, 423 locked. */
+/** POST /api/v0/prove (Hub commit f0a5163): the time of the proof, how long it opens (a minute for one use, seven
+ *  days when the account asked to trust this device, which whoami.rememberedProofUntil then reports), whether it
+ *  was remembered, and which factor answered. A remembered proof also sets the session cookie again with the
+ *  longer life. Refusals: 401 totp_wrong, 400 totp_off (the authenticator app is off: the passkey is then the only
+ *  way), 409 no_passkey, 423 locked. */
 export interface Proof {
   provedAt: number;
   validForMs: number;
   remember?: boolean;
   factor?: 'totp' | 'passkey';
+}
+
+/** One live session of the account (GET /api/v0/account/sessions, 2026-12-16): the browser's User-Agent excerpt, the
+ *  address of the sign-in, the latest address a request of it came from (null for a session that predates the
+ *  addresses), when it was signed in and last used, when it ends, and when its trusted device's trust ends (null:
+ *  none). The answer's `current` names the row of the browser that asked. */
+export interface SessionSummary {
+  id: string;
+  client: string | null;
+  signInIp: string | null;
+  lastIp: string | null;
+  createdAtMs: number;
+  lastSeenAtMs: number;
+  expiresAtMs: number;
+  revokedAtMs: number | null;
+  trustedUntilMs: number | null;
+}
+
+export interface Sessions {
+  current: string;
+  sessions: SessionSummary[];
 }
 
 export interface PasskeySummary {
@@ -244,6 +266,12 @@ export const api = {
    *  after a single-use proof (403 proof_required until one). 404 not_found for a passkey of another account; 409
    *  passkey_last while it is the last way to sign in. */
   passkeyRemove: (id: number) => request<void>('DELETE', `/api/v0/passkeys/${id}`),
+  /** GET /api/v0/account/sessions (2026-12-16): the account's live sessions, for it to tell them apart and to end one. */
+  sessions: () => request<Sessions>('GET', '/api/v0/account/sessions'),
+  /** DELETE /api/v0/account/sessions/{id} (2026-12-16): end another live session of the account at once, with no proof
+   *  (it ends access and hands out nothing). 404 not_found for any other id; 409 current_session for this browser's
+   *  own session (signing out is its way out). */
+  sessionEnd: (id: string) => request<void>('DELETE', `/api/v0/account/sessions/${id}`),
   invitation: (account: string) => request<Invitation>('POST', '/api/v0/invitations', { account }),
   /** POST /api/v0/invitation (no cookie): what an opened link is for. The Hub is the source of truth: the link's fragment
    *  carries no method, and the token goes in the body, never in a query string (a proxy's access log keeps those). 403
@@ -318,7 +346,7 @@ export const api = {
   },
   /** A fresh proof of the second factor (owner rule of 2026-12-03 20:05): the authenticator app's code, or a passkey
    *  assertion over the challenge of proveOptions (the conversions of the sign-in, webauthn.ts). `remember` asks
-   *  the Hub to keep the proof for ten minutes on this device instead of one use (owner rule of 20:45). */
+   *  the Hub to trust this device for seven days instead of one use (owner decision of 2026-12-16). */
   proveOptions: () => request<{ publicKey: Record<string, unknown> }>('GET', '/api/v0/prove/options'),
   proveWithCode: (code: string, remember: boolean) => request<Proof>('POST', '/api/v0/prove', { code, ...(remember ? { remember: true } : {}) }),
   proveWithPasskey: (assertion: unknown, remember: boolean) => request<Proof>('POST', '/api/v0/prove', { assertion, ...(remember ? { remember: true } : {}) }),

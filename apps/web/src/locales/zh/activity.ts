@@ -79,6 +79,7 @@ export const activity: Record<keyof typeof english, string> = {
   refusal_challenge_unknown: '通行密钥验证提示已过期或已被使用',
   refusal_default: '已拒绝',
   sign_out: '{actor} 退出了登录',
+  session_revoked: '{actor} 结束了此账号的另一个登录会话',
   link_issued: '{actor} 创建了添加机器的链接{until}',
   link_issued_named: '{actor} 创建了添加机器“{name}”的链接{until}',
   machine_joined: '{machine} 使用 {subject} 的链接加入，等待其验证码得到确认',

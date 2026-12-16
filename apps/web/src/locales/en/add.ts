@@ -48,7 +48,7 @@ export const add = {
   passkey_waiting: 'Waiting for the passkey…',
   passkey_use: 'Use a passkey',
   no_factor: 'This account has no second factor yet.',
-  remember: 'Don’t ask again for 10 minutes on this device',
+  remember: 'Trust this device for 7 days: don’t ask again when opening machines',
   cancel: 'Cancel',
   checking: 'Checking…',
   confirm_code: 'Confirm with the code',

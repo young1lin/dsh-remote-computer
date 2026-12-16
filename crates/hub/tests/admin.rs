@@ -178,7 +178,8 @@ impl Rig {
         cookie.expect("the session cookie")
     }
 
-    /// A proof of `name`'s authenticator for the session `cookie` (single-use unless `remember`),
+    /// A proof of `name`'s authenticator for the session `cookie` (single-use unless `remember`,
+    /// which trusts the device),
     /// with the code of the next step.
     async fn prove(&self, name: &str, cookie: &str, remember: bool) {
         self.now.fetch_add(totp::STEP_MS, Ordering::SeqCst);
@@ -316,10 +317,10 @@ async fn an_administrator_manages_the_accounts_on_the_web() {
     assert_eq!((status, error(&answer)), (StatusCode::CONFLICT, Some("account_exists")), "{answer}");
     let (status, _, answer) = create(json!({ "account": "newcomer", "password": NEW_PASSWORD })).await;
     assert_eq!((status, error(&answer), answer["message"].as_str()), (StatusCode::FORBIDDEN, Some("proof_required"), Some(PROOF_MESSAGE)), "{answer}");
-    // A remembered proof does not cover an account change: it asks for a single-use one.
+    // A trusted device does not cover an account change: it asks for a single-use one.
     rig.prove("boss", &boss, true).await;
     let (status, _, answer) = create(json!({ "account": "newcomer", "password": NEW_PASSWORD })).await;
-    assert_eq!((status, error(&answer)), (StatusCode::FORBIDDEN, Some("proof_required")), "a remembered proof: {answer}");
+    assert_eq!((status, error(&answer)), (StatusCode::FORBIDDEN, Some("proof_required")), "a trusted device: {answer}");
     rig.prove("boss", &boss, false).await;
     let (status, headers, created) = create(json!({ "account": "newcomer", "password": NEW_PASSWORD })).await;
     assert_eq!(status, StatusCode::OK, "{created}");

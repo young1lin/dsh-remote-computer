@@ -206,6 +206,9 @@ export function describe(record: ActivityRecord, t: Translate, end: Clock): stri
     }
     case 'sign_out':
       return t('activity.sign_out', { actor });
+    case 'session.revoked':
+      // An account ended another of its own sessions from the Sessions card (2026-12-16).
+      return t('activity.session_revoked', { actor });
     case 'machine.link_issued': {
       const name = text(detail, 'name');
       const valid = until('expiresAtMs', 'activity.until_valid');

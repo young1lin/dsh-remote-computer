@@ -74,7 +74,7 @@ use dsh_remote_hub::{
         CLOSE_MESSAGE_OVER_LIMIT, MACHINE_COOKIE_NAME, TunnelConfig, TunnelState,
     },
 };
-use dsh_remote_hub::proofs::{REMEMBERED_WINDOW_MS, SIGN_IN_WINDOW_MS, SINGLE_USE_WINDOW_MS};
+use dsh_remote_hub::proofs::{SIGN_IN_WINDOW_MS, SINGLE_USE_WINDOW_MS, TRUSTED_WINDOW_MS};
 use ed25519_dalek::{Signer, SigningKey};
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
 use futures_util::{SinkExt, StreamExt};
@@ -569,11 +569,11 @@ impl Rig {
         self.prove_from(PEER, hub_cookie, remember).await
     }
 
-    /// A remembered proof (ten minutes for every gated action), recorded: the enter route and
-    /// giving up a machine take it from here.
+    /// A trusted device (seven days for every gated action; owner decision of 2026-12-16),
+    /// recorded: the enter route and giving up a machine take it from here.
     async fn proved(&self, hub_cookie: &str) {
         let (status, body) = self.prove(hub_cookie, Some(true)).await;
-        assert_eq!((status, body["validForMs"].as_u64(), body["remember"].as_bool()), (StatusCode::OK, Some(REMEMBERED_WINDOW_MS), Some(true)), "the proof: {body}");
+        assert_eq!((status, body["validForMs"].as_u64(), body["remember"].as_bool()), (StatusCode::OK, Some(TRUSTED_WINDOW_MS), Some(true)), "the proof: {body}");
     }
 
     /// Two-step sign-in off for the account (the secret forgotten).
@@ -1267,8 +1267,10 @@ fn max_age_of(set_cookie: &str) -> u64 {
 
 /// Q3 of the 2026-12-04 flow review: a machine cookie lasts at most 12 hours even under a
 /// 30-day Hub session, the Hub checking the end itself (a browser that keeps the cookie gets
-/// 401); the Hub session lives on and enters again. Under a 12-hour session the cookie keeps
-/// the session's end.
+/// 401); the Hub session lives on and enters again. Under a 12-hour session that proves once
+/// only, the cookie keeps the session's end. A 12-hour session whose device is trusted is
+/// carried past the cap (2026-12-16: the trust's end and twelve hours), so the cap rules there
+/// too.
 #[tokio::test]
 async fn a_machine_cookie_lasts_at_most_twelve_hours_whatever_the_hub_session() {
     const HOURS_12_MS: u64 = 12 * 3600 * 1000;
@@ -1299,11 +1301,22 @@ async fn a_machine_cookie_lasts_at_most_twelve_hours_whatever_the_hub_session() 
     let (status, _, _) = rig.page("GET", "/", Some(&again), &[], Vec::new()).await;
     assert_eq!(status, StatusCode::OK, "entering again gives a new cookie");
 
-    // A 12-hour session: the cookie ends with it, a little before the cap.
+    // A 12-hour session that proves once only: the cookie ends with it, a little before the cap.
     let regular = rig.cookie().await;
-    let set_cookie = rig.machine_set_cookie(&regular).await;
+    let (status, _) = rig.prove(&regular, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, headers, body) = rig.enter_navigate(Some(&regular)).await;
+    let location = handed_over(status, &headers, &body);
+    let (status, headers, body) = rig.redeem(&location, None, None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "the redemption redirects to the page root: {}", String::from_utf8_lossy(&body));
+    let set_cookie = headers.get(header::SET_COOKIE).expect("the machine cookie").to_str().expect("a cookie").to_owned();
     let max_age = max_age_of(&set_cookie);
     assert!(max_age < 12 * 3600 && max_age > 12 * 3600 - 300, "the session's remaining life: {set_cookie}");
+    // The same session, its device trusted: the trust carries it past the cap, so the cap rules.
+    let (status, _) = rig.prove(&regular, Some(true)).await;
+    assert_eq!(status, StatusCode::OK);
+    let set_cookie = rig.machine_set_cookie(&regular).await;
+    assert_eq!(max_age_of(&set_cookie), 12 * 3600, "a trusted session outlives the cap: {set_cookie}");
     rig.cleanup().await;
 }
 
@@ -1817,9 +1830,10 @@ async fn a_refused_page_navigation_lands_on_the_machine_list_with_its_reason() {
     let (status, headers, _) = rig.page("GET", &format!("/?{query}"), None, &navigate(), Vec::new()).await;
     assert_eq!((status, location_of(&headers)), (StatusCode::SEE_OTHER, to_list("bad_ticket")));
 
-    // The enter route, once the remembered proof ran out: the web client's fetch keeps the JSON,
-    // a navigation (a bookmarked enter link) lands on the list.
-    rig.now.fetch_add(REMEMBERED_WINDOW_MS + 1000, Ordering::SeqCst);
+    // The enter route, once the device's trust ran out (the session outlives it by twelve
+    // hours, 2026-12-16): the web client's fetch keeps the JSON, a navigation (a bookmarked
+    // enter link) lands on the list.
+    rig.now.fetch_add(TRUSTED_WINDOW_MS + 1000, Ordering::SeqCst);
     let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
     assert_eq!((status, error_of(&body).as_str()), (StatusCode::FORBIDDEN, "proof_required"));
     let mut request = Request::builder()
@@ -2247,10 +2261,50 @@ async fn allowlisted(rig: &Rig, device: &str) -> Option<(String, String)> {
 }
 
 /// Opening a machine needs a fresh proof of a second factor of this session, from the same
+/// A trusted device (owner decision of 2026-12-16, which replaced the ten minutes of
+/// 2026-12-03 20:45): seven days of enters, revokes and renewals without a fresh proof. The
+/// trust lives with the session's row, not in the Hub's memory - an account store built anew
+/// over the same rows (what a Hub restart does) sees it - and it carries the session on: at its
+/// end whoami says null, the enter asks again, and the browser is still signed in for the
+/// regular twelve hours, so what it meets is the proof dialog, not a sign-in.
+#[tokio::test]
+async fn a_trusted_device_opens_for_seven_days_and_its_session_outlives_the_trust() {
+    let Some(rig) = rig("tunnel-trust", TunnelConfig::default()).await else { return };
+    let _gate = connect_gate(&rig, &[]).await.expect("the tunnel opens");
+    let hub_cookie = rig.cookie().await;
+    rig.grant().await;
+    let (status, proof) = rig.prove(&hub_cookie, Some(true)).await;
+    let proved_at = rig.hub.now_ms();
+    assert_eq!((status, proof["validForMs"].as_u64(), proof["remember"].as_bool()), (StatusCode::OK, Some(TRUSTED_WINDOW_MS), Some(true)), "{proof}");
+    // An account store built anew over the same rows, as after a Hub restart, with no proof in
+    // memory: the trust is still there.
+    let restarted = Accounts::new(rig.admin.clone(), PasswordPolicy::TEST, {
+        let now = rig.now.clone();
+        Arc::new(move || now.load(Ordering::SeqCst)) as dsh_remote_hub::hub::Clock
+    });
+    let live = restarted.whoami_hash(&sessions::token_hash(&hub_cookie)).await.expect("the session outlives a Hub restart");
+    assert_eq!(live.trusted_until(PEER.ip(), rig.hub.now_ms()), Some(proved_at + TRUSTED_WINDOW_MS), "the trust lives with the session's row");
+    // A day short of the seven: no fresh proof.
+    rig.now.fetch_add(TRUSTED_WINDOW_MS - 24 * 3600_000, Ordering::SeqCst);
+    let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "six days later: {}", String::from_utf8_lossy(&body));
+    // Seven days: whoami says null, the enter asks again, and the session is still signed in
+    // until the trust's end and the regular twelve hours more.
+    rig.now.fetch_add(24 * 3600_000, Ordering::SeqCst);
+    let (status, whoami) = rig.hub_get("/api/v0/whoami", &hub_cookie).await;
+    assert_eq!(status, StatusCode::OK, "signed in still: {whoami}");
+    assert_eq!((whoami["rememberedProofUntil"].clone(), whoami["sessionExpiresAt"].as_u64()), (Value::Null, Some(proved_at + TRUSTED_WINDOW_MS + 12 * 3600_000)), "{whoami}");
+    let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
+    assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "seven days later");
+    rig.cleanup().await;
+}
+
+/// Opening a machine needs a fresh proof of a second factor from the same
 /// IP (the owner's design review of 2026-12-03 20:05, refined at 20:45): `POST /api/v0/prove`
 /// with an authenticator code - single-use by default (`remember` absent: the next gated
-/// action spends it, and it lapses after sixty seconds), or remembered (`remember: true`: ten
-/// minutes for every gated action, and whoami reports it as `rememberedProofUntil`). Giving up
+/// action spends it, and it lapses after sixty seconds), or a trusted device (`remember: true`:
+/// seven days for every gated action, and whoami reports it as `rememberedProofUntil`; owner
+/// decision of 2026-12-16, which replaced the ten minutes; its end is the next test). Giving up
 /// a machine is gated alike. A proof of another IP counts for itself only: it opens nothing
 /// here, and the cookie of this browser answers `ip_changed` there; a ticket redeems from the IP that entered only; the device that
 /// entered keeps its cookie after the proof ended (it guards opening, not using).
@@ -2302,11 +2356,14 @@ async fn opening_a_machine_needs_a_fresh_proof_of_a_second_factor_from_the_same_
     assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "spent by the enter: {}", String::from_utf8_lossy(&body));
     let (status, _, _) = rig.page("GET", "/", Some(&cookie), &[], Vec::new()).await;
     assert_eq!(status, StatusCode::OK, "the machine cookie relays: {}", String::from_utf8_lossy(&body));
-    // No navigation followed: a single-use proof lapses after sixty seconds (live to the last millisecond).
+    // No navigation followed: a single-use proof lapses after sixty seconds (live to the last
+    // millisecond). The cookie that was issued keeps working: the proof guards opening, not using.
     rig.prove(&hub_cookie, None).await;
     rig.now.fetch_add(SINGLE_USE_WINDOW_MS, Ordering::SeqCst);
     let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
     assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "lapsed after sixty seconds");
+    let (status, _, _) = rig.page("GET", "/", Some(&cookie), &[], Vec::new()).await;
+    assert_eq!(status, StatusCode::OK, "the machine cookie outlives the proof");
     rig.prove(&hub_cookie, Some(false)).await;
     let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "the ask passes: {}", String::from_utf8_lossy(&body));
@@ -2316,14 +2373,14 @@ async fn opening_a_machine_needs_a_fresh_proof_of_a_second_factor_from_the_same_
     handed_over(status, &headers, &body);
     let (status, headers, _) = rig.enter_navigate(Some(&hub_cookie)).await;
     assert_eq!((status, headers.get(header::LOCATION).and_then(|value| value.to_str().ok())), (StatusCode::SEE_OTHER, Some(format!("/machines?machine={}&reason=proof_required", rig.machine).as_str())), "the second navigation finds it spent");
-    // Remembered (opt-in): ten minutes for every gated action - several enters, giving up a
+    // A trusted device (opt-in): every gated action for seven days - several enters, giving up a
     // machine past the proof gate (404 for the unknown machine, its own answer) - and whoami
-    // reports it.
+    // reports it. (Its end is the next test: seven days would outdate the machine cookie here.)
     let (status, proof) = rig.prove(&hub_cookie, Some(true)).await;
     let proved_at = rig.hub.now_ms();
-    assert_eq!((status, proof["validForMs"].as_u64(), proof["remember"].as_bool()), (StatusCode::OK, Some(REMEMBERED_WINDOW_MS), Some(true)), "{proof}");
+    assert_eq!((status, proof["validForMs"].as_u64(), proof["remember"].as_bool()), (StatusCode::OK, Some(TRUSTED_WINDOW_MS), Some(true)), "{proof}");
     let (_, whoami) = rig.hub_get("/api/v0/whoami", &hub_cookie).await;
-    assert_eq!(whoami["rememberedProofUntil"], proved_at + REMEMBERED_WINDOW_MS, "{whoami}");
+    assert_eq!(whoami["rememberedProofUntil"], proved_at + TRUSTED_WINDOW_MS, "{whoami}");
     for n in 0..2 {
         let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "ask {n}: {}", String::from_utf8_lossy(&body));
@@ -2332,16 +2389,7 @@ async fn opening_a_machine_needs_a_fresh_proof_of_a_second_factor_from_the_same_
     }
     let (status, body) = revoke_unknown().await;
     assert_eq!((status, error_of(&body)), (StatusCode::NOT_FOUND, "machine_not_found".to_owned()), "past the proof gate to the route's own answer: {}", String::from_utf8_lossy(&body));
-    // After ten minutes: whoami says null and the enter is refused again; the cookie that was
-    // issued keeps working (the proof guards opening, not using).
-    rig.now.fetch_add(REMEMBERED_WINDOW_MS, Ordering::SeqCst);
-    let (_, whoami) = rig.hub_get("/api/v0/whoami", &hub_cookie).await;
-    assert_eq!(whoami["rememberedProofUntil"], Value::Null, "{whoami}");
-    let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
-    assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "ten minutes later");
-    let (status, _, _) = rig.page("GET", "/", Some(&cookie), &[], Vec::new()).await;
-    assert_eq!(status, StatusCode::OK, "the machine cookie outlives the proof");
-    // Another IP proves for itself (remembered): it opens nothing here, and the cookie of this
+    // Another IP proves for itself (a trusted device): it opens nothing here, and the cookie of this
     // device answers ip_changed there. A ticket redeems from the IP that entered only (it is
     // spent either way).
     let (status, _) = rig.prove_from(PEER2, &hub_cookie, Some(true)).await;

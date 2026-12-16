@@ -276,8 +276,9 @@ Every field of the three JSON payloads (`open`, `head`, `close`) is required; un
 - Fresh proof (the same decisions): opening a machine and revoking a machine need a proof of the
   second factor within the session - `POST /api/v0/prove { code }` or `{ assertion }` (the
   challenge of `GET /api/v0/prove/options`), with `remember` false by default: a single-use
-  proof spent by the next gated action (lapses after 60 s), or with `remember: true` a 10-minute
-  proof for the session and its IP (`whoami.rememberedProofUntil`). A sign-in that verified a
+  proof spent by the next gated action (lapses after 60 s), or with `remember: true` the device
+  trusted for 7 days for the session and its IP, kept with the session's row
+  (`whoami.rememberedProofUntil`; 2026-12-16, ten minutes until then). A sign-in that verified a
   second factor (the code of a password sign-in, or a passkey) is the new session's proof for one
   machine enter within 60 s, from the sign-in's IP, and for nothing else
   (`whoami.signInProofUntil` until an enter navigation spends it; 2026-12-15). Without one: 403

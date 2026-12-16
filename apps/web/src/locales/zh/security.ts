@@ -60,4 +60,17 @@ export const security: Record<keyof typeof english, string> = {
   problem_aborted: '此请求已被另一个请求取代。请重试。',
   problem_unexpected: '浏览器无法使用通行密钥：{message}',
   problem_unknown: '浏览器无法使用通行密钥。',
+  /** “登录会话”卡片（2026-12-16）：账号的每个在线登录，以及结束其中另一个。 */
+  sessions_title: '登录会话',
+  sessions_text: '以你的账号登录的每个浏览器：登录时的地址、最近使用的地址和时间。不认识的就下线；当前这一个通过退出登录结束。',
+  sessions_none: '除当前页面外没有其他登录会话（当前会话未能读取）。',
+  sessions_unknown_device: '未知浏览器',
+  sessions_unknown_address: '未知地址',
+  /** 发起请求的会话那一行的徽章（本 Hub 上“设备”指机器的密钥：2026-12-05 的决定）。 */
+  sessions_this_device: '当前会话',
+  sessions_trusted: '信任至 {until}',
+  session_signed_in_from: '（登录自 {origin}）',
+  session_meta: '{ip}{from} · 登录于 {signedIn} · 最近活动 {used}',
+  sessions_end: '下线',
+  notice_session_ended: '已结束 {device} 的会话：那个浏览器已退出登录。',
 };

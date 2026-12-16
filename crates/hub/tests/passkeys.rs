@@ -569,7 +569,7 @@ async fn invitations_are_single_use_and_expire_and_names_are_unique_per_account(
 /// The proof of a signed-in session with a passkey (the owner's rule of 2026-12-03 20:35):
 /// `GET /api/v0/prove/options` answers a challenge that offers the account's passkeys, bound
 /// to this session for five minutes and one use; `POST /api/v0/prove` with the assertion
-/// records the proof like a code does (single-use by default, remembered on request) and moves
+/// records the proof like a code does (single-use by default, a trusted device on request) and moves
 /// the signature counter like a sign-in's. The same assertion again is 401 `challenge_unknown`,
 /// and another session's challenge is not this one's. Without a passkey the options are 409
 /// `no_passkey`; with no second factor at all the prove routes stay locked.
@@ -617,11 +617,11 @@ async fn a_passkey_proves_the_signed_in_session_once_per_challenge() {
     // The same assertion again is 401 challenge_unknown: its challenge was used.
     let (status, _, body) = rig.call("POST", "/api/v0/prove", &signed(&cookie), Some(json!({ "assertion": assertion }))).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("challenge_unknown")), "{body}");
-    // Remembered: whoami answers when it ends.
+    // A trusted device: whoami answers when it ends.
     let (_, _, options) = rig.call("GET", "/api/v0/prove/options", &rig.cookie_header(&cookie), None).await;
     let remembered = serde_json::to_value(rig.assert_credential(&options, ORIGIN)).unwrap();
     let (status, _, body) = rig.call("POST", "/api/v0/prove", &signed(&cookie), Some(json!({ "assertion": remembered, "remember": true }))).await;
-    assert_eq!((status, body["factor"].as_str(), body["remember"].as_bool(), body["validForMs"].as_u64()), (StatusCode::OK, Some("passkey"), Some(true), Some(10 * 60_000)), "{body}");
+    assert_eq!((status, body["factor"].as_str(), body["remember"].as_bool(), body["validForMs"].as_u64()), (StatusCode::OK, Some("passkey"), Some(true), Some(dsh_remote_hub::proofs::TRUSTED_WINDOW_MS)), "{body}");
     let (_, _, whoami) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&cookie), None).await;
     assert!(whoami["rememberedProofUntil"].is_u64(), "{whoami}");
     // Another session's challenge is not this one's: a second sign-in takes options, the first

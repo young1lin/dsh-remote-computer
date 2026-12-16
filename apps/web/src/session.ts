@@ -4,14 +4,15 @@ import { api, Whoami } from './api';
 export type Session = { state: 'loading' } | { state: 'anonymous' } | { state: 'signed-in'; whoami: Whoami };
 export type SignedIn = Extract<Session, { state: 'signed-in' }>;
 
-/** Whether a remembered proof is live on this device (owner rule of 2026-12-03 20:45): the Hub reports one only
- *  while it lasts, and the page also checks the time itself, since whoami was read when the page mounted. */
+/** Whether this device is trusted, a remembered proof being live (owner decision of 2026-12-16: seven days): the Hub
+ *  reports one only while it lasts and from the address that proved, and the page also checks the time itself, since
+ *  whoami was read when the page mounted. */
 export function rememberedProofLive(whoami: Whoami): boolean {
   return whoami.rememberedProofUntil !== null && whoami.rememberedProofUntil > Date.now();
 }
 
 /** Whether the sign-in's own proof may still open one machine on this device (owner decision of 2026-12-15): the
- *  Hub reports it until an Open spends it, and the page checks the time itself, as for a remembered proof. */
+ *  Hub reports it until an Open spends it, and the page checks the time itself, as for the trust. */
 export function signInProofLive(whoami: Whoami): boolean {
   return whoami.signInProofUntil !== null && whoami.signInProofUntil > Date.now();
 }

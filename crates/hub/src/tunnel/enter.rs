@@ -203,7 +203,8 @@ pub async fn redeem(state: &AppState, machine_id: &str, ticket: String, old_cook
     let Some(accounts) = state.accounts.as_ref() else {
         return refused(StatusCode::SERVICE_UNAVAILABLE, "accounts_unavailable", "This Hub has no account store (DRC_PG_URL); nobody can sign in");
     };
-    let live = match accounts.whoami_hash(&ticket.session_hash).await {
+    // The address is kept as the session's latest one (2026-12-16).
+    let live = match accounts.whoami_hash_from(&ticket.session_hash, ip).await {
         Ok(live) => live,
         Err(AccountError::BadCredentials) => return refused(StatusCode::UNAUTHORIZED, "unauthenticated", "The Hub session the ticket was issued for ended"),
         Err(error) => return account_error(error, &state.origin),

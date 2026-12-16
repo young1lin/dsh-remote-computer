@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import QRCode from 'qrcode';
-import { api, ApiError, messageOf, type Invitation, type PasskeySummary } from '../api';
+import { api, ApiError, messageOf, type Invitation, type PasskeySummary, type SessionSummary, type Sessions } from '../api';
 import { intlTag, useLocale, useT, type Locale, type MessageKey } from '../i18n';
 import type { Session } from '../session';
 import type { Transport } from '../transport';
+import { describeClient } from '../ua';
 import { LoopbackBadge, Shell } from '../Shell';
 import { RecentActivity } from './Activity';
 import { ProveDialog } from './ProveDialog';
@@ -39,10 +40,13 @@ const SUBJECTS: Record<Asking, MessageKey> = {
  *   A passkey needs the Hub on a domain name: on an IP origin the Hub has no passkeys (whoami.passkeysAvailable
  *   is false) and the page says what turns them on instead of offering them.
  * - The password: the account sets or changes its own; the account's other sessions end, this one stays.
+ * - The sessions (2026-12-16): every live sign-in of the account - the browser, the address of the sign-in, the
+ *   latest address, the times, and whether its device is trusted - with the way to end another of them. It takes
+ *   no proof (it ends access and hands out nothing); the current session is ended by signing out.
  *
  * Adding a factor beside an existing one, turning one off, an invitation and a password change each need a
  * single-use proof of the factor the account already has (R1 of the 2026-12-04 flow review; the owner's Q1: a
- * remembered proof does not cover them), asked through ProveDialog every time; a 403 proof_required asks the same
+ * trusted device does not cover them), asked through ProveDialog every time; a 403 proof_required asks the same
  * way. An account with no factor sets up its first one without a proof; until then the passkey list, the invitation
  * and the password are locked by the Hub, and the page shows only the way to the first factor.
  */
@@ -56,6 +60,7 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
   const [qr, setQr] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [passkeys, setPasskeys] = useState<PasskeySummary[] | null>(null);
+  const [sessions, setSessions] = useState<Sessions | null>(null);
   const [removing, setRemoving] = useState<PasskeySummary | null>(null);
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [password, setPassword] = useState('');
@@ -85,6 +90,15 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
       .then((found) => setPasskeys(found.passkeys))
       .catch((caught) => setError(messageOf(caught, t)));
   }, [factorOn, whoami.passkeysAvailable]);
+
+  // The sessions are locked by the Hub until a second factor is on, as the passkeys are.
+  useEffect(() => {
+    if (!factorOn) return;
+    api
+      .sessions()
+      .then(setSessions)
+      .catch((caught) => setError(messageOf(caught, t)));
+  }, [factorOn]);
 
   function begin() {
     setBusy(true);
@@ -200,6 +214,19 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
     setNotice(null);
     setRemoving(passkey);
     setAsking('passkey-remove');
+  }
+
+  /** The end of another live session (2026-12-16): no proof; the browser that held it is signed out at once. */
+  async function endSession(row: SessionSummary) {
+    begin();
+    try {
+      await api.sessionEnd(row.id);
+      setNotice(t('security.notice_session_ended', { device: describeClient(row.client) || t('security.sessions_unknown_device') }));
+      setSessions(await api.sessions());
+    } catch (caught) {
+      setError(messageOf(caught, t));
+    }
+    setBusy(false);
   }
 
   function proved() {
@@ -358,6 +385,50 @@ export function SecurityPage({ transport, session, onSignedOut, onChanged }: { t
               </footer>
             </form>
           </div>
+        </section>
+      )}
+
+      {factorOn && (
+        <section className="group" aria-labelledby="security-sessions">
+          <h2 id="security-sessions" className="grouptitle">{t('security.sessions_title')}</h2>
+          {sessions === null ? (
+            <p className="muted">{t('shell.loading')}</p>
+          ) : sessions.sessions.length === 0 ? (
+            <div className="card">
+              <div className="cardbody">
+                <p className="muted">{t('security.sessions_none')}</p>
+              </div>
+            </div>
+          ) : (
+            <ul className="card list">
+              {sessions.sessions.map((row) => {
+                const current = row.id === sessions.current;
+                // The latest address is the one to judge a session by; the sign-in's is named when it differs.
+                const address = row.lastIp ?? row.signInIp;
+                const from = row.signInIp !== null && row.signInIp !== address ? t('security.session_signed_in_from', { origin: row.signInIp }) : '';
+                return (
+                  <li key={row.id}>
+                    <span className="rowtitle">
+                      {describeClient(row.client) || t('security.sessions_unknown_device')}{' '}
+                      {current && <span className="badge ok">{t('security.sessions_this_device')}</span>}
+                      {row.trustedUntilMs !== null && row.trustedUntilMs > Date.now() && <span className="badge">{t('security.sessions_trusted', { until: when(row.trustedUntilMs, locale) })}</span>}
+                    </span>
+                    <span className="rowmeta">
+                      {t('security.session_meta', { ip: address ?? t('security.sessions_unknown_address'), from, signedIn: when(row.createdAtMs, locale), used: when(row.lastSeenAtMs, locale) })}
+                    </span>
+                    <span className="rowactions">
+                      {/* The current session is not ended here: signing out (the shell) is its way out. */}
+                      {!current && (
+                        <button type="button" className="small danger" disabled={busy} onClick={() => void endSession(row)}>
+                          {t('security.sessions_end')}
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       )}
 

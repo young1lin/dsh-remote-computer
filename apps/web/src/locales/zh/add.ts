@@ -42,7 +42,7 @@ export const add: Record<keyof typeof english, string> = {
   passkey_waiting: '等待通行密钥…',
   passkey_use: '使用通行密钥',
   no_factor: '此账号还没有设置第二验证因素。',
-  remember: '10 分钟内在本设备上不再询问',
+  remember: '信任此设备 7 天：打开机器时不再询问',
   cancel: '取消',
   checking: '验证中…',
   confirm_code: '用验证码确认',

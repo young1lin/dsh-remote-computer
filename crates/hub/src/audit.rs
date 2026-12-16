@@ -65,6 +65,9 @@ pub mod kind {
     pub const SIGN_IN_OK: &str = "sign_in.ok";
     pub const SIGN_IN_REFUSED: &str = "sign_in.refused";
     pub const SIGN_OUT: &str = "sign_out";
+    /// An account ended another of its own live sessions from the Sessions card (2026-12-16);
+    /// the detail names the session by the prefix of its token hash.
+    pub const SESSION_REVOKED: &str = "session.revoked";
 
     /// An add-machine link was issued.
     pub const MACHINE_LINK_ISSUED: &str = "machine.link_issued";

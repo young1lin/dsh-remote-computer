@@ -153,8 +153,8 @@ impl Rig {
     }
 
     /// `POST /api/v0/prove` for the session `cookie` with the code of `secret` at the next step
-    /// (the clock moves one step first, so no code is replayed): single-use, or remembered for
-    /// ten minutes when `remember`. Asserts the 200.
+    /// (the clock moves one step first, so no code is replayed): single-use, or a trusted device
+    /// for seven days when `remember`. Asserts the 200.
     async fn prove(&self, cookie: &str, secret: &str, remember: bool) {
         self.advance_ms(totp::STEP_MS);
         let mut body = json!({ "code": totp::code(secret, self.now_ms()).expect("the secret is base32") });
@@ -741,7 +741,7 @@ async fn totp_is_the_second_factor_of_the_password_login() {
 /// factor that passes every proof-gated action. Turning two-step sign-in off, setting up an
 /// authenticator while a passkey is the only factor, and issuing an invitation each ask for the
 /// fresh proof of a factor the account already has (403 `proof_required`): single-use, from the
-/// IP that proved; a remembered proof does not cover them. An account with no factor sets up its first one, and
+/// IP that proved; a trusted device does not cover them. An account with no factor sets up its first one, and
 /// clears a pending secret, without a proof; setup while two-step sign-in is on stays 409 and
 /// spends no proof.
 #[tokio::test]
@@ -770,10 +770,10 @@ async fn changing_a_factor_or_inviting_needs_a_fresh_proof() {
     // tests/passkeys.rs'.
     let (status, _, body) = rig.call("POST", "/api/v0/invitations", &rig.signed(&cookie), Some(json!({ "account": rig.name }))).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("passkeys_unavailable")), "{body}");
-    // A remembered proof covers no factor change (the owner's Q1: single-use).
+    // A trusted device covers no factor change (the owner's Q1: single-use).
     rig.prove(&cookie, &secret, true).await;
     let (status, _, body) = rig.call("POST", "/api/v0/totp/disable", &rig.signed(&cookie), None).await;
-    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("proof_required")), "a remembered proof: {body}");
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("proof_required")), "a trusted device: {body}");
     assert_eq!(rig.account_state("totp_enabled").await["totp_enabled"], true, "still on");
     // Setup while on stays 409 and spends no proof: the proof then turns the factor off. On again
     // (no factor now, so the first one is set up without a proof), the same proof is spent.
@@ -891,7 +891,7 @@ async fn a_second_factor_unlocks_the_account_surface() {
 /// The fresh proof (2026-12-03, the owner's design review of 20:05, refined at 20:45):
 /// `POST /api/v0/prove` with a code of the enabled secret records, for this session and from
 /// this IP, that a second factor was proved - single-use by default (sixty seconds, whoami
-/// reports nothing), or remembered (`remember: true`: ten minutes, whoami answers when it ends,
+/// reports nothing), or a trusted device (`remember: true`: seven days, whoami answers when it ends,
 /// null from another address or after the window). The code is spent like a login's: a used
 /// step's code again is 401 `totp_wrong` and counts on the lock ladder, the fifth failure
 /// locks. With the factor off a code is 400 `totp_off` and counts nothing; without any factor
@@ -928,13 +928,13 @@ async fn a_fresh_code_proves_a_second_factor_and_a_replayed_one_counts_on_the_la
     assert_eq!(response_headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
     let (status, _, whoami) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&cookie), None).await;
     assert_eq!((status, whoami["rememberedProofUntil"].clone(), whoami["totpEnabled"].as_bool()), (StatusCode::OK, Value::Null, Some(true)), "{whoami}");
-    // Remembered: ten minutes, and whoami answers when it ends - from this address only.
+    // A trusted device: seven days, and whoami answers when it ends - from this address only.
     rig.advance_ms(totp::STEP_MS);
     let code = totp::code(&setup.secret, rig.now_ms()).expect("the secret is base32");
     let (status, _, body) = rig.call("POST", "/api/v0/prove", &rig.signed(&cookie), Some(json!({ "code": code, "remember": true }))).await;
-    assert_eq!((status, body["validForMs"].as_u64(), body["remember"].as_bool()), (StatusCode::OK, Some(10 * 60_000), Some(true)), "{body}");
+    assert_eq!((status, body["validForMs"].as_u64(), body["remember"].as_bool()), (StatusCode::OK, Some(dsh_remote_hub::proofs::TRUSTED_WINDOW_MS), Some(true)), "{body}");
     let (status, _, whoami) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&cookie), None).await;
-    assert_eq!((status, whoami["rememberedProofUntil"].as_u64()), (StatusCode::OK, Some(rig.now_ms() + 10 * 60_000)), "{whoami}");
+    assert_eq!((status, whoami["rememberedProofUntil"].as_u64()), (StatusCode::OK, Some(rig.now_ms() + dsh_remote_hub::proofs::TRUSTED_WINDOW_MS)), "{whoami}");
     let (_, _, whoami) = rig.call_from(PEER2, "GET", "/api/v0/whoami", &rig.cookie_header(&cookie), None).await;
     assert_eq!(whoami["rememberedProofUntil"], Value::Null, "from another address: {whoami}");
     // With the factor off a code proves nothing: 400 totp_off, counted nowhere. Only an
@@ -964,10 +964,121 @@ async fn a_fresh_code_proves_a_second_factor_and_a_replayed_one_counts_on_the_la
     }
     let (status, _, body) = rig.call("POST", "/api/v0/prove", &rig.signed(&cookie), Some(json!({ "code": "000000" }))).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::LOCKED, Some("locked")), "the fifth failure locks: {body}");
-    // Ten minutes later the remembered proof is gone (whoami is no login, the lock does not reach it).
-    rig.advance_ms(10 * 60_000);
-    let (_, _, whoami) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&cookie), None).await;
-    assert_eq!(whoami["rememberedProofUntil"], Value::Null, "{whoami}");
+    // Seven days later the trust is gone (whoami is no login, the lock does not reach it), and the
+    // session it carried on is signed in still: the trust's end and the regular twelve hours.
+    rig.advance_ms(dsh_remote_hub::proofs::TRUSTED_WINDOW_MS);
+    let (status, _, whoami) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&cookie), None).await;
+    assert_eq!((status, whoami["rememberedProofUntil"].clone(), whoami["sessionExpiresAt"].as_u64().unwrap() - rig.now_ms()), (StatusCode::OK, Value::Null, 12 * 3600_000 - 3 * totp::STEP_MS), "{whoami}");
+    rig.cleanup().await;
+}
+
+/// The Sessions card (2026-12-16, owner decision; `docs/implement/hub-trusted-device-2026-12-16.md`):
+/// the account lists its live sessions - each with the browser, the address of the sign-in, the
+/// latest address and the times - and ends another of them with no proof: the browser that held
+/// it is signed out at once, and the audit trail has the record. Its own session is not ended
+/// there (409 `current_session`: signing out is its way out); the session of another account and
+/// an unknown id are 404 `not_found` alike; a malformed id is 400. A sign-in records its address,
+/// a request moves the latest one, and a trusted device is listed with its end and the longer
+/// life it gives its session.
+#[tokio::test]
+async fn an_account_lists_its_sessions_and_ends_another_of_them() {
+    let Some(rig) = rig("own-sessions", 1500).await else { return };
+    let (status, headers, body) = rig.web_login(None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cookie = set_cookie_value(&headers);
+    let signed_in = rig.now_ms();
+    // The route is behind the second-factor lock, like the account's other data.
+    let (status, _, body) = rig.call("GET", "/api/v0/account/sessions", &rig.cookie_header(&cookie), None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("second_factor_required")), "{body}");
+    let account_id = rig.account_id().await;
+    let setup = rig.accounts.totp_setup(account_id).await.expect("a pending secret");
+    rig.accounts.totp_verify(account_id, &totp::code(&setup.secret, rig.now_ms()).expect("the secret is base32")).await.expect("two-step sign-in on");
+    // One session: this browser's, with the address of the sign-in. The latest address starts as
+    // that one and follows the requests, a minute after the last touch at the soonest.
+    let (status, list_headers, body) = rig.call("GET", "/api/v0/account/sessions", &rig.cookie_header(&cookie), None).await;
+    let current = body["current"].as_str().expect("the id of this session").to_owned();
+    assert_eq!(current.len(), 64, "the id is the hex of the token hash");
+    assert_eq!(list_headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
+    let row = &body["sessions"][0];
+    assert_eq!((status, body["sessions"].as_array().map(Vec::len), row["id"].clone(), row["client"].clone(), row["signInIp"].clone(), row["lastIp"].clone(), row["trustedUntilMs"].clone(), row["expiresAtMs"].as_u64(), row["revokedAtMs"].clone()),
+        (StatusCode::OK, Some(1), Value::String(current.clone()), Value::Null, Value::String("192.0.2.1".to_owned()), Value::String("192.0.2.1".to_owned()), Value::Null, Some(signed_in + 12 * 3600_000), Value::Null), "{body}");
+    assert!(row["createdAtMs"].as_i64().is_some() && row["lastSeenAtMs"].as_i64().is_some(), "the times are there: {body}");
+    // A second sign-in from another address (the code of the next step), naming its browser: its
+    // own row, and `current` still names the browser that asks.
+    rig.advance_ms(totp::STEP_MS);
+    let code = totp::code(&setup.secret, rig.now_ms()).expect("the secret is base32");
+    let agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36";
+    let (status, headers, body) = rig.call_from(PEER2, "POST", "/api/v0/login", &[rig.csrf(), vec![("user-agent", agent.to_owned())]].concat(), Some(json!({ "account": rig.name, "password": PASSWORD, "totp": code }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let other = set_cookie_value(&headers);
+    let other_signed_in = rig.now_ms();
+    let (status, _, body) = rig.call("GET", "/api/v0/account/sessions", &rig.cookie_header(&cookie), None).await;
+    assert_eq!((status, body["sessions"].as_array().map(Vec::len), body["current"].as_str()), (StatusCode::OK, Some(2), Some(current.as_str())), "{body}");
+    let other_id = body["sessions"].as_array().expect("the rows").iter().find(|row| row["id"].as_str() != Some(current.as_str())).expect("the other session")["id"].as_str().expect("its id").to_owned();
+    let row = |body: &Value, id: &str| body["sessions"].as_array().expect("the rows").iter().find(|row| row["id"] == Value::String(id.to_owned())).expect("a listed session").clone();
+    let second = row(&body, &other_id);
+    assert_eq!((second["signInIp"].clone(), second["lastIp"].clone(), second["client"].clone(), second["expiresAtMs"].as_u64()), (Value::String("192.0.2.2".to_owned()), Value::String("192.0.2.2".to_owned()), Value::String(agent.to_owned()), Some(other_signed_in + 12 * 3600_000)), "{second}");
+    // A request of that session from another address moves its latest address (the touch comes a
+    // minute after the last at the soonest).
+    sqlx::query("UPDATE account_sessions SET last_seen_at = now() - interval '2 minutes' WHERE token_hash = decode($1, 'hex')").bind(&other_id).execute(&rig.admin).await.expect("the last touch is old");
+    let (status, _, _) = rig.call_from(PEER, "GET", "/api/v0/whoami", &rig.cookie_header(&other), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, body) = rig.call("GET", "/api/v0/account/sessions", &rig.cookie_header(&cookie), None).await;
+    assert_eq!(row(&body, &other_id)["lastIp"], Value::String("192.0.2.1".to_owned()), "{body}");
+    // This browser asks to trust its device: its row says until when, from its address, and its
+    // session lives until the trust's end and the regular twelve hours more.
+    rig.prove(&cookie, &setup.secret, true).await;
+    let trusted_at = rig.now_ms();
+    let (_, _, body) = rig.call("GET", "/api/v0/account/sessions", &rig.cookie_header(&cookie), None).await;
+    let first = row(&body, &current);
+    assert_eq!((first["trustedUntilMs"].as_u64(), first["lastIp"].clone(), first["expiresAtMs"].as_u64(), row(&body, &other_id)["trustedUntilMs"].clone()), (Some(trusted_at + dsh_remote_hub::proofs::TRUSTED_WINDOW_MS), Value::String("192.0.2.1".to_owned()), Some(trusted_at + dsh_remote_hub::proofs::TRUSTED_WINDOW_MS + 12 * 3600_000), Value::Null), "{body}");
+    // Without the CSRF header the rule comes first; a malformed id is 400; this browser's own
+    // session is not ended here; and no proof is asked for any of it.
+    let path = format!("/api/v0/account/sessions/{other_id}");
+    let (status, _, body) = rig.call("DELETE", &path, &rig.cookie_header(&cookie), None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("csrf_header_missing")), "{body}");
+    let (status, _, body) = rig.call("DELETE", "/api/v0/account/sessions/zz", &rig.signed(&cookie), None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{body}");
+    let (status, _, body) = rig.call("DELETE", &format!("/api/v0/account/sessions/{current}"), &rig.signed(&cookie), None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("current_session")), "{body}");
+    // The session of another account is not this account's to end: 404, like an unknown id, and
+    // that browser is signed in still.
+    let foreign = format!("{}-foreign", rig.name);
+    rig.accounts.add(&foreign).await.expect("another account");
+    rig.accounts.set_password(&foreign, PASSWORD).await.expect("its password");
+    let (status, headers, body) = rig.call("POST", "/api/v0/login", &rig.csrf(), Some(json!({ "account": foreign, "password": PASSWORD }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let foreign_cookie = set_cookie_value(&headers);
+    let foreign_id: String = sqlx::query_scalar("SELECT encode(token_hash, 'hex') FROM account_sessions WHERE account_id = (SELECT id FROM accounts WHERE name = $1)").bind(&foreign).fetch_one(&rig.admin).await.unwrap();
+    for id in [foreign_id.clone(), "0".repeat(64)] {
+        let (status, _, body) = rig.call("DELETE", &format!("/api/v0/account/sessions/{id}"), &rig.signed(&cookie), None).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::NOT_FOUND, Some("not_found")), "{id}: {body}");
+    }
+    let (status, _, _) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&foreign_cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "the other account's session lives");
+    // The other session ends: 204, and its browser is signed out at once; the list no longer has
+    // it, a second end is 404, and the audit trail names it by the prefix of its token hash.
+    let (status, headers, body) = rig.call("DELETE", &path, &rig.signed(&cookie), None).await;
+    assert_eq!((status, body.clone(), headers.get(header::CACHE_CONTROL).and_then(|value| value.to_str().ok())), (StatusCode::NO_CONTENT, Value::Null, Some("no-store")), "{body}");
+    let (status, _, body) = rig.call_from(PEER2, "GET", "/api/v0/whoami", &rig.cookie_header(&other), None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("bad_credentials")), "signed out at once: {body}");
+    let (status, _, body) = rig.call("GET", "/api/v0/account/sessions", &rig.cookie_header(&cookie), None).await;
+    assert_eq!((status, body["sessions"].as_array().map(Vec::len)), (StatusCode::OK, Some(1)), "{body}");
+    let (status, _, body) = rig.call("DELETE", &path, &rig.signed(&cookie), None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::NOT_FOUND, Some("not_found")), "{body}");
+    // A session whose twelve hours ran out is ended already, its row only waiting for the pruning:
+    // 404 alike, and nothing is recorded for it.
+    rig.advance_ms(13 * 3600_000);
+    let (status, _, body) = rig.call("DELETE", &format!("/api/v0/account/sessions/{foreign_id}"), &rig.signed(&cookie), None).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::NOT_FOUND, Some("not_found")), "{body}");
+    let (status, _, _) = rig.call("GET", "/api/v0/whoami", &rig.cookie_header(&foreign_cookie), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "its twelve hours are over");
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE kind = 'session.revoked' AND actor_account_id = $1 AND subject_account_id = $1 AND detail->>'session' = $2").bind(account_id).bind(&other_id[..16]).fetch_one(&rig.admin).await.unwrap();
+    assert_eq!(recorded, 1, "one record, naming the session by its prefix");
+    for table in ["audit_events", "account_sessions"] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE {} = (SELECT id FROM accounts WHERE name = $1)", if table == "audit_events" { "actor_account_id" } else { "account_id" })).bind(&foreign).execute(&rig.admin).await.unwrap();
+    }
+    sqlx::query("DELETE FROM accounts WHERE name = $1").bind(&foreign).execute(&rig.admin).await.unwrap();
     rig.cleanup().await;
 }
 

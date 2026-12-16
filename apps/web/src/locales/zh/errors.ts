@@ -36,4 +36,7 @@ export const errors: Record<keyof typeof english, string> = {
   match_code_wrong: '验证码与机器显示的不一致',
   join_code_mismatch: '验证码与插件显示的不一致。',
   join_time_over: '15 分钟已过；请生成新链接。',
+  /** “登录会话”卡片（2026-12-16）：结束另一个会话。 */
+  not_found: '未找到，或已不存在',
+  current_session: '这是当前会话：要结束它请退出登录',
 };

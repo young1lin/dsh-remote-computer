@@ -89,6 +89,8 @@ export const activity = {
   /** The reason of a refused sign-in whose record names none. */
   refusal_default: 'refused',
   sign_out: '{actor} signed out',
+  /** An account ended another of its own sessions from the Sessions card (2026-12-16). */
+  session_revoked: '{actor} ended another signed-in session of this account',
   link_issued: '{actor} created a link to add a machine{until}',
   link_issued_named: '{actor} created a link to add a machine named "{name}"{until}',
   machine_joined: '{machine} joined with a link of {subject} and waits for its code to be confirmed',

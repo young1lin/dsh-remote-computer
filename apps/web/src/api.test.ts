@@ -35,6 +35,21 @@ test('a passkey is removed by its own id: DELETE /api/v0/passkeys/{id}, with the
   assert.equal(init.credentials, 'same-origin');
 });
 
+// 2026-12-16: the Sessions card. The list is a GET; the end names the session by the hex of its token hash in
+// its own path, and sends the header a form cannot send.
+test('the sessions are listed, and another one is ended by its own id: DELETE /api/v0/account/sessions/{id}', async () => {
+  const id = 'ab'.repeat(32);
+  const list = await sent(() => api.sessions(), 200, JSON.stringify({ current: id, sessions: [{ id, client: null, signInIp: '192.0.2.1', lastIp: '192.0.2.2', createdAtMs: 1, lastSeenAtMs: 2, expiresAtMs: 3, revokedAtMs: null, trustedUntilMs: null }] }));
+  assert.equal(list.url, '/api/v0/account/sessions');
+  assert.equal(list.init.method, 'GET');
+  assert.equal(header(list.init, 'x-drc'), undefined);
+  const ended = await sent(() => api.sessionEnd(id));
+  assert.equal(ended.url, '/api/v0/account/sessions/' + id);
+  assert.equal(ended.init.method, 'DELETE');
+  assert.equal(ended.init.body, undefined);
+  assert.equal(header(ended.init, 'x-drc'), '1');
+});
+
 test('a GET carries no such header and no body; a POST carries the header, and a JSON body with it', async () => {
   const read = await sent(() => api.passkeys(), 200, '{"passkeys":[]}');
   assert.equal(read.url, '/api/v0/passkeys');

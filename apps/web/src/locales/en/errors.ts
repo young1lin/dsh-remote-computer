@@ -39,4 +39,7 @@ export const errors = {
   /** The two join refusals the owner put into words (2026-12-03 21:10): the Add page shows these, not the Hub's. */
   join_code_mismatch: 'The code does not match the one the plugin shows.',
   join_time_over: 'The 15 minutes are over; create a new link.',
+  /** The Sessions card (2026-12-16): ending another session. */
+  not_found: 'Not found, or already gone',
+  current_session: 'This is the current session: sign out to end it',
 } as const;

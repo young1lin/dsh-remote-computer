@@ -50,8 +50,9 @@ test server; there is no production deployment, and this document names no addre
   it calls the Hub's API, since `x-drc: 1` and a same-origin `Origin` are what that page sends anyway, and it
   fetches another machine's page under `/m/<id>/` with that machine's cookie while the cookie lives. A cookie's
   `Path` is no boundary between machines. What bounds it: changing a factor or issuing an invitation needs a fresh
-  single-use proof, which only the person can give (section 3); an Open needs a proof, and within a remembered
-  proof's ten minutes a script can use it to open another machine, as it can take a single-use proof, the one a
+  single-use proof, which only the person can give (section 3); an Open needs a proof, and while the session's device
+  is trusted (seven days since 2026-12-16, ten minutes before) a script can open another machine with it, as it can
+  take a single-use proof, the one a
   sign-in gives included, by navigating first (the person's own Open then asks again); the machine cookie lasts at most 12 hours
   (section 7); the relay refuses a foreign `Origin` on a state-changing request (also section 7); the matching code
   binds the joining device's key (section 5). What does not: within those 12 hours a script in one machine's page
@@ -117,10 +118,14 @@ keeps query strings). The schema keeps the method in
 | Password invitation | `POST /api/v0/invitation { account, invitation }` and `POST /api/v0/invitation/password { account, invitation, password }`, bodies at most 4 KiB, the Origin checked | No cookie: the invitation is the credential, sent in a body (never in a query string, which a proxy's access log keeps). The first answers `{ method, expiresAt }` for a live link of either method. The second: a live password invitation of that account answers once - the Argon2id hash replaces the password (the policy of the login row), the lockout resets, every live session of the account ends, and the invitation is consumed in the same transaction. Otherwise 403 `invitation_invalid`: unknown, spent, expired, another account's, a passkey link, or an unknown or disabled account (nothing tells which names exist) |
 | Own password | `POST /api/v0/account/password { password }` | A single-use proof; at least 12 characters. The lockout resets and every other session of the account ends (its machine pages and streams close); this one stays. Answers `{ otherSessionsEnded }` |
 | Administrator | `GET /api/v0/admin/accounts`; `POST /api/v0/admin/accounts { account, password?, invitation? }`; `POST /api/v0/admin/accounts/<name>/password`, `/second-factor/reset`, `/invitation { method? }`, `/admin { admin }`, `/delete` | A member gets 403 `admin_required`. The request is checked first (400 `invalid_request`, 409 `account_exists`, 404 `account_not_found`, 409 `own_account`: the administrator's own account is changed on Sign-in security), then a single-use proof. A new account gets an invitation of the asked method (a password one by default without passkeys) and the password when one is given. Overwriting a password and resetting the second factor (two-step sign-in off, every passkey deleted) end the account's sessions. Deleting an account ends its sessions and removes the machines only it reaches (their allowlist rows, accesses and join tickets; their tunnels close), while a machine another account holds stays; the deletion holds the lock of every machine it reaches, the one a grant and a join take, so an access granted to another account at the same moment keeps the machine (2026-12-05). The Hub keeps at least one administrator, a disabled one counted: 409 `last_admin` |
+| Own sessions | `GET /api/v0/account/sessions`; `DELETE /api/v0/account/sessions/<id>` (the Origin checked) | The list: the live sessions of the signed-in account, `current` naming the asking one (the browser's User-Agent excerpt, `signInIp`, `lastIp`, the times, `trustedUntilMs`); the addresses are labels for the eye, never a credential. The end takes no proof: 204, 404 `not_found` for an id that is none of this account's live sessions, 409 `current_session` for the asking session itself, 400 `invalid_request` for an id that is not 64 hex characters (2026-12-16) |
 
 Sessions (`crates/hub/src/sessions.rs`): the cookie `drc_session` (`__Host-drc_session` on https), HttpOnly,
 SameSite = Strict, Secure on https; 256 bits, of which only the SHA-256 is stored; 12 hours, or 30 days with
-"Keep me signed in"; no idle timeout; rows pruned after `DRC_PG_RETENTION_DAYS`. Two rules sit on a session:
+"Keep me signed in"; no idle timeout; rows pruned after `DRC_PG_RETENTION_DAYS`. A session whose device is trusted
+lives until the trust's end and 12 hours more, unless it already ends later (2026-12-16). Each row keeps the address
+of its sign-in and the latest address a request of it came from, for the account to tell its sessions apart (the
+command line's `account sessions`, and `GET /api/v0/account/sessions`); neither is a credential. Two rules sit on a session:
 
 - **Second-factor lock.** A session of an account with neither TOTP nor a passkey gets 403 `second_factor_required`
   everywhere but `whoami`, `logout`, `login`, the `totp` routes and the passkey sign-in: the machine enter, the ticket
@@ -131,15 +136,22 @@ SameSite = Strict, Secure on https; 256 bits, of which only the SHA-256 is store
   address (the invitation and the factor changes since 2026-12-04, R1 of
   [the flow review](designs/gateway-flow-2026-12-04/2026-12-04-gateway-flow-findings.md)): `POST /api/v0/prove { code }` or `{ assertion }` (the challenge
   of `GET /api/v0/prove/options`). With `remember` false the proof is single-use, spent by the next gated action,
-  and lapses after 60 seconds; with `remember` true it lasts ten minutes for the session and its address. The
+  and lapses after 60 seconds; with `remember` true the device is trusted for seven days, from the address that
+  proved (2026-12-16, [the record](implement/hub-trusted-device-2026-12-16.md); ten minutes until then). The
   invitation, the two factor changes, the password and the administrator changes take a single-use proof only (the
-  owner's Q1, extended on 2026-12-05): a remembered window does not cover handing out a factor or a credential, and
+  owner's Q1, extended on 2026-12-05): a trust does not cover handing out a factor or a credential, and
   the web asks for each one with no "remember" box. A sign-in that verified a second factor (the code of a
   password sign-in, or a passkey) is the new session's proof for one Open within 60 seconds, from the sign-in's
   address, and for nothing else; `whoami.signInProofUntil` reports it until an Open spends it, and the web then opens
   without the dialog (2026-12-15, [the record](implement/hub-sign-in-proof-2026-12-15.md): the code the sign-in took
   cannot be entered again, so the first Open used to wait for the next one). Proofs live in memory, so a Hub
-  restart asks again. Without one: 403 `proof_required`.
+  restart asks again; a trust lives with the session's row (`account_sessions.trusted_until`, `trusted_ip`,
+  migration `0006`), so a restart does not, and it ends with the row (a logout, an expiry, a password change, a
+  disabled account, the account ending the session). `whoami.rememberedProofUntil` reports it while it covers the
+  request's address; the prove answer sends the session cookie again with the longer life. The account sees its
+  sessions on the Sign-in security page and ends another of them (`DELETE /api/v0/account/sessions/<id>`: 204,
+  no proof, audited as `session.revoked`; 404 `not_found` for any other id, 409 `current_session` for its own),
+  which is the way out of a trust given on a device that should not have one. Without one: 403 `proof_required`.
 
 A change of an account's credentials (a new password, set by the account or an administrator; a second factor reset;
 the account disabled) moves its `credential_epoch` in the same transaction that ends its sessions, and a login mints
@@ -253,8 +265,8 @@ Routing on the Hub's own origin:
 
 1. `GET /api/v0/machines/<id>/enter` checks the Hub session, the second factor, a live proof, the access and its
    expiry, and that the machine is online; it answers a navigation 303 to `<public origin>/m/<id>/?ticket=<t>` and
-   takes the proof (a remembered one stays; otherwise a single-use one is spent, and only without one the
-   sign-in's, so what may be left behind opens one machine at most).
+   takes the proof (a trusted device spends nothing; otherwise a single-use proof is spent, and only without one
+   the sign-in's, so what may be left behind opens one machine at most).
    Any other request is the web client's ask before it navigates (a `fetch` that keeps the JSON of
    a refusal): 204, with no ticket and no proof taken, so a single-use proof yields one ticket (2026-12-04,
    [the record](implement/hub-enter-proof-2026-12-04.md)).
@@ -413,7 +425,7 @@ allow the body size DSH's `/api` transport accepts, turn buffering off and allow
 | Event bus | 8 connections per account and 64 globally, 3 topics per connection, 10 subscribe requests a second, a 64 KiB send queue per subscriber and a 4 KiB uplink frame per message |
 | Memory tables | 4096 enter tickets, 4096 proofs, 65 536 machine sessions, 1024 pending WebAuthn challenges, 4096 entries in the address table |
 | A relayed body | Not under the Hub's body limit: it flows under the tunnel's credit, so the proxy's limit is the effective one |
-| Sessions | 12 hours, or 30 days with "Keep me signed in"; the machine cookie at most 12 hours and never past its session |
+| Sessions | 12 hours, or 30 days with "Keep me signed in"; a trusted device's session until the trust's end and 12 hours more (7 days 12 hours at most without "Keep me signed in"); the machine cookie at most 12 hours and never past its session |
 
 These are budgets written in code, not measured results: no load test has been run.
 

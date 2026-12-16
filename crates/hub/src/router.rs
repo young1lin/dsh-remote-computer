@@ -38,10 +38,13 @@
 //! again, from the same IP. `POST /api/v0/prove` takes `{ code }` (an
 //! authenticator code: 401 `totp_wrong` for a wrong or replayed one, counted on the lock
 //! ladder; 400 `totp_off` when the factor is off) or `{ assertion }` for the challenge of `GET
-//! /api/v0/prove/options` (a passkey assertion, verified as the sign-in's), with `remember`.
-//! Opt-in: remembered for ten minutes, else single-use - sixty seconds, spent by the next gated
-//! action. Without a live proof those routes answer 403 `proof_required` ([`fresh_proof`];
-//! [`crate::proofs`] keeps the record). R1 of the 2026-12-04 flow review adds the routes that
+//! /api/v0/prove/options` (a passkey assertion, verified as the sign-in's), with `remember`:
+//! the account asks to trust this device (owner decision of 2026-12-16, which replaced the ten
+//! minutes of 2026-12-03 20:45) - seven days, every gated action, kept with the session's row
+//! so a Hub restart does not ask again, and ended with the session. Else single-use - sixty
+//! seconds, spent by the next gated action. Without a trust and without a live proof those
+//! routes answer 403 `proof_required` ([`fresh_proof`]; [`crate::proofs`] keeps the record of
+//! the single-use ones). R1 of the 2026-12-04 flow review adds the routes that
 //! would hand a stolen cookie's thief a factor of their own: `POST /api/v0/invitations`,
 //! `POST /api/v0/totp/disable` while two-step sign-in is on, and `POST /api/v0/totp/setup`
 //! while a passkey is the only factor. An account with no factor still sets up its first one
@@ -52,6 +55,11 @@
 //! from the sign-in's IP, and for nothing else (owner decision of 2026-12-15: the code the
 //! sign-in took could not be entered again, so the first Open waited for the next one);
 //! `whoami` reports it as `signInProofUntil` until an Open spends it.
+//!
+//! Sessions (2026-12-16, owner decision; `docs/implement/hub-trusted-device-2026-12-16.md`):
+//! `GET /api/v0/account/sessions` lists the account's live sessions - the browser, the address
+//! of the sign-in, the latest address and the times - for the account to tell them apart, and
+//! `DELETE /api/v0/account/sessions/{id}` ends another of them; each sign-in keeps its address.
 //!
 //! Administrators (2026-12-05, owner decision; `docs/implement/hub-admin-2026-12-05.md`): the
 //! first account is one, and `whoami` says `admin`. `GET /api/v0/admin/accounts` lists every
@@ -380,6 +388,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v0/account/password", post(change_password))
         .route("/api/v0/account/activity", get(own_activity))
         .route("/api/v0/account/traffic", get(account_traffic))
+        .route("/api/v0/account/sessions", get(own_sessions))
+        .route("/api/v0/account/sessions/{id}", delete(session_end))
         .route("/api/v0/admin/activity", get(admin_activity))
         .route("/api/v0/admin/traffic", get(admin_traffic))
         .route("/api/v0/invitation", post(live_invitation))
@@ -522,14 +532,15 @@ pub(crate) const ADMIN_PROOF_MESSAGE: &str = "Confirm it is you before changing 
 /// only on its account's own word.
 pub(crate) const PASSKEY_REMOVE_PROOF_MESSAGE: &str = "Confirm it is you before removing a passkey";
 
-/// The fresh proof of the signed-in session for a gated action of the Hub's own API (the
-/// owner's rules of 2026-12-03 20:05 and 20:37): `Ok` with the session's hash when a proof is
-/// live from `peer` - a remembered one, or a single-use one that this call spends - else 403
+/// The fresh proof of the signed-in session `live` for a gated action of the Hub's own API (the
+/// owner's rules of 2026-12-03 20:05 and 20:37): `Ok` with the session's hash when the device
+/// is trusted from `peer` (2026-12-16: seven days, kept with the session's row, spent by
+/// nothing), or when a single-use proof is live from `peer` that this call spends, else 403
 /// `proof_required` with `message`. Call it after [`locked_session`]: the session and the
 /// second-factor lock come first. The tunnel's enter route asks the same record.
-fn fresh_proof(accounts: &Accounts, headers: &HeaderMap, peer: IpAddr, now_ms: u64, message: &str) -> Result<[u8; 32], Response> {
+fn fresh_proof(accounts: &Accounts, live: &sessions::LiveSession, headers: &HeaderMap, peer: IpAddr, now_ms: u64, message: &str) -> Result<[u8; 32], Response> {
     let hash = sessions::token_hash(&cookie_value(headers).unwrap_or_default());
-    if accounts.proofs().accepts(&hash, peer, now_ms) {
+    if live.trusted_until(peer, now_ms).is_some() || accounts.proofs().spend_single_use(&hash, peer, now_ms) {
         return Ok(hash);
     }
     log_info!("api refused reason=proof_required peer={peer}");
@@ -538,7 +549,7 @@ fn fresh_proof(accounts: &Accounts, headers: &HeaderMap, peer: IpAddr, now_ms: u
 
 /// The same for the routes that change the account's factors or invite one (Q1 of the
 /// 2026-12-04 flow review, single-use as the owner decided): only a single-use proof from `peer`
-/// passes, and this call spends it; a remembered proof does not cover handing out a factor.
+/// passes, and this call spends it; a trusted device does not cover handing out a factor.
 fn single_use_proof(accounts: &Accounts, headers: &HeaderMap, peer: IpAddr, now_ms: u64, message: &str) -> Result<[u8; 32], Response> {
     let hash = sessions::token_hash(&cookie_value(headers).unwrap_or_default());
     if accounts.proofs().spend_single_use(&hash, peer, now_ms) {
@@ -697,9 +708,12 @@ async fn whoami(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<So
     let Some(value) = cookie_value(&headers) else {
         return account_error(AccountError::BadCredentials, &state.origin);
     };
-    match accounts.whoami(&value).await {
+    // The request's address is kept as the session's latest one (2026-12-16).
+    match accounts.whoami_from(&value, peer_ip(peer, &headers)).await {
         Ok(live) => {
             let second_factor_on = live.second_factor_on();
+            let now = state.hub.now_ms();
+            let ip = peer_ip(peer, &headers);
             let mut response = Json(json!({
                 "account": live.account,
                 "sessionExpiresAt": live.expires_at_ms,
@@ -715,20 +729,71 @@ async fn whoami(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<So
                 // (browsers refuse an IP literal as the relying party id), where the page offers
                 // two-step sign-in alone and says a domain name turns passkeys on.
                 "passkeysAvailable": accounts.passkeys().is_some(),
-                // When the session's remembered proof ends, while one is live from this
-                // request's IP: the page may then skip the proof dialog before a machine enter
-                // or a machine removal. Else null - a single-use proof is reported to no one (the
-                // owner's refinement of 2026-12-03 20:45).
-                "rememberedProofUntil": accounts.proofs().remembered_until(&sessions::token_hash(&value), peer_ip(peer, &headers), state.hub.now_ms()),
+                // When the trust of this session ends, while it covers this request's IP
+                // (2026-12-16: the remembered proof, "Trust this device", seven days): the page
+                // may then skip the proof dialog before a machine enter, a machine removal or a
+                // renewal. Else null - a single-use proof is reported to no one (the owner's
+                // refinement of 2026-12-03 20:45).
+                "rememberedProofUntil": live.trusted_until(ip, now),
                 // When the proof the sign-in gave lapses, while it is live, unspent and asked from
                 // the sign-in's IP: the page may then skip the proof dialog before one machine
                 // enter (it covers nothing else). Else null (owner decision of 2026-12-15).
-                "signInProofUntil": accounts.proofs().sign_in_until(&sessions::token_hash(&value), peer_ip(peer, &headers), state.hub.now_ms()),
+                "signInProofUntil": accounts.proofs().sign_in_until(&sessions::token_hash(&value), ip, now),
             }))
             .into_response();
             response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
             response
         }
+        Err(error) => account_error(error, &state.origin),
+    }
+}
+
+/// `GET /api/v0/account/sessions` (2026-12-16): the signed-in account's live sessions - the
+/// browser, the address of the sign-in, the latest address, when it was signed in and last used,
+/// when it ends and when its trusted device's trust ends - for the account to tell them apart
+/// and to end one of them. `current` names the row of the cookie that asked.
+async fn own_sessions(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let (accounts, live) = match locked_session(&state, &headers).await {
+        Ok(resolved) => resolved,
+        Err(refusal) => return refusal,
+    };
+    let Some(value) = cookie_value(&headers) else {
+        return account_error(AccountError::BadCredentials, &state.origin);
+    };
+    match accounts.own_sessions(live.account_id).await {
+        Ok(sessions) => no_store(Json(json!({ "current": sessions::hex(&sessions::token_hash(&value)), "sessions": sessions })).into_response()),
+        Err(error) => account_error(error, &state.origin),
+    }
+}
+
+/// `DELETE /api/v0/account/sessions/{id}` (2026-12-16): the signed-in account ends another of
+/// its live sessions - the browser that holds it is signed out at once, its machine pages and
+/// streams with it - and a record is left in the audit trail. 204; 404 `not_found` for an id
+/// that is none of this account's live sessions (another account's, already ended or unknown:
+/// alike); 409 `current_session` for the asking session itself (signing out is its way out);
+/// 400 `invalid_request` for an id that is not 64 hex characters. It takes no proof: it ends
+/// access and hands out nothing, like the command line's `account revoke-session`.
+async fn session_end(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if let Some(refusal) = origin_check(&headers, &state.origin) {
+        return refusal;
+    }
+    let (accounts, live) = match locked_session(&state, &headers).await {
+        Ok(resolved) => resolved,
+        Err(refusal) => return refusal,
+    };
+    let current = sessions::token_hash(&cookie_value(&headers).unwrap_or_default());
+    let Some(target) = crate::accounts::decode_hex32(&id) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request", "The session id must be 64 hex characters", None);
+    };
+    if target == current {
+        return api_error(StatusCode::CONFLICT, "current_session", "This is the current session: sign out to end it", None);
+    }
+    match accounts.revoke_own_session(live.account_id, &target).await {
+        Ok(true) => {
+            record(&state, Event::new(kind::SESSION_REVOKED, Actor::Account(live.account_id)).subject(live.account_id).ip(peer_ip(peer, &headers)).detail(json!({ "session": sessions::hex(&target[..8]) }))).await;
+            no_content(None)
+        }
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "not_found", "No live session of this account has that id", None),
         Err(error) => account_error(error, &state.origin),
     }
 }
@@ -972,7 +1037,7 @@ async fn machine_renew(State(state): State<AppState>, ConnectInfo(peer): Connect
         Ok(resolved) => resolved,
         Err(refusal) => return refusal,
     };
-    if let Err(refusal) = fresh_proof(&accounts, &headers, peer_ip(peer, &headers), state.hub.now_ms(), RENEW_PROOF_MESSAGE) {
+    if let Err(refusal) = fresh_proof(&accounts, &live, &headers, peer_ip(peer, &headers), state.hub.now_ms(), RENEW_PROOF_MESSAGE) {
         return refusal;
     }
     let body = match json_body(request, MAX_LOGIN_BODY_BYTES).await {
@@ -1029,7 +1094,7 @@ async fn machine_grant_revoke(State(state): State<AppState>, ConnectInfo(peer): 
         Ok(resolved) => resolved,
         Err(refusal) => return refusal,
     };
-    if let Err(refusal) = fresh_proof(&accounts, &headers, crate::client_address::peer_ip(peer, &headers), state.hub.now_ms(), GRANT_REVOKE_PROOF_MESSAGE) {
+    if let Err(refusal) = fresh_proof(&accounts, &live, &headers, crate::client_address::peer_ip(peer, &headers), state.hub.now_ms(), GRANT_REVOKE_PROOF_MESSAGE) {
         return refusal;
     }
     if let Err(refusal) = json_body(request, MAX_LOGIN_BODY_BYTES).await {
@@ -1078,7 +1143,7 @@ async fn machine_revoke(State(state): State<AppState>, ConnectInfo(peer): Connec
         Ok(resolved) => resolved,
         Err(refusal) => return refusal,
     };
-    if let Err(refusal) = fresh_proof(&accounts, &headers, crate::client_address::peer_ip(peer, &headers), state.hub.now_ms(), MACHINE_REVOKE_PROOF_MESSAGE) {
+    if let Err(refusal) = fresh_proof(&accounts, &live, &headers, crate::client_address::peer_ip(peer, &headers), state.hub.now_ms(), MACHINE_REVOKE_PROOF_MESSAGE) {
         return refusal;
     }
     if let Err(refusal) = json_body(request, MAX_LOGIN_BODY_BYTES).await {
@@ -1201,7 +1266,7 @@ async fn webauthn_verify(State(state): State<AppState>, ConnectInfo(peer): Conne
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", "credential must be the PublicKeyCredential navigator.credentials.get resolved to (ArrayBuffers as unpadded base64url)", None);
     };
     let keep = body.keep_signed_in.unwrap_or(false);
-    let result = accounts.sign_in_with_passkey(&credential, keep, user_agent(&headers)).await;
+    let result = accounts.sign_in_with_passkey(peer_ip(peer, &headers), &credential, keep, user_agent(&headers)).await;
     let ip = peer_ip(peer, &headers);
     match &result {
         Ok(login) => record(&state, Event::new(kind::SIGN_IN_OK, Actor::Account(login.account_id)).subject(login.account_id).ip(ip).detail(sign_in_detail("passkey", keep))).await,
@@ -1551,8 +1616,9 @@ struct ProveBody {
     /// challenge of `GET /api/v0/prove/options`, with its ArrayBuffers as unpadded base64url.
     #[serde(default)]
     assertion: Option<webauthn_rs::prelude::PublicKeyCredential>,
-    /// Remember the proof for ten minutes (every gated action); the default is a single-use
-    /// proof for sixty seconds (the owner's refinement of 2026-12-03 20:45).
+    /// Trust this device: the proof is remembered for seven days, every gated action, kept
+    /// with the session's row (owner decision of 2026-12-16, which replaced the ten minutes of
+    /// 2026-12-03 20:45). The default is a single-use proof for sixty seconds.
     #[serde(default)]
     remember: Option<bool>,
 }
@@ -1561,8 +1627,8 @@ struct ProveBody {
 /// 2026-12-03 20:05, widened at 20:35 and refined at 20:45): a fresh proof of a second factor
 /// for this session, from this IP, that opening or removing a machine asks for (a single-use one
 /// also covers a factor change, an invitation, a password change and an administrator action).
-/// remembered: ten minutes for every gated action; else single-use: sixty seconds, spent by
-/// the next one. A code is verified like the login's; an assertion like the sign-in's (the
+/// remembered: the device is trusted for seven days, every gated action; else single-use: sixty
+/// seconds, spent by the next one. A code is verified like the login's; an assertion like the sign-in's (the
 /// challenge of this session, unused; the credential the account's own). The answer carries
 /// the time, how long the proof holds, whether it is remembered, and which factor proved.
 async fn prove(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, request: Request) -> Response {
@@ -1592,10 +1658,24 @@ async fn prove(State(state): State<AppState>, ConnectInfo(peer): ConnectInfo<Soc
     match proved {
         Ok(factor) => {
             let now = state.hub.now_ms();
-            let remember = body.remember.unwrap_or(false);
-            let until = accounts.proofs().record(&hash, peer_ip(peer, &headers), now, remember);
-            log_info!("proof recorded account_id={} factor={factor} remember={remember}", live.account_id);
-            no_store(Json(json!({ "provedAt": now, "validForMs": until - now, "remember": remember, "factor": factor })).into_response())
+            let ip = peer_ip(peer, &headers);
+            if !body.remember.unwrap_or(false) {
+                let until = accounts.proofs().record(&hash, ip, now);
+                log_info!("proof recorded account_id={} factor={factor} remember=false", live.account_id);
+                return no_store(Json(json!({ "provedAt": now, "validForMs": until - now, "remember": false, "factor": factor })).into_response());
+            }
+            // The device is trusted (2026-12-16): kept with the session's row, which the trust
+            // carries on, so the cookie is sent again with that longer life.
+            let (until, session_end) = match accounts.trust_device(&hash, ip).await {
+                Ok(trusted) => trusted,
+                Err(error) => return account_error(error, &state.origin),
+            };
+            log_info!("proof recorded account_id={} factor={factor} remember=true", live.account_id);
+            let mut response = no_store(Json(json!({ "provedAt": now, "validForMs": until - now, "remember": true, "factor": factor })).into_response());
+            if let Ok(cookie) = header::HeaderValue::from_str(&sessions::set_cookie_until(&value, session_end, now, state.origin.cookie_secure())) {
+                response.headers_mut().insert(header::SET_COOKIE, cookie);
+            }
+            response
         }
         Err(error) => account_error(error, &state.origin),
     }

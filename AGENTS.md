@@ -81,7 +81,8 @@ evidence and adjust the adaptation design.
    [the favicon of the Hub web app: a monitor showing an orca](docs/implement/web-favicon-2026-12-08.md),
    [the shell's chord and its wordmark](docs/implement/web-shell-chord-mark-2026-12-08.md),
    [where an Open lands: the reader's tab preference](docs/implement/web-open-mode-2026-12-09.md),
-   [the sign-in is the proof of its first Open](docs/implement/hub-sign-in-proof-2026-12-15.md).
+   [the sign-in is the proof of its first Open](docs/implement/hub-sign-in-proof-2026-12-15.md),
+   [the trusted device and the account's own sessions](docs/implement/hub-trusted-device-2026-12-16.md).
 
 ## Project Skills
 
@@ -149,7 +150,14 @@ details proceed autonomously.
   password (audited): that is the administrator's trust, and it is no way to read a factor.
 - The Hub reads the relayed traffic in clear; this is accepted for the owner's own server and stated
   as a limitation. Every lifetime follows the owner's settings: the "Keep me signed in" checkbox sets
-  the Hub session, and the expiry chosen at confirmation sets each machine's access.
+  the Hub session, and the expiry chosen at confirmation sets each machine's access. One more setting of
+  the account since 2026-12-16: "Trust this device" at the proof dialog (the box is checked by default, a
+  technical default) keeps the proof for seven days and carries a 12-hour session on to the trust's end and
+  twelve hours more. Reason: the owner asked for seven days without being asked again, and a twelve-hour
+  session would have ended the trust after half a day. Benefit: the promise holds without "Keep me signed in".
+  Cost: a session whose device is trusted lives up to 7 days 12 hours with that box unticked; signing out and
+  the Sessions card end it early. The trust still covers no factor change, invitation, password or
+  administrator action.
 
 ## Code Boundaries and Implementation Conventions
 

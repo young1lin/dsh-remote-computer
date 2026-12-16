@@ -260,7 +260,8 @@ async fn admit(state: &AppState, machine_id: &str, headers: &HeaderMap, ip: IpAd
         log_info!("tunnel relay refused machine={machine_id} account={} reason=ip_changed", session.account_id);
         return Err(refused(StatusCode::FORBIDDEN, "ip_changed", "Open the machine again from the device that entered it"));
     }
-    let live = match accounts.whoami_hash(&session.session_hash).await {
+    // The address is kept as the session's latest one (2026-12-16).
+    let live = match accounts.whoami_hash_from(&session.session_hash, ip).await {
         Ok(live) => live,
         Err(AccountError::BadCredentials) => {
             state.hub.tunnels().forget_machine_session(&token);
@@ -277,8 +278,10 @@ async fn admit(state: &AppState, machine_id: &str, headers: &HeaderMap, ip: IpAd
 
 /// The owner's design review of 2026-12-03 20:05 (refined at 20:45): opening a machine needs a
 /// fresh proof of a second factor of this session - an authenticator code or a passkey - from
-/// this same IP (so the same device): remembered for ten minutes, or single-use for sixty seconds.
-/// A sign-in that verified a second factor is the session's proof for its first Open within
+/// this same IP (so the same device). The session's device may be trusted instead (owner
+/// decision of 2026-12-16, which replaced the ten minutes of 20:45): seven days, kept with the
+/// session's row, so a Hub restart does not ask again. Else single-use for sixty seconds. A
+/// sign-in that verified a second factor is the session's proof for its first Open within
 /// sixty seconds (owner decision of 2026-12-15).
 /// The web client asks first (a request that keeps the JSON) and then follows with the navigation;
 /// the ask only looks at the proof and gets no ticket, the navigation takes the proof (a
@@ -302,11 +305,14 @@ pub(super) async fn admit_session(state: &AppState, machine_id: &str, value: &st
     };
     let owner = StreamOwner { account_id: live.account_id, session_hash: sessions::token_hash(value) };
     second_factor_gate(machine_id, owner.account_id, live.second_factor_on())?;
-    let proved = if spend {
-        accounts.proofs().accepts_opening(&owner.session_hash, ip, state.hub.now_ms())
-    } else {
-        accounts.proofs().live_for_opening(&owner.session_hash, ip, state.hub.now_ms())
-    };
+    let now = state.hub.now_ms();
+    // A trusted device opens from the address that proved and spends nothing; else a proof.
+    let proved = live.trusted_until(ip, now).is_some()
+        || if spend {
+            accounts.proofs().accepts_opening(&owner.session_hash, ip, now)
+        } else {
+            accounts.proofs().live_for_opening(&owner.session_hash, ip, now)
+        };
     if !proved {
         log_info!("tunnel enter refused machine={machine_id} account={} reason=proof_required", owner.account_id);
         return Err(refused(*PROOF_REQUIRED.0, PROOF_REQUIRED.1, PROOF_REQUIRED.2));

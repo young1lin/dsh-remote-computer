@@ -100,6 +100,7 @@ test('a connection reads as online, offline with how long and why, and a page op
   assert.equal(describe(record('machine.offline', { ...machine, detail: { durationMs: 60_000 } }), en, iso), 'Studio PC went offline after 1 minute');
   assert.equal(describe(record('machine.offline', machine), en, iso), 'Studio PC went offline');
   assert.equal(describe(record('machine.page_opened', studio), en, iso), 'lead opened the page of Studio PC');
+  assert.equal(describe(record('session.revoked', studio), en, iso), 'lead ended another signed-in session of this account');
   // A kind the page does not know stays a code.
   assert.equal(describe(record('something.new', studio), en, iso), 'lead: something.new');
 });
@@ -110,7 +111,7 @@ test('every kind the page knows reads in Chinese too, with no placeholder left',
     ['account.created', { admin: true, passwordSet: true }], ['account.deleted', { machinesRemoved: [{ machineId: 'm1' }] }], ['account.disabled', {}], ['account.enabled', {}],
     ['account.admin', { admin: false }], ['account.password_changed', {}], ['account.password_changed', { by: 'invitation' }], ['account.second_factor_reset', {}], ['totp.enabled', {}], ['totp.disabled', {}],
     ['sign_in.ok', { method: 'password', keepSignedIn: true }], ['sign_in.ok', { method: 'carrier pigeon' }], ['sign_in.refused', { reason: 'locked' }], ['sign_in.refused', {}],
-    ['sign_out', {}], ['machine.link_issued', { name: 'Laptop', expiresAtMs: 1 }], ['machine.link_issued', {}], ['machine.joined', {}], ['machine.confirmed', { expiresAtMs: 1 }],
+    ['sign_out', {}], ['session.revoked', {}], ['machine.link_issued', { name: 'Laptop', expiresAtMs: 1 }], ['machine.link_issued', {}], ['machine.joined', {}], ['machine.confirmed', { expiresAtMs: 1 }],
     ['machine.rejected', { reason: 'match_code_wrong' }], ['machine.rejected', {}], ['machine.allowed', {}], ['machine.access_granted', {}], ['machine.access_renewed', { expiresAtMs: 1 }],
     ['machine.access_revoked', {}], ['machine.access_expired', {}], ['machine.removed', {}], ['machine.left', {}], ['machine.online', {}],
     ['machine.offline', { reason: 'hub-dropped', durationMs: 125 * 60_000 }], ['machine.offline', { reason: 'carrier pigeon' }], ['machine.page_opened', {}],

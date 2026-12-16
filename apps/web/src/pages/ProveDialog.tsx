@@ -9,11 +9,13 @@ import { LifetimeField } from './LifetimeField';
 // 20:37, 20:45 and 21:10): a
 // dialog on the geometry of DSH's Modal (ui-primitives Modal.module.css .root/.mask/.dialog/.header/.title/
 // .description/.body/.footer) asking for the authenticator app's code (two-step sign-in on) and for a passkey
-// (the account has one), either way once, or remembered for ten minutes on this device when asked. The proof is
-// sent as { code | assertion, remember? }; the caller refreshes whoami and goes on with what the proof was for.
-// The ten-minute window is opt-in: the box is unchecked by default, so every Open and every revoke asks. A
-// singleUse dialog (changing a factor or inviting one: the owner's Q1 of 2026-12-04) has no box, because the Hub
-// takes a single-use proof only for those.
+// (the account has one), either way once, or with this device trusted for seven days when asked (owner decision
+// of 2026-12-16, which replaced the ten minutes of 2026-12-03 20:45). The proof is sent as { code | assertion,
+// remember? }; the caller refreshes whoami and goes on with what the proof was for. The box is checked by default
+// (a technical default the owner may turn over), so the usual Open asks once a week; unticked, every Open and
+// every revoke asks. A singleUse dialog (changing a factor or inviting one: the owner's Q1 of 2026-12-04) has no
+// box, because the Hub takes a single-use proof only for those. The Hub ends a trust with its session, and the
+// Sessions card of the Sign-in security page shows every session and ends any other one.
 
 /** The Hub's refusal in words for a proof (commit f0a5163); other codes as `messageOf` puts them: the app's
  *  text for a code the dictionaries name, the Hub's message for any other. */
@@ -37,7 +39,8 @@ function refusal(caught: unknown, way: 'code' | 'passkey', t: Translate): string
 export function ProveDialog({ subject, whoami, lifetime, singleUse, onProved, onClose }: { subject: string; whoami: Whoami; lifetime?: { value: MachineDays; onChange: (days: MachineDays) => void }; singleUse?: boolean; onProved: () => void; onClose: () => void }) {
   const t = useT();
   const [code, setCode] = useState('');
-  const [remember, setRemember] = useState(false);
+  // Checked by default (2026-12-16): trust this device for seven days.
+  const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState<null | 'code' | 'passkey'>(null);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);

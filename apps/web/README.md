@@ -2,8 +2,8 @@
 
 The browser client the Rust Hub serves from its own origin: the sign-in and registration pages,
 the machines and the add-a-machine page, Sign-in security (`/security`: the authenticator app,
-the passkeys, each removable by the account after a proof, the account's own password and its recent
-activity) and, for an administrator, Users
+the passkeys, each removable by the account after a proof, the account's own password, its signed-in
+sessions (each with its browser and addresses; another one is ended here, 2026-12-16) and its recent activity) and, for an administrator, Users
 (`/users`: create an account with its invitation link, delete, overwrite a password, reset a second
 factor, issue a link of either kind, make administrator)
 and Activity (`/activity`: the Hub's whole audit trail, by group, account or machine). Usage

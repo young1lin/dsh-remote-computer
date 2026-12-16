@@ -70,4 +70,19 @@ export const security = {
   problem_aborted: 'The request was superseded by another one. Try again.',
   problem_unexpected: 'The browser could not use a passkey: {message}',
   problem_unknown: 'The browser could not use a passkey.',
+  /** The Sessions card (2026-12-16): every live sign-in of the account, and the end of another one. */
+  sessions_title: 'Signed-in sessions',
+  sessions_text: 'Every browser that is signed in as you, with the address it signed in from, the latest one it was used from and when. End any you do not know; this one you end by signing out.',
+  sessions_none: 'No session is signed in but this page’s, which could not be read.',
+  sessions_unknown_device: 'Unknown browser',
+  sessions_unknown_address: 'unknown address',
+  /** The badge of the asking session's row ("device" is a machine's key on this Hub: owner decision of 2026-12-05). */
+  sessions_this_device: 'this session',
+  /** Until when the device of a session is trusted (the proof dialog's box). */
+  sessions_trusted: 'trusted until {until}',
+  /** Named before the times when a session's latest address differs from the one it signed in from. */
+  session_signed_in_from: ' (signed in from {origin})',
+  session_meta: '{ip}{from} · signed in {signedIn} · last active {used}',
+  sessions_end: 'Sign out',
+  notice_session_ended: 'The session of {device} is ended: that browser is signed out.',
 } as const;
