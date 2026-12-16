@@ -1269,8 +1269,8 @@ fn max_age_of(set_cookie: &str) -> u64 {
 /// 30-day Hub session, the Hub checking the end itself (a browser that keeps the cookie gets
 /// 401); the Hub session lives on and enters again. Under a 12-hour session that proves once
 /// only, the cookie keeps the session's end. A 12-hour session whose device is trusted is
-/// carried past the cap (2026-12-16: the trust's end and twelve hours), so the cap rules there
-/// too.
+/// carried past the cap (2026-12-16: the trust's end and twelve hours), and its cookie follows
+/// the trust instead of the cap (Q1 of 2026-12-16): the next test holds that end to the day.
 #[tokio::test]
 async fn a_machine_cookie_lasts_at_most_twelve_hours_whatever_the_hub_session() {
     const HOURS_12_MS: u64 = 12 * 3600 * 1000;
@@ -1283,7 +1283,12 @@ async fn a_machine_cookie_lasts_at_most_twelve_hours_whatever_the_hub_session() 
     let (status, body, kept) = rig.login_cookie(json!({ "account": rig.name, "password": PASSWORD, "totp": code, "keepSignedIn": true })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let kept = kept.expect("the session cookie");
-    let set_cookie = rig.machine_set_cookie(&kept).await;
+    // The sign-in's own proof opens the first machine (2026-12-15): no trust, so the cap rules.
+    let (status, headers, body) = rig.enter_navigate(Some(&kept)).await;
+    let location = handed_over(status, &headers, &body);
+    let (status, headers, body) = rig.redeem(&location, None, None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "the redemption redirects to the page root: {}", String::from_utf8_lossy(&body));
+    let set_cookie = headers.get(header::SET_COOKIE).expect("the machine cookie").to_str().expect("a cookie").to_owned();
     assert_eq!(max_age_of(&set_cookie), 12 * 3600, "the cap, not the session's 30 days: {set_cookie}");
     let cookie = set_cookie_value(&set_cookie);
 
@@ -1297,7 +1302,16 @@ async fn a_machine_cookie_lasts_at_most_twelve_hours_whatever_the_hub_session() 
     assert_eq!(status, StatusCode::UNAUTHORIZED, "and forgets it");
     let (status, whoami) = rig.hub_get("/api/v0/whoami", &kept).await;
     assert_eq!(status, StatusCode::OK, "the Hub session lives on: {whoami}");
-    let again = rig.machine_cookie(&kept).await;
+    // Entering again with a single-use proof: no trust here either, and the cap rules again.
+    let (status, _) = rig.prove(&kept, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, headers, body) = rig.enter_navigate(Some(&kept)).await;
+    let location = handed_over(status, &headers, &body);
+    let (status, headers, body) = rig.redeem(&location, None, None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "the redemption redirects to the page root: {}", String::from_utf8_lossy(&body));
+    let set_cookie = headers.get(header::SET_COOKIE).expect("the machine cookie").to_str().expect("a cookie").to_owned();
+    assert_eq!(max_age_of(&set_cookie), 12 * 3600, "the cap again: {set_cookie}");
+    let again = set_cookie_value(&set_cookie);
     let (status, _, _) = rig.page("GET", "/", Some(&again), &[], Vec::new()).await;
     assert_eq!(status, StatusCode::OK, "entering again gives a new cookie");
 
@@ -1312,11 +1326,12 @@ async fn a_machine_cookie_lasts_at_most_twelve_hours_whatever_the_hub_session() 
     let set_cookie = headers.get(header::SET_COOKIE).expect("the machine cookie").to_str().expect("a cookie").to_owned();
     let max_age = max_age_of(&set_cookie);
     assert!(max_age < 12 * 3600 && max_age > 12 * 3600 - 300, "the session's remaining life: {set_cookie}");
-    // The same session, its device trusted: the trust carries it past the cap, so the cap rules.
+    // The same session, its device trusted: the trust carries it past the cap, and the cookie
+    // follows the trust - seven days from now - not the cap (Q1 of 2026-12-16).
     let (status, _) = rig.prove(&regular, Some(true)).await;
     assert_eq!(status, StatusCode::OK);
     let set_cookie = rig.machine_set_cookie(&regular).await;
-    assert_eq!(max_age_of(&set_cookie), 12 * 3600, "a trusted session outlives the cap: {set_cookie}");
+    assert_eq!(max_age_of(&set_cookie), 7 * 24 * 3600, "a trusted device's cookie lives as long as the trust: {set_cookie}");
     rig.cleanup().await;
 }
 
@@ -2266,7 +2281,9 @@ async fn allowlisted(rig: &Rig, device: &str) -> Option<(String, String)> {
 /// trust lives with the session's row, not in the Hub's memory - an account store built anew
 /// over the same rows (what a Hub restart does) sees it - and it carries the session on: at its
 /// end whoami says null, the enter asks again, and the browser is still signed in for the
-/// regular twelve hours, so what it meets is the proof dialog, not a sign-in.
+/// regular twelve hours, so what it meets is the proof dialog, not a sign-in. The machine cookie
+/// of a page it opened follows the trust (Q1 of 2026-12-16): the page works to the trust's last
+/// day with the cookie it was given, and the Hub ends that cookie with the trust.
 #[tokio::test]
 async fn a_trusted_device_opens_for_seven_days_and_its_session_outlives_the_trust() {
     let Some(rig) = rig("tunnel-trust", TunnelConfig::default()).await else { return };
@@ -2284,8 +2301,19 @@ async fn a_trusted_device_opens_for_seven_days_and_its_session_outlives_the_trus
     });
     let live = restarted.whoami_hash(&sessions::token_hash(&hub_cookie)).await.expect("the session outlives a Hub restart");
     assert_eq!(live.trusted_until(PEER.ip(), rig.hub.now_ms()), Some(proved_at + TRUSTED_WINDOW_MS), "the trust lives with the session's row");
-    // A day short of the seven: no fresh proof.
+    // The machine cookie of the page it opens now follows the trust: seven days, not the cap.
+    let (status, headers, body) = rig.enter_navigate(Some(&hub_cookie)).await;
+    let location = handed_over(status, &headers, &body);
+    let (status, headers, body) = rig.redeem(&location, None, None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "the redemption redirects to the page root: {}", String::from_utf8_lossy(&body));
+    let set_cookie = headers.get(header::SET_COOKIE).expect("the machine cookie").to_str().expect("a cookie").to_owned();
+    assert_eq!(max_age_of(&set_cookie), 7 * 24 * 3600, "as long as the trust: {set_cookie}");
+    let machine_cookie = set_cookie_value(&set_cookie);
+    // A day short of the seven: no fresh proof, and the page's own cookie, six days old, still
+    // works - no enter again.
     rig.now.fetch_add(TRUSTED_WINDOW_MS - 24 * 3600_000, Ordering::SeqCst);
+    let (status, _, body) = rig.page("GET", "/", Some(&machine_cookie), &[], Vec::new()).await;
+    assert_eq!(status, StatusCode::OK, "six days later, the cookie given on day one: {}", String::from_utf8_lossy(&body));
     let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "six days later: {}", String::from_utf8_lossy(&body));
     // Seven days: whoami says null, the enter asks again, and the session is still signed in
@@ -2296,6 +2324,8 @@ async fn a_trusted_device_opens_for_seven_days_and_its_session_outlives_the_trus
     assert_eq!((whoami["rememberedProofUntil"].clone(), whoami["sessionExpiresAt"].as_u64()), (Value::Null, Some(proved_at + TRUSTED_WINDOW_MS + 12 * 3600_000)), "{whoami}");
     let (status, _, body) = rig.enter(Some(&hub_cookie)).await;
     assert_eq!((status, error_of(&body)), (StatusCode::FORBIDDEN, "proof_required".to_owned()), "seven days later");
+    let (status, _, body) = rig.page("GET", "/", Some(&machine_cookie), &[], Vec::new()).await;
+    assert_eq!((status, error_of(&body).as_str()), (StatusCode::UNAUTHORIZED, "unauthenticated"), "the Hub ends the cookie with the trust: {}", String::from_utf8_lossy(&body));
     rig.cleanup().await;
 }
 

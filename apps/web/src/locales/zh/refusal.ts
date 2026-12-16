@@ -2,8 +2,8 @@ import { refusal as english } from '../en/refusal.ts';
 
 /** The Chinese texts of the `refusal` area: every key of the English file. */
 export const refusal: Record<keyof typeof english, string> = {
-  unauthenticated: '机器 {machine} 的页面已关闭：其登录已结束（Hub 重启过，或已超过 12 小时）。请重新打开这台机器。',
-  unauthenticated_unnamed: '这台机器的页面已关闭：其登录已结束（Hub 重启过，或已超过 12 小时）。请重新打开这台机器。',
+  unauthenticated: '机器 {machine} 的页面已关闭：它的登录或设备信任已结束（Hub 重启过，或已到期）。请重新打开这台机器。',
+  unauthenticated_unnamed: '这台机器的页面已关闭：它的登录或设备信任已结束（Hub 重启过，或已到期）。请重新打开这台机器。',
   ip_changed: '你打开机器 {machine} 后网络地址发生了变化。请从这里重新打开。',
   ip_changed_unnamed: '你打开这台机器后网络地址发生了变化。请从这里重新打开。',
   bad_ticket: '通往机器 {machine} 的链接已被使用或已过期。请重新打开这台机器。',

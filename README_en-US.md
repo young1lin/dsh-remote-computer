@@ -29,7 +29,8 @@ says per feature what was exercised and what was not. Read the security model be
   Hub is access to every machine joined to it. Guard the Hub's host, database and binary like the machines
   themselves. End-to-end encryption of the page is not built.
 - **One origin.** The Hub's web app and every machine page share one origin, so one browser's cookies and
-  storage. During the 12-hour life of a machine cookie, a script running in one open machine's page can drive
+  storage. During the life of a machine cookie (12 hours at most; on a trusted device until the trust ends, seven
+  days at most), a script running in one open machine's page can drive
   the other machines that browser opened. A separate origin per machine returns when there is a domain name
   ([the architecture](docs/ARCHITECTURE.md), section 2).
 - **Accounts and second factors.** A password (Argon2id) with an authenticator app or a passkey; an account

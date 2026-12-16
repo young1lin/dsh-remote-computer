@@ -66,8 +66,9 @@ pub struct TunnelConfig {
     /// How long an enter ticket (`/api/v0/machines/<id>/enter`) may be redeemed after it was
     /// issued; one use only.
     pub ticket_ttl: Duration,
-    /// The longest a machine cookie lasts, whatever the Hub session it names (Q3 of the
-    /// 2026-12-04 flow review): the shorter of the two ends it.
+    /// The longest a machine cookie lasts on a device the account does not trust, whatever the
+    /// Hub session it names (Q3 of the 2026-12-04 flow review): the shorter of the two ends it.
+    /// A trusted device's cookie lasts until its trust ends instead (2026-12-16).
     pub machine_cookie_ttl: Duration,
 }
 

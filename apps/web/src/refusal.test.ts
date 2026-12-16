@@ -12,7 +12,7 @@ test('a refused navigation is put into words with the machine id', () => {
   assert.equal(notice?.machine, 'dsh-0123456789ab');
   assert.equal(notice?.key, 'refusal.unauthenticated');
   assert.deepEqual(notice?.params, { machine: 'dsh-0123456789ab' });
-  assert.equal(words(notice), 'The page of the machine dsh-0123456789ab closed: its sign-in ended (the Hub restarted, or 12 hours passed). Open the machine again.');
+  assert.equal(words(notice), 'The page of the machine dsh-0123456789ab closed: its sign-in or the device\'s trust ended (the Hub restarted, or the time was up). Open the machine again.');
   assert.equal(words(refusalNotice('?machine=m1&reason=machine_offline')), 'The machine m1 is offline.');
   assert.equal(words(refusalNotice('?machine=m1&reason=grant_expired')), 'Your access to the machine m1 expired. Renew it below.');
   assert.equal(words(refusalNotice('?machine=m1&reason=proof_required')), 'Confirm it is you to open the machine m1: press Open.');

@@ -53,9 +53,10 @@ test server; there is no production deployment, and this document names no addre
   single-use proof, which only the person can give (section 3); an Open needs a proof, and while the session's device
   is trusted (seven days since 2026-12-16, ten minutes before) a script can open another machine with it, as it can
   take a single-use proof, the one a
-  sign-in gives included, by navigating first (the person's own Open then asks again); the machine cookie lasts at most 12 hours
-  (section 7); the relay refuses a foreign `Origin` on a state-changing request (also section 7); the matching code
-  binds the joining device's key (section 5). What does not: within those 12 hours a script in one machine's page
+  sign-in gives included, by navigating first (the person's own Open then asks again); the machine cookie lasts at most
+  12 hours, or until the trust ends on a trusted device (section 7); the relay refuses a foreign `Origin` on a
+  state-changing request (also section 7); the matching code binds the joining device's key (section 5). What does
+  not: while a machine cookie lives (12 hours, or a trusted device's seven days) a script in one machine's page
   can drive every other machine the same browser opened. Whether DSH pages of two machines collide in the shared
   `localStorage` or IndexedDB was not checked against the real DSH client. A separate origin per machine
   (`<machine-id>.<domain>`) returns when there is a domain name; passkeys turn on with it (section 3).
@@ -275,7 +276,8 @@ Routing on the Hub's own origin:
    machine or presented under another session; 403 `ip_changed` from another address), sets `drc_machine_session`
    (`Path=/m/<id>/`, HttpOnly, SameSite = Lax, Secure on https) and answers 303 to `/m/<id>/`.
 3. The machine cookie lives as long as the Hub session it names and at most 12 hours (2026-12-04, Q3 of the flow
-   review; the Hub checks the end itself, 401 `unauthenticated`; a WebSocket or a streamed answer opened before it
+   review; on a trusted device until the trust ends instead, 2026-12-16, so a page stays open for the week; the Hub
+   checks the end itself, 401 `unauthenticated`; a WebSocket or a streamed answer opened before it
    closes within 5 seconds of it, 2026-12-05)
    and, being in the Hub's memory, ends at a Hub restart
    (401 `unauthenticated`). Its path is the machine's, so two machines can be open in two tabs.
@@ -293,7 +295,7 @@ was renewed, in which case their end moves with it ([the record](implement/hub-s
 
 These refusals are JSON for the page's own requests. A page navigation that the Hub refuses on its own behalf - on
 the relay, the ticket redemption or the enter route - is 303 to `/machines?machine=<id>&reason=<code>` instead (Q8 of
-the flow review, 2026-12-04): a reload after a Hub restart, a network change or the end of the 12 hours lands on the
+the flow review, 2026-12-04): a reload after a Hub restart, a network change or the end of the machine cookie lands on the
 machine list, which says why in a fixed sentence per known code and drops the query. A navigation is
 `Sec-Fetch-Mode: navigate`, or, from a browser that sends no fetch metadata, a GET without `Upgrade` whose `Accept`
 names `text/html`. DSH's own answers are never turned (a 404 of the machine stays a 404), and neither are the Origin
@@ -425,7 +427,7 @@ allow the body size DSH's `/api` transport accepts, turn buffering off and allow
 | Event bus | 8 connections per account and 64 globally, 3 topics per connection, 10 subscribe requests a second, a 64 KiB send queue per subscriber and a 4 KiB uplink frame per message |
 | Memory tables | 4096 enter tickets, 4096 proofs, 65 536 machine sessions, 1024 pending WebAuthn challenges, 4096 entries in the address table |
 | A relayed body | Not under the Hub's body limit: it flows under the tunnel's credit, so the proxy's limit is the effective one |
-| Sessions | 12 hours, or 30 days with "Keep me signed in"; a trusted device's session until the trust's end and 12 hours more (7 days 12 hours at most without "Keep me signed in"); the machine cookie at most 12 hours and never past its session |
+| Sessions | 12 hours, or 30 days with "Keep me signed in"; a trusted device's session until the trust's end and 12 hours more (7 days 12 hours at most without "Keep me signed in"); the machine cookie at most 12 hours (a trusted device's: until the trust ends) and never past its session |
 
 These are budgets written in code, not measured results: no load test has been run.
 

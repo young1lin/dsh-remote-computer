@@ -350,8 +350,9 @@ pub struct MachineSession {
     /// The IP the enter came from: a relayed request from another IP answers `ip_changed`
     /// (2026-12-03), the cookie stays valid for the device that entered.
     pub ip: IpAddr,
-    /// When the cookie stops working, on the Hub's clock: the Hub session's end or the cap of
-    /// [`super::TunnelConfig::machine_cookie_ttl`] after the redemption, whichever comes first.
+    /// When the cookie stops working, on the Hub's clock: the Hub session's end or, after the
+    /// redemption, the cap of [`super::TunnelConfig::machine_cookie_ttl`] (the trust's end on a
+    /// trusted device, 2026-12-16), whichever comes first.
     pub expires_at_ms: u64,
 }
 

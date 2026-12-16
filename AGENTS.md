@@ -157,7 +157,11 @@ details proceed autonomously.
   session would have ended the trust after half a day. Benefit: the promise holds without "Keep me signed in".
   Cost: a session whose device is trusted lives up to 7 days 12 hours with that box unticked; signing out and
   the Sessions card end it early. The trust still covers no factor change, invitation, password or
-  administrator action.
+  administrator action. With it (Q1 of 2026-12-16, the owner's answer to the recommendation), the machine cookie
+  of a page a trusted device opens lasts until the trust ends, in place of the 12-hour cap of 2026-12-04: the
+  person is asked for no proof until then, so the cap guards nothing more; a page stays open for the week instead
+  of half a day; and a stolen cookie of such a page works for up to seven days, from its entering address only,
+  as the Hub cookie of that device does.
 
 ## Code Boundaries and Implementation Conventions
 

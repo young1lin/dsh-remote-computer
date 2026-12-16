@@ -2,8 +2,8 @@
 // Hub sends with its 303 to /machines?machine=<id>&reason=<code>. A text that names the machine has a second
 // form, `_unnamed`, for a query whose machine id is missing or not well-formed.
 export const refusal = {
-  unauthenticated: 'The page of the machine {machine} closed: its sign-in ended (the Hub restarted, or 12 hours passed). Open the machine again.',
-  unauthenticated_unnamed: 'The page of the machine closed: its sign-in ended (the Hub restarted, or 12 hours passed). Open the machine again.',
+  unauthenticated: 'The page of the machine {machine} closed: its sign-in or the device\'s trust ended (the Hub restarted, or the time was up). Open the machine again.',
+  unauthenticated_unnamed: 'The page of the machine closed: its sign-in or the device\'s trust ended (the Hub restarted, or the time was up). Open the machine again.',
   ip_changed: 'Your network address changed since you opened the machine {machine}. Open it again from here.',
   ip_changed_unnamed: 'Your network address changed since you opened the machine. Open it again from here.',
   bad_ticket: 'The link to the machine {machine} was already used or expired. Open the machine again.',

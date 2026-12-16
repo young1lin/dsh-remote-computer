@@ -11,7 +11,9 @@
 //! https), drops the ticket and answers 303 to `/m/<id>/`, so the ticket never stays in the
 //! address bar; DSH never sees it. The cookie lives as long as the Hub session it names and at
 //! most [`DEFAULT_MACHINE_COOKIE_TTL`] (12 hours; Q3 of the 2026-12-04 flow review, which
-//! replaced the owner's setting of 2026-12-03 that had no cap of its own), the Hub checking the
+//! replaced the owner's setting of 2026-12-03 that had no cap of its own), or, on a device the
+//! account trusts, until that trust ends (Q1 of 2026-12-16: seven days at most, in place of the
+//! cap), the Hub checking the
 //! end itself as well as the browser, and every relayed request resolves that session again: an
 //! ended session, a revoked device, a revoked access or the last second factor turned off still
 //! refuse ([`super::relay::second_factor_gate`]). Any other request that carries `?ticket=` is
@@ -40,9 +42,10 @@ use super::relay::admit_session;
 pub const MACHINE_COOKIE_NAME: &str = "drc_machine_session";
 /// How long an enter ticket may be redeemed after it was issued.
 pub const DEFAULT_TICKET_TTL: Duration = Duration::from_secs(60);
-/// The longest a machine cookie lasts (Q3 of the 2026-12-04 flow review): a 30-day Hub session
-/// ("Keep me signed in") no longer makes a 30-day key to a machine's page; the page is entered
-/// again from the Hub, with a fresh proof, at least twice a day.
+/// The longest a machine cookie lasts on a device the account does not trust (Q3 of the
+/// 2026-12-04 flow review): a 30-day Hub session ("Keep me signed in") no longer makes a 30-day
+/// key to a machine's page; the page is entered again from the Hub, with a fresh proof, at least
+/// twice a day. A trusted device's cookie lasts until its trust ends instead (Q1 of 2026-12-16).
 pub const DEFAULT_MACHINE_COOKIE_TTL: Duration = Duration::from_secs(12 * 3600);
 
 /// `machine_id` as one path segment (unreserved characters stay as they are).
@@ -216,10 +219,14 @@ pub async fn redeem(state: &AppState, machine_id: &str, ticket: String, old_cook
     }
     let token = sessions::new_cookie_value();
     // The shorter of the Hub session and the cap; at least one second so a browser keeps the
-    // cookie at all.
+    // cookie at all. A trusted device (Q1 of 2026-12-16): the trust's end stands in for the cap.
+    // The person is asked for no proof until then, so the cap would guard nothing the trust does
+    // not already hold; the cookie never outlives the trust, which a page's own reconnect after
+    // it needs again.
     let now_ms = state.hub.now_ms();
     let cap_ms = u64::try_from(state.tunnel.config.machine_cookie_ttl.as_millis()).unwrap_or(u64::MAX);
-    let expires_at_ms = live.expires_at_ms.min(now_ms.saturating_add(cap_ms));
+    let cap_at_ms = live.trusted_until(ticket.ip, now_ms).unwrap_or(now_ms.saturating_add(cap_ms));
+    let expires_at_ms = live.expires_at_ms.min(cap_at_ms);
     let max_age = expires_at_ms.saturating_sub(now_ms).div_ceil(1000).max(1);
     if let Some(old) = &old_cookie {
         state.hub.tunnels().forget_machine_session(old);

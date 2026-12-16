@@ -50,6 +50,18 @@ were over.
      and the end of a session takes no proof: it hands out nothing. A thief holding one cookie could end the
      account's other sessions, which locks out nobody who can sign in again.
 
+3. **The machine cookie of a trusted device follows the trust.** The delivery of the first two asked it as Q1:
+   the cookie of a machine's page, capped at 12 hours since 2026-12-04 (Q3 of the flow review), on a device that
+   is trusted for seven days. The owner's answer: the recommendation, to follow the trust.
+   - Reason: the person is asked for no proof until the trust ends, so the cap guards nothing the trust does not
+     already hold. Without it every page broke at its thirteenth hour and was reopened, proofless, for the rest
+     of the week.
+   - Benefit: a page opened on a trusted device stays usable for the week, to the trust's end. A Hub restart, a
+     network change or the end of the access still ends it.
+   - Cost: a stolen machine cookie of such a page works for up to seven days, from the address that entered
+     only, as the Hub cookie of that device already does; and the bound of section 2 on a same-origin script
+     (what a machine cookie lives) is seven days on a trusted device, not twelve hours.
+
 Technical defaults, each one the owner may turn over:
 
 - The box is checked by default. Under the rule of 2026-12-03 20:45 it was opt-in, and the owner's complaint
@@ -93,11 +105,14 @@ Technical defaults, each one the owner may turn over:
   request's address; `POST /api/v0/prove { remember: true }` sets the trust and sends the session cookie
   again with the longer life.
 - `crates/hub/src/tunnel/relay.rs` and `tunnel/enter.rs`: the admission of an enter navigation passes on a
-  trust; the relay's `admit` and the enter's redeem keep the latest address.
+  trust; the relay's `admit` and the enter's redeem keep the latest address; the machine cookie a redemption
+  sets ends at the trust's end, in place of `machine_cookie_ttl`, when the trust covers the address that
+  entered (Q1), and never past the Hub session.
 - Web app: `apps/web/src/pages/ProveDialog.tsx` (the box, checked; absent on the single-use dialogs); the
   Sessions card of `apps/web/src/pages/Security.tsx`, with `apps/web/src/ua.ts` turning a User-Agent into
   "Firefox 133 · Windows"; `api.sessions()` and `api.sessionEnd(id)`; the texts of both languages;
-  `session.revoked` in the activity list.
+  `session.revoked` in the activity list; the notice of a closed machine page (`locales/*/refusal.ts`) names
+  the device's trust instead of twelve hours.
 - Documents: [the architecture](../ARCHITECTURE.md) (sections 2, 3 and 7), [the feature list](../FEATURES.md),
   [the contract](../../protocol/page-tunnel-v0.md) (the proof paragraph), both READMEs, the web app's README,
   and `AGENTS.md` (the reading order and the lifetime constraint). The final plan of 2026-12-03 keeps its
@@ -125,15 +140,23 @@ Run on 2026-12-16 on the owner's development machine, uncommitted on top of `6d9
     audit record.
   - `a_trusted_device_opens_for_seven_days_and_its_session_outlives_the_trust` (tunnel): six days later an
     enter is handed over with no proof; at seven days whoami reports nothing and the enter is refused
-    `proof_required`; the session ends at the trust's end and twelve hours.
-  - The proof test, the refused-navigation test and the cookie-cap test follow the seven days; the factor
-    changes, the invitation, the password and the administrator changes still need a single-use proof (the
-    admin and passkey suites).
+    `proof_required`; the session ends at the trust's end and twelve hours. The machine cookie set on the
+    first day is for seven days (Q1), still passes the relay and the gate on day six, and is refused by the
+    Hub itself, 401 `unauthenticated`, with the trust's end.
+  - The proof test and the refused-navigation test follow the seven days; the cookie-cap test keeps its 12
+    hours for a session that is not trusted, under 30 days as under 12, and gets seven days on a trusted one
+    (Q1); the factor changes, the invitation, the password and the administrator changes still need a
+    single-use proof (the admin and passkey suites).
 - `node scripts/verify-all.mjs --only docs,rust,web`, the last run on the final tree: PASS for the three gates
   (docs: the links, the English check, the skills, no private data; web: typecheck, `node --test` with the new
   `ua` and `api` tests, the Vite build; rust: `cargo test --workspace -j 4` through WSL, 370 passed, 0 failed,
   1 ignored over the workspace, doc-tests included, the Hub's PostgreSQL-backed suites against the scratch container through a
   git-ignored `.env`, none skipped). The run folders are under `.local/verify/`, owner-local.
+- Q1, after it (the same day): the tunnel suite again with the two changed tests, 67 passed
+  (`trust-10.log`), and `node scripts/verify-all.mjs --only docs,rust,web` once more: PASS (rust 370
+  passed, 0 failed, 1 ignored, none skipped). One earlier run of the suite failed on the cookie-cap test,
+  whose first half entered through the rig's trusted helper and so got the seven days where it expected the
+  cap: the helper, not the Hub. That half now enters with the sign-in's own proof and with a single-use one.
 - A live check on the Hub binary built from this tree (a debug build with the built `dist/`), started
   against a disposable database and a disposable account (`.local/verify/trusted-device/live.cjs` and
   `live-second.cjs`, the logs beside them). The binary applied migration `0006` at its start. 26 checks
@@ -166,7 +189,8 @@ each crate rebuilt it from this checkout; the gates then passed. Nothing in the 
 ## Limitations
 
 - One origin is one trust domain (section 2, unchanged): within the trust a script in a machine's page can
-  open the account's other machines. A domain name per machine would bound it.
+  open the account's other machines, and with Q1 such a page lives as long as the trust. A domain name per
+  machine would bound it.
 - The trust follows the address: a phone that changes networks asks again, with the box checked again.
 - The browser label is what the browser says of itself; two browsers of one version look alike, and the
   times and the end button are what tell them apart.
