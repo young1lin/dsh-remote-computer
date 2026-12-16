@@ -2,8 +2,8 @@
 
 The user-facing features of the gateway line, each with its status and where it lives. The rules
 behind them are in [ARCHITECTURE.md](ARCHITECTURE.md); the owner's decisions in
-[the final plan](designs/gateway-final-2026-12-03.md). The Hub is version 0.1.9 (its own release line,
-tagged `v0.1.9`) and the plugin 0.1.4 (published on npm, tagged `plugin-v0.1.4`); every other crate and
+[the final plan](designs/gateway-final-2026-12-03.md). The Hub is version 0.1.10 (its own release line,
+tagged `v0.1.10`) and the plugin 0.1.4 (published on npm, tagged `plugin-v0.1.4`); every other crate and
 package is 0.1.0.
 
 ## Status
